@@ -282,3 +282,12 @@ def test_a_folder_that_is_not_ours_is_not_read(ask_program, run_agent):
     (agent_logging.session_root(run_agent) / ".kvist" / "owner").unlink()
     side_question.SideQuestions(lambda: run_agent, lambda event: events.append(event.to_dict())).ask("how?").join(20)
     assert not events[-1]["ok"] and requests == []
+
+
+def test_a_transport_that_waits_gets_the_whole_answer(tmp_path, monkeypatch, stand_in):
+    from kernel import main
+
+    monkeypatch.setattr(agent_logging, "session_root", lambda agent: tmp_path)
+    monkeypatch.setattr(side_question, "_count", lambda agent, spent: None)
+    result = main._ask_on_the_side(_Talking(tmp_path), "how?")
+    assert result["ok"] and json.loads(result["message"]) == [False, "hm", []]

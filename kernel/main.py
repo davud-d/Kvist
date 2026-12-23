@@ -806,6 +806,7 @@ if _DIRECT_CLI_ARGS is not None and _DIRECT_CLI_ARGS.tray_op:
 from typing import TYPE_CHECKING
 
 from rich.console import Console
+from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.text import Text
 
@@ -4766,13 +4767,22 @@ def _stdio_context(ctx: CommandContext) -> CommandResult:
     )
 
 
-def _stdio_btw(ctx: CommandContext) -> CommandResult:
-    """For a transport that waits for a command (ACP); ``stdio-multi`` answers beside whatever runs."""
+def _ask_on_the_side(agent: LocalAgent, question: str) -> dict:
+    """One /btw for a caller that waits for it; the ``command_result`` it ended in."""
     from kernel.protocol.side_question import SideQuestions
 
     answered: list[dict] = []
-    SideQuestions(lambda: ctx.session.agent, lambda event: answered.append(event.to_dict())).ask(" ".join(ctx.args)).join()
-    result = answered[-1]
+    side = SideQuestions(lambda: agent, lambda event: answered.append(event.to_dict()))
+    try:
+        side.ask(question).join()
+    finally:
+        side.close()
+    return answered[-1]
+
+
+def _stdio_btw(ctx: CommandContext) -> CommandResult:
+    """For a transport that waits for a command (ACP); ``stdio-multi`` answers beside whatever runs."""
+    result = _ask_on_the_side(ctx.session.agent, " ".join(ctx.args))
     return CommandResult(result["ok"], result["message"], result["effects"])
 
 
@@ -6643,6 +6653,15 @@ def main() -> None:
                 else:
                     shown, text = context_text(agent, wanted)
                     console.print(Panel(Text(text), title=f"/compact context {wanted}", border_style="bright_cyan" if shown else "red"))
+                continue
+
+            if user_goal.lower() == "/btw" or user_goal.lower().startswith("/btw "):
+                try:
+                    answer = _ask_on_the_side(agent, user_goal[len("/btw"):].strip())
+                except KeyboardInterrupt:
+                    continue
+                body = Markdown(answer["message"]) if answer["ok"] else _display_text(answer["message"], "yellow")
+                console.print(Panel(body, title="/btw", border_style="bright_cyan"))
                 continue
 
             if user_goal.lower() == "/context":
