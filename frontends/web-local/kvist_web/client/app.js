@@ -11,7 +11,8 @@ import { appear, slide, vanish } from '/assets/utils/motion.js';
 import { configureConnections, handleConnectionLog, mountServerSwitcher, showServers, showServerModal, showWorkspaces, addWorkspace, showModel, showSettings } from '/assets/features/connections.js';
 import { refreshConfiguration, ensureConfigured, onSetupRequired } from '/assets/features/configuration.js';
 import { showSetup } from '/assets/features/setup.js';
-import { parseCommand, slashQuery } from '/assets/features/commands.js';
+import { parseCommand, sideQuestion, slashQuery } from '/assets/features/commands.js';
+import { createSidePanel } from '/assets/features/side-panel.js';
 import { mountSlash, openSlash, showUnknown } from '/assets/features/slash.js';
 import { mountChips, openChip } from '/assets/features/chips.js';
 const NAVIGATION_EVENT_TYPES = new Set(['turn_end', 'error', 'input_request', 'session_title', 'agent.state_changed', 'agent.process_exited', 'connection.state_changed', 'connection.lost', 'connection.restored']);
@@ -260,6 +261,8 @@ function connectEvents() {
         if (Number.isFinite(id))
             state.liveCursor = Math.max(state.liveCursor, id);
         if (envelope.event.type === 'connection.log') { handleConnectionLog(envelope); return; }
+        if (side.receive(envelope))
+            return;
         applyLive(envelope);
         if (NAVIGATION_EVENT_TYPES.has(envelope.event.type))
             scheduleRefresh();
@@ -268,6 +271,15 @@ function connectEvents() {
         return; state.transport = 'reconnecting'; renderConnection(); probeBrowserSession(source, generation); };
 }
 const form = $('#composer'), prompt = $('#prompt'), sendButton = $('#send-button');
+const russian = navigator.language.toLowerCase().startsWith('ru');
+const side = createSidePanel($('#btw'), {
+    selection: () => state.selected,
+    send: (selection, name, args) => api.command(selection, name, args),
+    words: { copy: 'Copy', close: 'Close', copied: 'Copied', copyFailed: 'Could not copy', thinking: 'thinking…', stopped: 'Stopped', buttonClass: 'quiet-button' },
+    russian,
+    toast,
+});
+subscribe(side.paint);
 mountMentions(prompt, () => {
     if (state.selected && currentMentions()) return currentMentions();
     const selection = state.selected || state.workspace;
@@ -291,6 +303,17 @@ let imageSelection = keyOf(state.selected || state.workspace);
 subscribe(() => { const next = keyOf(state.selected || state.workspace); if (next !== imageSelection && !sending) imageAttachments.clear(); imageSelection = next; });
 form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    // "/btw <question>" goes beside the agent, busy or not: no task, no echo, nothing queued.
+    const question = sideQuestion(prompt.value);
+    if (question) {
+        if (!side.ask(question)) {
+            toast('There is no conversation to ask about yet.');
+            return;
+        }
+        prompt.value = '';
+        prompt.dispatchEvent(new Event('input'));
+        return;
+    }
     // "/word" is a command, never a task for the agent; /stop must work while the agent is busy.
     const typed = parseCommand(prompt.value);
     if (typed?.command) {
@@ -398,7 +421,8 @@ document.addEventListener('kvist:retry-send', async (event) => {
 // The field is 64px (CSS); it grows only once the text overflows it. Setting the height from scrollHeight on every
 // input made it 56px while the app was hidden and 57px once typed in, which moved everything below by 1px.
 prompt.addEventListener('input', () => { prompt.style.height = ''; if (prompt.scrollHeight > prompt.clientHeight) prompt.style.height = `${Math.min(prompt.scrollHeight, 180)}px`; drafts.set(keyOf(state.selected || state.workspace), prompt.value); syncSend(); });
-prompt.addEventListener('keydown', event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+// A message takes Ctrl+Enter; a "/btw" line is a command, so Enter alone asks it, as Enter runs one from the menu.
+prompt.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && (event.ctrlKey || event.metaKey || sideQuestion(prompt.value))) {
     event.preventDefault();
     form.requestSubmit();
 } });
@@ -455,6 +479,11 @@ function runCommand({ name, turn }) {
     if (turn) {
         // A question comes after the name; the person writes it, and Enter sends the whole line.
         prompt.value = `/${name} `;
+        prompt.dispatchEvent(new Event('input'));
+        prompt.focus();
+    }
+    else if (name === 'btw') {
+        prompt.value = '/btw ';
         prompt.dispatchEvent(new Event('input'));
         prompt.focus();
     }
@@ -529,8 +558,9 @@ document.addEventListener('keydown', event => {
             collapseMobile();
             $('#toggle-sidebar').focus();
         }
-        // With no dialog asking for the key, Escape pauses a running agent and its helpers.
-        else if ($('#pending-input').hidden)
+        // The /btw panel closes before anything touches the turn; then, with no dialog asking for the key,
+        // Escape pauses a running agent and its helpers.
+        else if (!side.close() && $('#pending-input').hidden)
             requestPause();
     }
     if (event.key === 'Tab') {

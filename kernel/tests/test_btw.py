@@ -276,6 +276,22 @@ def test_a_refusal_is_told_without_its_secrets(ask_program):
     assert "HTTP 401" in events[-1]["message"] and "sk-abcdefghijkl" not in events[-1]["message"]
 
 
+def test_a_question_in_the_first_seconds_waits_for_the_first_request(ask_program, run_agent, monkeypatch):
+    ask_program([])
+    path = agent_logging.get_btw_path(run_agent, run_agent.current_session)
+    card = path.read_bytes()
+    path.unlink()
+    monkeypatch.setattr(type(run_agent), "_run_active", True)
+    events: list[dict] = []
+    asked = side_question.SideQuestions(lambda: run_agent, lambda event: events.append(event.to_dict())).ask("how?")
+    time.sleep(0.5)
+    assert [event["state"] for event in events] == ["started"]
+    path.write_bytes(card)
+    path.chmod(0o600)
+    asked.join(20)
+    assert events[-1]["message"] == "All good."
+
+
 def test_a_folder_that_is_not_ours_is_not_read(ask_program, run_agent):
     events, requests = ask_program([])
     requests.clear()

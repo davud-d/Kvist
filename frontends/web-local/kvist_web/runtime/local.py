@@ -136,6 +136,12 @@ class LocalRuntime(Runtime):
 
     def command(self, workspace: str, session: str, name: str, args: list[str]) -> dict:
         process = self.supervisor.find(self._workspace(workspace), session)
+        if name == "btw":
+            # A conversation can be asked about after its core has left, so one is started as for a message.
+            process = self.supervisor.get_or_start(self._workspace(workspace), session)
+        elif name == "btw_stop" and (process is None or process.snapshot().pid is None):
+            # Its answer ended with the core.
+            return {"ok": True}
         if process is None:
             raise ValueError("This session has no running core. Save defaults for its next launch.")
         process.command(name, args)

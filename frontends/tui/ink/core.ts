@@ -97,6 +97,8 @@ export class KvistCore extends EventEmitter {
   // The question about a foreign `.kvist`: closing is never an answer. The core exits with code 2 and changes nothing
   // when stdin ends unanswered, whereas a "no" would set the person's folder aside.
   private undecided = new Set<string>()
+  // The `/btw` answer being written: a newer question takes its panel, so it is stopped then.
+  private btwAnswering = ""
 
   constructor(private readonly command: CoreCommand) {
     super()
@@ -157,8 +159,18 @@ export class KvistCore extends EventEmitter {
       this.pending.set(event.request_id, event.kind)
       if (event.purpose === "foreign_state") this.undecided.add(event.request_id)
     }
+    if (event.type === "btw") this.followBtw(event)
     this.emit("event", event)
     return true
+  }
+
+  private followBtw(event: Extract<CoreEvent, { type: "btw" }>): void {
+    if (event.state === "started") {
+      if (this.btwAnswering && this.child?.stdin?.writable) this.stopBtw(this.btwAnswering)
+      this.btwAnswering = event.btw_id
+    } else if (event.state !== "delta" && event.btw_id === this.btwAnswering) {
+      this.btwAnswering = ""
+    }
   }
 
   private write(payload: unknown): void {
@@ -202,6 +214,11 @@ export class KvistCore extends EventEmitter {
   // Pause at the next safe point; the task and its live resources stay.
   pause(): void {
     this.write({ type: "pause" })
+  }
+
+  // A `/btw` answer nobody will read: its panel was closed before `done`.
+  stopBtw(btwId: string): void {
+    this.write({ type: "btw_stop", btw_id: btwId })
   }
 
   // A core on a server lets one frontend write; this asks to be that one (UI_API.md section 8g).

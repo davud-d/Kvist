@@ -6,8 +6,9 @@ import { TURN_COMMANDS } from "./turn-commands.js"
 // goal: the core expands `/name request` itself (kernel/agent/prompt_commands.py),
 // so the whole line travels as an ordinary request. "turn" is a command that is a turn of the
 // agent (UI_API.md §8c): it travels as a `command` message, and the answer is the turn's events,
-// `turn_end`, then `command_result`.
-export type Route = "local" | "core" | "classic" | "goal" | "turn"
+// `turn_end`, then `command_result`. "side" is a `command` message the core takes at any moment and
+// that keeps nothing busy (`/btw`): the whole rest of the line is its one argument.
+export type Route = "local" | "core" | "classic" | "goal" | "turn" | "side"
 
 export interface SlashCommand {
   name: string
@@ -35,6 +36,7 @@ export const COMMANDS: readonly SlashCommand[] = [
   { name: "verbose", route: "core", hint: "Toggle verbose mode (on | off)" },
   { name: "changes", route: "core", hint: "Files the agent changed, across sessions" },
   { name: "context", route: "core", hint: "Context size of the model and how much is used" },
+  { name: "btw", route: "side", hint: "Ask how the work goes without stopping it: /btw <question>", needsArgument: true },
   { name: "memory", route: "core", hint: "What Kvist remembers: inspect, why <id>, forget <id>, remember <text>, pause" },
   { name: "feedback", route: "core", hint: "Read the feedback Kvist drafted: send it as a GitHub issue, keep it or discard it" },
   { name: "rate", route: "core", hint: "Mark this session as a good or a bad training example" },
@@ -156,6 +158,11 @@ export function parseSlash(text: string): Parsed | null {
   const name = head.toLowerCase()
   const alias = name === "exit" || name === "bye" ? "quit" : name
   return { name: alias, args }
+}
+
+// The question of a `/btw` line, line breaks included.
+export function sideQuestion(text: string): string {
+  return text.trim().replace(/^\/\S+\s*/, "")
 }
 
 // First row of a `size`-row window over `count` items that keeps `selected` visible.

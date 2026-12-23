@@ -44,6 +44,15 @@ export type Item =
   // `undo`: the way back is offered, was asked for (a click the core has not answered yet), or is gone.
   | { id: number; kind: "remembered"; lineId: string; message: string; undo: "offered" | "asked" | "closed" }
 
+// A `/btw` question and what has arrived of its answer. It is drawn as a panel and is never an item of the
+// feed. In the `failed` state `text` says why.
+export interface Btw {
+  id: string
+  question: string
+  text: string
+  state: "answering" | "done" | "failed" | "stopped"
+}
+
 export type JobEnd = Extract<CoreEvent, { type: "job_finished" }>["status"]
 
 // A background shell command: running until a job_finished event arrives.
@@ -159,6 +168,9 @@ export interface State {
   // `autoApproval` and `editMode`: where the person's two approval switches stand (hello, then the commands that move them).
   info: { provider: string; model: string; role: string; session: string; title?: string; routedRole?: string; kvistVersion?: string; location?: string; autoApproval?: boolean; editMode?: string }
   usage: { input: number; output: number; context: number; limit: number }
+  // The `/btw` panel on screen, and every question that sent `btw` events: their `command_result` says nothing new.
+  btw: Btw | null
+  btwSeen: string[]
   showDebug: boolean
   startedAt: number | null
   // The person stopped the running turn; the closing line then says so.
@@ -205,6 +217,8 @@ export type Action =
   | { type: "turn_command_start"; name: string; text: string; now?: number }
   | { type: "note"; tone: Tone; text: string }
   | { type: "answered" }
+  // The person closed the `/btw` panel; stopping an unfinished answer is the caller's to send.
+  | { type: "btw_close" }
   | { type: "core_exit"; expected: boolean; code: number | null }
   | { type: "toggle_debug" }
   | { type: "clear" }
@@ -239,6 +253,8 @@ export function initialState(effort = "", banner = false, printsOnce = false): S
     jobs: [],
     info: { provider: "", model: "", role: "", session: "" },
     usage: { input: 0, output: 0, context: 0, limit: 0 },
+    btw: null,
+    btwSeen: [],
     showDebug: false,
     startedAt: null,
     waitingSince: null,
@@ -533,7 +549,7 @@ function onCommandResult(state: State, event: Extract<CoreEvent, { type: "comman
 function beginSession(state: State): State {
   const cleared = reduce(state, { type: "clear" })
   const fresh = { ...cleared, jobs: [], usage: { ...cleared.usage, context: 0 } }
-  return push(fresh, (id) => ({ id, kind: "banner" }))
+  return push({ ...fresh, btw: null }, (id) => ({ id, kind: "banner" }))
 }
 
 // The core ends every job before turn_end (or with the core itself), so one still running here
@@ -583,6 +599,28 @@ export function rememberedLine(item: Extract<Item, { kind: "remembered" }>): str
   return item.undo === "offered" ? `${item.message} · /memory undo` : item.message
 }
 
+function onBtw(state: State, event: Extract<CoreEvent, { type: "btw" }>): State {
+  if (event.state === "started") {
+    const btw: Btw = { id: event.btw_id, question: event.question, text: "", state: "answering" }
+    return { ...state, btw, btwSeen: [...state.btwSeen, event.btw_id] }
+  }
+  // Late events of a closed panel, or of an answer a newer question replaced.
+  const btw = state.btw
+  if (!btw || btw.id !== event.btw_id) return state
+  if (event.state === "delta") return { ...state, btw: { ...btw, text: btw.text + event.text } }
+  if (event.state === "done") return { ...state, btw: { ...btw, text: event.text, state: "done" } }
+  if (event.state === "failed") return { ...state, btw: { ...btw, text: englishOnly(event.text), state: "failed" } }
+  return { ...state, btw: { ...btw, state: "stopped" } }
+}
+
+// The panel has said it all. A question that never got one (an empty one, no program) says why as a notice; no
+// command in flight is this one, so nothing is unlocked.
+function onBtwResult(state: State, event: Extract<CoreEvent, { type: "command_result" }>): State {
+  if (state.btwSeen.includes(asText(record(event.effects).btw_id))) return state
+  const text = englishOnly(event.message).trim()
+  return text ? push(state, (id) => ({ id, kind: "note", tone: event.ok ? "info" : "error", text })) : state
+}
+
 // `justReasoned` must survive only from a reasoning_commit to the single event right
 // after it (see the field's own comment); every other event type clears it, so a
 // leftover `true` from an earlier, unrelated commit can never suppress a later step's
@@ -590,6 +628,9 @@ export function rememberedLine(item: Extract<Item, { kind: "remembered" }>): str
 function onEvent(state: State, event: CoreEvent, now: number): State {
   // A remembered line comes at its own pace, also between a reasoning_commit and its step.
   if (event.type === "remembered") return onRemembered(state, event)
+  // So does a side question.
+  if (event.type === "btw") return onBtw(state, event)
+  if (event.type === "command_result" && event.name === "btw") return onBtwResult(state, event)
   const next = applyEvent(state, event, now)
   if (event.type === "reasoning_start" || event.type === "reasoning_chunk" || event.type === "reasoning_commit" || event.type === "step") {
     return next
@@ -870,7 +911,11 @@ const CYRILLIC = /\p{Script=Cyrillic}/u
 // The request on screen decides the language of cards that have no text of their own.
 export function requestIsRussian(state: State): boolean {
   const request = state.items.findLast((item) => item.kind === "user")
-  return request?.kind === "user" && CYRILLIC.test(request.request ?? request.text)
+  return request?.kind === "user" && isRussian(request.request ?? request.text)
+}
+
+export function isRussian(text: string): boolean {
+  return CYRILLIC.test(text)
 }
 
 // A turn that ran live ends with its closing line; `before` still knows when it began.
@@ -925,10 +970,12 @@ export function reduce(state: State, action: Action): State {
     case "answered":
       return { ...state, pending: null }
     case "core_exit": {
-      const next = { ...settle(state), jobs: stopRunning(state.jobs, Date.now()), exploreSteps: [], batch: null, running: false, live: null, shell: null, aside: null, status: null, pending: null, command: null, turnCommand: null }
+      const next = { ...settle(state), jobs: stopRunning(state.jobs, Date.now()), exploreSteps: [], batch: null, running: false, live: null, shell: null, aside: null, status: null, pending: null, command: null, turnCommand: null, btw: null }
       if (action.expected) return next
       return push(next, (id) => ({ id, kind: "note", tone: "error", text: `The Kvist core stopped unexpectedly (exit code ${action.code ?? "?"}).` }))
     }
+    case "btw_close":
+      return { ...state, btw: null }
     case "effects":
       return applyEffects(state, action.effects)
     case "toggle_debug":

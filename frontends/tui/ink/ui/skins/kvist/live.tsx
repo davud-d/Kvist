@@ -1,5 +1,4 @@
 import { Box, Text } from "ink"
-import { useWindowSize } from "../../window-size.js"
 import { useEffect, useState } from "react"
 
 import { clip, formatSeconds, lastLines } from "../../../format.js"
@@ -33,9 +32,9 @@ function Thinking({ reasoning, spinner, seconds }: { reasoning: string; spinner:
 
 // The live region is redrawn in place, so it must stay shorter than the
 // viewport; the full text is committed to the scrollback when the stream ends.
-export function Live({ state }: { state: State }) {
+// `rows`: the height the answer may be measured against.
+export function Live({ state, rows }: { state: State; rows: number }) {
   const now = useNow(state.running || state.command !== null, 120)
-  const { rows } = useWindowSize()
   const spinner = SPINNER[Math.floor(now / 120) % SPINNER.length] ?? ""
   const exploring = state.exploring ? <Text color={color.dim}>⋮ Exploring – {exploreSummary(state.exploring)}</Text> : null
   const russian = requestIsRussian(state)

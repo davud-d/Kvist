@@ -2,8 +2,9 @@ import { mountMentions } from "../mentions.js";
 // The agent in front: header, feed, and below it the composer, the closed
 // banner or (over everything) the agent's open question.
 
-import { activate, pause, runCommand, sendGoal, stopAll, takeOver, undoRemembered, wake } from "../actions.js";
+import { activate, askSide, closeSide, pause, runCommand, sendGoal, stopAll, takeOver, undoRemembered, wake } from "../actions.js";
 import { sessionOp } from "../bridge.js";
+import { sideQuestion } from "../btw.js";
 import { modelLabel, summary } from "../reducer.js";
 import { basename, fill, frameThrottle, h, icon, keyedList } from "../dom.js";
 import { t } from "../i18n.js";
@@ -11,6 +12,7 @@ import { coolDown, formatSeconds, shimmerColor, spinnerWord, tokenCount } from "
 import { animate, enter } from "../motion.js";
 import { active, setMode, store, subscribe } from "../store.js";
 import { mountAttachments } from "./attachments.js";
+import { makeSidePanel } from "./btw.js";
 import { makeDialog } from "./dialogs.js";
 import { makeItem, paintItem } from "./items.js";
 
@@ -31,7 +33,8 @@ export function mountChat(root) {
   mountMentions(input, () => active()?.manifest?.mentions);
   const attachments = mountAttachments({ composer, field: input, onChange: () => composer.classList.toggle("has-images", attachments.images.length > 0) });
   const banner = h("button", { class: "closed-bar px", type: "button" });
-  const dock = h("div", { class: "chat-bottom" }, status, composer, banner);
+  const side = makeSidePanel(closeSide);
+  const dock = h("div", { class: "chat-bottom" }, status, side.root, composer, banner);
   const overlay = h("div", { class: "dialog-layer" });
   root.append(header, h("div", { class: "feed-wrap" }, feed, empty), dock, overlay);
 
@@ -164,15 +167,31 @@ export function mountChat(root) {
     drawFeed(agent.items);
     paintHeader(agent);
     paintBottom(agent);
+    side.paint(agent);
     paintDialog(agent);
     if (stick) toBottom();
     const running = agent.state === "running";
     document.getElementById("app").dataset.busy = running ? "1" : "0";
   });
 
+  // `/btw <question>`: beside the work, busy or not; attached images stay for the next message.
+  function submitSide(agent, question) {
+    const line = input.value.trim();
+    // Bare, the line is completed for the question; nothing is sent.
+    input.value = question ? "" : "/btw ";
+    input.style.height = "";
+    if (!question) return;
+    history.push(line);
+    historyAt = history.length;
+    askSide(agent, question);
+    sessionOp(agent.workspace, "input-history-add", { stdin: line }).catch(() => {});
+  }
+
   function submit() {
     const agent = active();
     if (!agent || (!input.value.trim() && !attachments.images.length)) return;
+    const question = sideQuestion(input.value);
+    if (question !== null) return submitSide(agent, question);
     const text = input.value;
     const images = attachments.images;
     attachments.clear();
@@ -221,6 +240,8 @@ export function mountChat(root) {
   document.addEventListener("keydown", (event) => {
     const agent = active();
     if (!agent || store.mode !== "chat") return;
+    // The /btw panel closes first and alone; a dialog keeps Escape for itself.
+    if (event.key === "Escape" && !agent.dialogs.length && closeSide(agent)) return;
     if (event.key === "Escape" && agent.state === "running" && !agent.dialogs.length) pause(agent);
     else if (event.key === "c" && event.ctrlKey && agent.state === "running" && !getSelection()?.toString()) stopAll(agent);
     else if (event.key === "Enter" && bannerWords(agent) !== null && (agent.observer !== null || !agent.dialogs.length) && document.activeElement !== input) bannerAction(agent)();

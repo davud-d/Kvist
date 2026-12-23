@@ -13,6 +13,7 @@ The agent runs on your machine as a bundled program. It talks to the model provi
 ## What you get
 
 - A chat panel in the secondary side bar, also available as an editor tab. Streamed answers, file edits shown as diffs, and a question box when the agent needs a decision.
+- A question on the side. `/btw <question>` asks how the work goes, while a task runs or after it. The answer appears in a card above the input with Copy and Close buttons (Esc closes it); it is not part of the conversation and the task does not notice.
 - Commit messages. Click the sparkle icon in Source Control and the message is written from your staged diff and the style of your recent commits.
 - Inline completion. Ghost text from a fill-in-the-middle code model when your provider's API has one (Inception: `mercury-edit-2`; DeepSeek: its `/beta/completions` endpoint), otherwise from your configured fast model.
 - Selection actions in the editor context menu under Kvist: Rewrite as Senior, Translate Selection, Explain and Fix. Each opens a diff and applies nothing until you press Apply.

@@ -5,6 +5,7 @@ export const COMMANDS = [
     { name: 'role', description: 'Change what Kvist may do in your workspace' },
     { name: 'new', description: 'Start a new session; this one stays in the sidebar' },
     { name: 'provider', description: 'Add a provider or switch to another one' },
+    { name: 'btw', description: 'Ask how the work goes without stopping it: /btw <question>' },
     { name: 'diff', description: 'Show the changes Kvist made in this session' },
     { name: 'files', description: 'Show the files Kvist read and changed' },
     { name: 'stop', description: 'Stop the current task' },
@@ -17,6 +18,12 @@ export const COMMANDS = [
 const CYRILLIC = 'йцукенгшщзфывапролдячсмить', LATIN = 'qwertyuiopasdfghjklzxcvbnm';
 const latin = text => [...text.toLowerCase()].map(c => LATIN[CYRILLIC.indexOf(c)] ?? c).join('');
 const names = command => [command.name, ...(command.aliases || [])];
+// The question of a "/btw" line ('' while none is written), or null when the line is something else. It is asked
+// beside the agent, at any moment (UI_API.md section 7).
+export function sideQuestion(text) {
+    const match = /^\/([^\s/]+)(?:\s+(.*))?$/s.exec(text.trim());
+    return match && latin(match[1]) === 'btw' ? (match[2] || '').trim() : null;
+}
 // The menu opens while the text is "/" and one word: a slash inside a message or a path opens nothing.
 export function slashQuery(text) {
     const match = /^\/([^\s/]*)$/.exec(text);

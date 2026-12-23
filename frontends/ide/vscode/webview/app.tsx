@@ -3,11 +3,12 @@ import { readImages, imageGoal, MAX_IMAGES, type ImageAttachment } from "../../.
 import { FolderOpen, History } from "lucide-preact"
 import { useEffect, useMemo, useReducer, useRef, useState } from "preact/hooks"
 
-import { ALL_COMMANDS, parseSlash, routeOf, sessionArgs, suggest } from "../../../tui/ink/commands"
+import { ALL_COMMANDS, parseSlash, routeOf, sessionArgs, sideQuestion, suggest } from "../../../tui/ink/commands"
 import { contextLabel, formatSeconds, formatTokens, outputLines } from "../../../tui/ink/format"
 import { exploreSummary, initialState, lastInflight, neighborsLabel, reduce, requestIsRussian } from "../../../tui/ink/state"
 import { relaunchOf, remoteNotice } from "../../../tui/ink/remote"
 import { findProvider, type ConfigInfo, type ProviderInfo, type SessionInfo, type ToWebview } from "../src/messages"
+import { BtwCard } from "./btw"
 import { Dialog, type Answer } from "./dialog"
 import { FirstRun, type ModelListState } from "./firstRun"
 import { CursorGlow } from "./glow"
@@ -30,6 +31,8 @@ import { toolLabel, toolName } from "../../../tui/ink/toolview"
 
 // The terminal-only commands make no sense inside an editor panel.
 const PANEL_COMMANDS = ALL_COMMANDS.filter((command) => command.name !== "tui" && command.name !== "quit")
+// What is taken while something runs too (`/btw`).
+const SIDE_COMMANDS = PANEL_COMMANDS.filter((command) => command.route === "side")
 const workspacePage = document.getElementById("root")?.dataset.layout === "workspace"
 const logoUrl = workspacePage ? workspaceMark : document.getElementById("root")?.dataset.logo ?? ""
 const projectName = document.getElementById("root")?.dataset.project ?? ""
@@ -237,9 +240,17 @@ export function App() {
 
   function submit(): void {
     const value = text.trim()
-    if ((!value && !images.length) || busy || loadingImages) return
-    setText("")
+    if ((!value && !images.length) || loadingImages) return
     const slash = parseSlash(value)
+    const route = slash ? routeOf(slash.name) : null
+    // While something runs only `/btw` goes; anything else waits in the box.
+    if (busy && route !== "side") return
+    setText("")
+    if (route === "side") {
+      const question = sideQuestion(value)
+      post({ type: "command", name: "btw", args: question ? [question] : [] })
+      return setView("chat")
+    }
     if (!slash) {
       // Names only: the agent reads a file itself when it needs the content.
       const files = attachments
@@ -251,7 +262,6 @@ export function App() {
       setAttachments([])
       return
     }
-    const route = routeOf(slash.name)
     if (route === "core") return runCommand(slash.name, slash.args)
     if (route === "turn") return runTurnCommand(slash.name, slash.args, value)
     if (slash.name === "help") return dispatch({ type: "note", tone: "info", text: HELP })
@@ -264,9 +274,30 @@ export function App() {
   const suggestions = prefix === "@" && !/\s/.test(text)
     ? mentions.filter((item) => item.toLowerCase().startsWith(text.toLowerCase())).slice(0, 12)
         .map((item) => ({ name: item.slice(1), hint: "", needsArgument: true }))
-    : suggest(text, PANEL_COMMANDS)
+    : suggest(text, busy ? SIDE_COMMANDS : PANEL_COMMANDS)
+
+  // A dialog of the running turn takes the card's place; the card is back once it is answered.
+  const btw = state.pending ? null : state.btw
+  function closeBtw(): void {
+    if (btw?.state === "answering") post({ type: "stopBtw", btwId: btw.id })
+    dispatch({ type: "btw_close" })
+  }
+  useEffect(() => {
+    if (!btw) return
+    function onKey(event: KeyboardEvent): void {
+      if (event.key === "Escape" && !event.defaultPrevented) closeBtw()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [btw?.id, btw?.state])
 
   function onKeyDown(event: KeyboardEvent): void {
+    // Escape closes the card and leaves the turn alone.
+    if (event.key === "Escape" && btw) {
+      event.preventDefault()
+      closeBtw()
+      return
+    }
     if (event.key === "Escape" && state.running && !state.pending) {
       // Escape pauses the agent and its helpers at a safe point; the stop button stops all.
       event.preventDefault()
@@ -507,6 +538,7 @@ export function App() {
             {metrics.tokensPerSecond && !workspacePage ? <span title="Estimated from output tokens and call time">≈{Math.round(metrics.tokensPerSecond)} tokens/s</span> : null}
           </div>
         ) : null}
+        {btw ? <BtwCard btw={btw} close={closeBtw} /> : null}
         {banner !== null ? (
           // The core's notice where the composer was, as tall as it: a calm stop, not an error.
           <div class="composer closed-bar" role="status">
@@ -538,8 +570,8 @@ export function App() {
           <textarea
             ref={input}
             rows={1}
-            disabled={busy || state.pending !== null}
-            placeholder={workspacePage && russianUi ? (busy ? "Работаю…" : "Опишите задачу или введите / для команд") : busy ? "Working…" : "Ask Kvist, or type / for commands"}
+            disabled={state.pending !== null}
+            placeholder={workspacePage && russianUi ? (busy ? "Работаю… /btw — спросить, как идёт" : "Опишите задачу или введите / для команд") : busy ? "Working… /btw asks how it goes" : "Ask Kvist, or type / for commands"}
             value={text}
             onInput={(event) => {
               setText((event.target as HTMLTextAreaElement).value)

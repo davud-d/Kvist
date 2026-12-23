@@ -102,6 +102,9 @@ export type CoreEvent =
   // words: `from_model` is always false). While `done` is false `text` is the next piece to append to the
   // line `aside_id` names; when it is true `text` is the whole line. Live-only: a journal never holds it.
   | { type: "aside"; aside_id: string; text: string; done: boolean; from_model: false }
+  // The answer to a `/btw` question, beside the work and never part of the conversation. `delta`: `text` is the
+  // next piece; `done`: the whole answer; `failed`: why. Live-only: a journal never holds it.
+  | { type: "btw"; btw_id: string; question: string; state: "started" | "delta" | "done" | "failed" | "stopped"; text: string }
   | { type: "debug"; message: string }
   | { type: "error"; message: string }
   | ({ type: "input_request" } & InputRequest)

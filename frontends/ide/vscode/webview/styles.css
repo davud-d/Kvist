@@ -296,6 +296,13 @@ body:not(.vscode-light) .first-run-logo { display: block; mix-blend-mode: lighte
 .suggestion-name { font-weight: 600; }
 .hint { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* A /btw question and its answer, docked above the composer. */
+.btw { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; padding: 10px 12px; border-radius: var(--r-md); background: var(--raise); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.btw-question { display: flex; gap: 6px; min-width: 0; font-weight: 600; }
+.btw-question .hint { font-weight: 400; }
+.btw-answer { max-height: 40vh; overflow-y: auto; }
+.btw-actions { display: flex; justify-content: flex-end; gap: 6px; }
+
 /* Dialogs raised by the core */
 .dialog { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--r-md); background: var(--raise); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kv) 45%, transparent); animation: rise .25s var(--ease); }
 .dialog-title { font-weight: 600; }

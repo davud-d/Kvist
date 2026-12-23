@@ -219,6 +219,39 @@ await scenario('hardware keyboard: Ctrl/Cmd+K opens the commands, Escape closes 
     assert.ok(posts.some(([path, body]) => path === '/send' && /run the tests/.test(body)));
 });
 
+await scenario('/btw while the agent works: a sheet above the composer, the turn untouched, Close stops it', async (page, posts) => {
+    await page.addInitScript(() => {
+        window.EventSource = class {
+            constructor() { window.stream = this; }
+            close() {}
+        };
+    });
+    await resize(page, 390, 844);
+    await open(page, sel('waiting'));
+    const live = event => page.evaluate(({ event, workspace }) => {
+        window.stream.onmessage({ data: JSON.stringify({ server_id: 'local', workspace, session: 'waiting', event }) });
+    }, { event, workspace: fx.workspace });
+    const commands = () => posts.filter(([path]) => path === '/command').map(([, body]) => JSON.parse(body));
+    await page.locator('#prompt').fill('/btw how is it going');
+    assert.equal(await page.locator('#send').getAttribute('data-mode'), 'send', 'not "Stop" for a side question');
+    await page.locator('#send').click();
+    assert.equal(await page.locator('#prompt').inputValue(), '');
+    await live({ type: 'btw', btw_id: 'b1', question: 'how is it going', state: 'started', text: '' });
+    await live({ type: 'btw', btw_id: 'b1', question: 'how is it going', state: 'delta', text: '**Halfway** there.' });
+    await page.waitForSelector('#btw .bubble strong');
+    assert.equal(await page.locator('#btw .btw-line').textContent(), '/btw how is it going');
+    const boxes = await Promise.all(['#request', '#btw', '#composer'].map(selector => page.locator(selector).boundingBox()));
+    assert.ok(boxes[0].y + boxes[0].height <= boxes[1].y + 1 && boxes[1].y + boxes[1].height <= boxes[2].y + 1, 'request, sheet, composer');
+    await live({ type: 'command_result', name: 'btw', ok: false, message: '', effects: { btw_id: 'old' } });
+    assert.equal(await page.locator('#request').isVisible(), true, 'the request stays open');
+    assert.equal(await page.locator('#toasts .toast').count(), 0);
+    await page.locator('#btw button', { hasText: 'Close' }).click();
+    assert.equal(await page.locator('#btw').isHidden(), true);
+    await page.waitForTimeout(100);
+    assert.deepEqual(commands().map(body => [body.name, ...body.args]), [['btw', 'how is it going'], ['btw_stop', 'b1']]);
+    assert.ok(!posts.some(([path]) => path === '/stop' || path === '/send' || path === '/control'), 'the turn is untouched');
+});
+
 await browser.close();
 server.close();
 if (failures.length) {

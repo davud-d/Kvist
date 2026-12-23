@@ -118,6 +118,8 @@ export class KvistChatView implements vscode.WebviewViewProvider {
                 return this.send(() => this.core?.cancel());
             case 'pause':
                 return this.send(() => this.core?.pause());
+            case 'stopBtw':
+                return this.send(() => this.core?.stopBtw(message.btwId));
             case 'relaunch':
                 return this.workElsewhere(message.machine, message.host, message.folder);
             case 'takeover':

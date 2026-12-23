@@ -58,6 +58,17 @@ let overflowing = 0
 // The fullscreen transcript leaves PgUp/PgDn to a dialog that needs them.
 export const dialogOwnsPaging = () => overflowing > 0
 
+// While `owns`, PgUp/PgDn are this view's, not the full screen transcript's.
+export function useOwnsPaging(owns: boolean): void {
+  useEffect(() => {
+    if (!owns) return
+    overflowing++
+    return () => {
+      overflowing--
+    }
+  }, [owns])
+}
+
 export function Scroll({ lines, room, russian }: { lines: readonly ReactNode[]; room: number; russian: boolean }) {
   const overflow = lines.length > room
   // The hint takes one of the rows.
@@ -66,13 +77,7 @@ export function Scroll({ lines, room, russian }: { lines: readonly ReactNode[]; 
   const [top, setTop] = useState(0)
   const start = Math.min(top, last)
   const below = last - start
-  useEffect(() => {
-    if (!overflow) return
-    overflowing++
-    return () => {
-      overflowing--
-    }
-  }, [overflow])
+  useOwnsPaging(overflow)
   useInput((_, key) => {
     const page = Math.max(1, size - 1)
     if (key.pageDown) setTop(Math.min(last, start + page))

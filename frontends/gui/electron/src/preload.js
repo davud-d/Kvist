@@ -88,6 +88,9 @@ contextBridge.exposeInMainWorld("kvist", {
   takeover: () => invoke("kvist:takeover"),
   stopHelper: (agentId) => invoke("kvist:stop-helper", { agentId }),
   undoRemembered: (lineId, workspace, options) => invoke("kvist:undo-remembered", { lineId, workspace, options }),
+  // `/btw`: a question beside the task (UI_API.md §7), answered through `onSide`.
+  askSide: (workspace, session, question) => invoke("kvist:btw", { workspace, session, question }),
+  stopSide: (btwId) => invoke("kvist:btw-stop", { btwId }),
   openViewer: (url) => invoke("kvist:open-viewer", { url }),
   showArtifact: (path) => invoke("kvist:show-artifact", { path }),
 
@@ -124,6 +127,7 @@ contextBridge.exposeInMainWorld("kvist", {
 
   renderMarkdown,
   onEvent: (listener) => subscribe("kvist:event", listener),
+  onSide: (listener) => subscribe("kvist:btw", listener),
   onForeignState: (listener) => subscribe("kvist:foreign-state", listener),
   onExit: (listener) => subscribe("kvist:exit", listener),
   onProtocolError: (listener) => subscribe("kvist:protocol-error", listener),

@@ -56,6 +56,10 @@ the browser and on the phone as a line that goes to the core as a goal; the answ
 message, and a best-of decision is an ordinary request whose verdict is shown in full in its panel. A command
 the core refuses (no question, a count out of range) leaves the session idle. There is no arena screen here.
 
+`/btw <question>` asks how the work goes, during a turn or after it, without touching it: in the browser Enter is
+enough, on the phone the send button. The answer appears in a panel above the input with Copy and Close (Escape also
+closes it); it is not part of the conversation and is gone after a reload.
+
 - **Trust.** The first time, the phone taps the computer in its list, and **this computer asks its owner in a
   window of the desktop** (zenity, yad or kdialog on Linux, a dialog on macOS, a message box on Windows; with
   no desktop session it cannot ask and the phone is told so). On "Allow" the phone gets a token of its own,

@@ -65,6 +65,7 @@
     ensureConfig: () => ensureConfig(),
     commands: () => slashCommands(),
     onSubmit: (text, images) => void startTask(text, images),
+    onSide: (question) => askSide(question),
     onStop: () => void stopTask(),
     openSettings: (section) => showView("settings", section),
     addProvider: () => K.pages.customProviderDialog(() => { state.configStale = true; composer.updateChips() }),
@@ -72,6 +73,25 @@
     chooseProject: () => openProjectMenu($("attach-btn")),
     skillList: () => loadSkills(),
   })
+
+  const side = new K.SidePanel($("btw"), {
+    send: (workspace, session, question) => void root.kvist.askSide(workspace, session, question).catch((error) => {
+      side.receive({ workspace, session, event: { type: "command_result", name: "btw", ok: false, message: error.message } })
+    }),
+    stop: (btwId) => void root.kvist.stopSide(btwId).catch((error) => K.toast(error.message, { kind: "error" })),
+    markdown: (text) => K.markdownNode(text),
+    copy: (text) => void K.copyText(text),
+    toast: (text) => K.toast(text, { kind: "error" }),
+  })
+
+  function askSide(question) {
+    if (!state.activeSession) {
+      K.toast("There is no conversation to ask about yet.", { kind: "warn" })
+      return false
+    }
+    side.ask(state.workspace, state.activeSession, question)
+    return true
+  }
 
   const review = new K.ReviewPanel({
     thread: () => thread,
@@ -161,6 +181,7 @@
   }
 
   function renderChrome() {
+    side.show(state.workspace, state.activeSession)
     sidebar.render({ projects: state.projects, workspace: state.workspace, activeSession: state.activeSession, running: state.running, awaiting: state.requests.length > 0 })
     const inThread = state.view === "thread"
     const title = inThread ? threadTitle() : { skills: "Skills", memory: "Memory", settings: "Settings" }[state.view]
@@ -772,6 +793,7 @@
   function slashCommands() {
     return [
       { name: "new", icon: "compose", label: "Start a new thread", run: () => void newThread(state.workspace) },
+      { name: "btw", icon: "info", label: "Ask how the work goes without stopping it: /btw <question>", run: () => composer.setText("/btw ") },
       { name: "resume", icon: "undo", label: "Resume the unfinished task", run: () => (state.hasCheckpoint ? void resumeTask() : K.toast("Nothing to resume here.")) },
       { name: "council", icon: "sparkle", label: "Ask four read-only members: /council <question>", run: (question) => void startTurnCommand("council", question) },
       { name: "best-of", icon: "branch", label: "Run several executors on a task and pick one: /best-of [N] <task>", run: (question) => void startTurnCommand("best-of", question) },
@@ -899,12 +921,17 @@
       else if (ctrl && event.shiftKey && key === "d") { event.preventDefault(); review.toggle() }
       else if (ctrl && key === ",") { event.preventDefault(); showView("settings") }
       else if (event.altKey && /^[1-9]$/.test(event.key)) { event.preventDefault(); openNthThread(Number(event.key)) }
-      else if (event.key === "Escape" && state.running && !document.querySelector(".modal-backdrop, .popover") && !composer.suggestions.length) { event.preventDefault(); void pauseTask() }
+      else if (event.key === "Escape" && !document.querySelector(".modal-backdrop, .popover") && !composer.suggestions.length) {
+        // The /btw panel closes before anything touches the task.
+        if (state.view === "thread" && side.close()) event.preventDefault()
+        else if (state.running) { event.preventDefault(); void pauseTask() }
+      }
     })
   }
 
   // --- start-up -----------------------------------------------------------------------------------------------------------------------------
   root.kvist.onEvent(handleEvent)
+  root.kvist.onSide((payload) => side.receive(payload))
   // A folder whose `.kvist` Kvist did not make here: the main process asks, and only a button below answers it.
   // Closing the dialog (Esc, the X, a click outside) is no answer: nothing is read, and the next try asks again.
   root.kvist.onForeignState(({ workspace }) => {

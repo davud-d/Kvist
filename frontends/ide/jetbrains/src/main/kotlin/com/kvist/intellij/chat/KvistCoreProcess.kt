@@ -58,6 +58,8 @@ class KvistCoreProcess(
     private val lock = Any()
     private val pending = ConcurrentHashMap<String, String>()
     private val keptOnStop = ConcurrentHashMap.newKeySet<String>()
+    // The `/btw` answer being written: a newer question takes its card, so it is stopped then. The reader thread's.
+    private var btwAnswering = ""
     private var process: Process? = null
     private var stdin: Writer? = null
     @Volatile private var stopping = false
@@ -130,6 +132,30 @@ class KvistCoreProcess(
     // Pause at the next safe point; the task and its live resources stay.
     fun pause() {
         writeLine("""{"type":"pause"}""")
+    }
+
+    // A `/btw` answer nobody will read: its card was closed before it was done.
+    fun stopBtw(btwId: String) {
+        writeLine(stopBtwLine(btwId))
+    }
+
+    private fun stopBtwLine(btwId: String): String {
+        val message = JsonObject()
+        message.addProperty("type", "btw_stop")
+        message.addProperty("btw_id", btwId)
+        return message.toString()
+    }
+
+    private fun followBtw(event: JsonObject) {
+        val id = event.stringField("btw_id") ?: return
+        when (event.stringField("state")) {
+            "started" -> {
+                if (btwAnswering.isNotEmpty()) tryWriteLine(stopBtwLine(btwAnswering))
+                btwAnswering = id
+            }
+            "delta" -> Unit
+            else -> if (id == btwAnswering) btwAnswering = ""
+        }
     }
 
     // A core on a server lets one frontend write; this asks to be that one (UI_API.md section 8g).
@@ -230,6 +256,7 @@ class KvistCoreProcess(
                 if (!deniedOnStop(event.stringField("purpose"))) keptOnStop += id
             }
         }
+        if (type == "btw") followBtw(event)
         listener.onEvent(event)
         return true
     }
@@ -265,7 +292,7 @@ class KvistCoreProcess(
             writeLine(line)
         }
         catch (exception: IOException) {
-            LOG.info("Could not deny an open Kvist request: ${exception.message}")
+            LOG.info("Could not write to the Kvist core: ${exception.message}")
         }
     }
 

@@ -331,6 +331,29 @@ a.btn { text-decoration: none; }
 .choice { display: flex; gap: 10px; align-items: center; min-height: 40px; padding: 4px 10px; background: var(--shade); box-shadow: 0 0 0 2px var(--ink); }
 .field { width: 100%; min-height: 46px; padding: 0 12px; background: var(--shade); border: 0; margin-top: 8px; }
 
+/* /btw: the sheet above the composer for a question asked beside the work. Plain: a thin rule on top, no
+   outline; long answers scroll inside, and with a request open it leaves the request its room. */
+.btw {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 46dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 4px max(14px, env(safe-area-inset-right)) 6px max(14px, env(safe-area-inset-left));
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.sheet:not([hidden]) ~ .btw { max-height: 24dvh; }
+.btw-head { flex: none; display: flex; align-items: center; gap: 4px; }
+.btw-line { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
+.btw-question, .btw-note { color: var(--dim); }
+.btw-button { flex: none; min-height: 40px; padding: 0 8px; border: 0; background: none; font-size: 13px; font-weight: 700; color: var(--accent); cursor: pointer; }
+.btw-button:disabled { opacity: 0.45; }
+.btw-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.btw-body .bubble { padding: 0 0 4px; background: none; box-shadow: none; white-space: normal; }
+.btw-note { font-size: 13px; padding: 2px 0 4px; }
+.btw-thinking::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 6px; background: var(--accent); animation: blink 0.8s steps(2, jump-none) infinite; }
+
 .composer {
   flex: none;
   display: flex;
@@ -340,6 +363,7 @@ a.btn { text-decoration: none; }
   background: var(--surface);
   box-shadow: 0 calc(var(--o) * -1) 0 0 var(--ink);
 }
+.btw:not([hidden]) + .composer { box-shadow: none; }
 textarea {
   flex: 1;
   min-width: 0;

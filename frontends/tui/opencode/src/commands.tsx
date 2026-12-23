@@ -153,6 +153,7 @@ export function createCommands(deps: CommandDeps): KeymapCommand[] {
     }),
     named({ id: "opencode.status", title: "View status", group: "System", slash: { name: "status" }, run: () => open(() => <DialogStatus />) }),
     named({ id: "help.show", title: "Help", group: "System", slash: { name: "help" }, run: () => open(() => <DialogHelp />) }),
+    named({ id: "kvist.btw", title: "Ask how the work goes without stopping it: /btw <question>", group: "Kvist", slash: { name: "btw", arguments: true }, run: (input) => kvist.aside(input?.trim() ?? "") }),
     named({ id: "kvist.debug", title: "Show or hide debug events", group: "System", slash: { name: "debug" }, run: () => kvist.dispatch({ type: "toggle_debug" }) }),
     named({ id: "kvist.clear", title: "Clear the screen", group: "System", slash: { name: "clear" }, run: () => kvist.dispatch({ type: "clear" }) }),
     named({ id: "kvist.tui", title: "Choose the terminal interface", group: "System", slash: { name: "tui" }, run: chooseInterface }),

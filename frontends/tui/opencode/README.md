@@ -42,6 +42,7 @@ These are OpenCode's default key bindings (`<leader>` is `Ctrl+X`).
 | `<leader>` then `n` `l` `m` `a` `t` `b` `s` `u` `y` `h` `q` | new session, sessions, models, roles, themes, sidebar, status, undo, copy last answer, help, quit |
 | `Ctrl+R` | rename the session |
 | `Esc` twice | pause the run and keep its state |
+| `c` / `Esc` / `Up` `Down` | in the `/btw` panel: copy the answer / close the panel (the run goes on) / scroll |
 | `Ctrl+C` | clear the input; with an empty input and a run in progress, stop everything; twice at rest, quit |
 | `PgUp` / `PgDn` | scroll the transcript |
 | `Up` / `Down` | between lines of the text; at its edge, first to the start or end, then through earlier requests. Under an empty first-run box they choose one of three suggested requests (`Tab` or `Enter` puts it in the box) |
@@ -58,6 +59,7 @@ Selecting text with the mouse copies it on release.
 | model and its variants | the fast and the smart model; reasoning effort |
 | connect a provider | `/provider`, `/change-api`, `/settings-api` (the core's own dialogs, drawn as OpenCode dialogs) |
 | sessions, fork, undo | `/session`, `/new`, `/revert`, `/changes` |
+| (nothing) | `/btw <question>`: asks how the work goes, during a turn or after it. The answer is a panel in the prompt's place, not part of the transcript. |
 | (nothing) | `/council <question>` and `/best-of [N] <task>`: turns of the agent. They run until `turn_end`, can be stopped like any turn, end with the answer as a message, and a best-of decision is an ordinary choice whose verdict is in the transcript. No arena or council screen here (Glass and Pixel have them). |
 | `/export` a transcript | `/export` imports sessions from other agents (Claude Code, Codex, OpenCode, Cursor …) |
 | todo list, MCP servers | background jobs; the core's skills |

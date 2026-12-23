@@ -506,7 +506,7 @@ function Say({ text: full, settled }: { text: string; settled: boolean }) {
 // How long the button shows a checkmark after a successful copy.
 const COPIED_HOLD_MS = 1200
 
-async function copy(text: string): Promise<boolean> {
+export async function copy(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text)
     return true

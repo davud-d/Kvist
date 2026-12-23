@@ -38,6 +38,7 @@ const CARD_VERSION: i64 = 1;
 const PACE: Duration = Duration::from_millis(40);
 /// A provider this silent has lost the request; a thinking model streams its thought meanwhile.
 const LEAST_PATIENCE: f64 = 120.0;
+const OPENING_PATIENCE: Duration = Duration::from_secs(20);
 const TOKEN_PATIENCE: Duration = Duration::from_secs(20);
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 
@@ -211,7 +212,7 @@ impl Btw {
         if !owner::is_owned(&self.workspace) {
             return Err(nothing_yet());
         }
-        let (card, mut messages) = conversation(&self.workspace, session).ok_or_else(nothing_yet)?;
+        let (card, mut messages) = self.conversation(session, moment.running, stop)?;
         let protocol = Protocol::named(text_of(&card, "protocol")).ok_or_else(nothing_yet)?;
         let native = card.get("native").is_some_and(Value::is_true);
         if native {
@@ -239,6 +240,23 @@ impl Btw {
                 }
             }
             Err(failure) => Err(failure),
+        }
+    }
+
+    /// A session's first turn takes seconds before its first request is on disk: a question asked then waits for it.
+    fn conversation(&self, session: &str, running: bool, stop: &AtomicBool) -> Result<(Object, Vec<Object>), Failure> {
+        let started = Instant::now();
+        loop {
+            if let Some(found) = conversation(&self.workspace, session) {
+                return Ok(found);
+            }
+            if stop.load(Ordering::Relaxed) {
+                return Err(Failure::Stopped);
+            }
+            if !running || started.elapsed() > OPENING_PATIENCE {
+                return Err(nothing_yet());
+            }
+            thread::sleep(Duration::from_millis(100));
         }
     }
 

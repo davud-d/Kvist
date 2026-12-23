@@ -161,3 +161,78 @@ def test_an_undo_starts_the_core_of_a_conversation_that_has_none(tmp_path, monke
             runtime.control("w", "one", "pause")
     finally:
         process.terminate()
+
+
+_SIDE_CORE = r'''
+import json
+import sys
+
+def emit(event):
+    print(json.dumps(event), flush=True)
+
+emit({"type": "hello", "protocol_version": 1, "session": "one"})
+for line in sys.stdin:
+    payload = json.loads(line)
+    emit({"type": "debug", "message": json.dumps(payload)})
+    if payload.get("type") == "goal":
+        emit({"type": "live_start"})
+        emit({"type": "status", "status": "working", "step": 1})
+    if payload.get("name") == "btw":
+        emit({"type": "btw", "btw_id": "b1", "question": payload["args"][0], "state": "started", "text": ""})
+        emit({"type": "btw", "btw_id": "b1", "question": payload["args"][0], "state": "done", "text": "fine"})
+        emit({"type": "command_result", "name": "btw", "ok": True, "message": "fine", "effects": {"btw_id": "b1"}})
+'''
+
+
+def test_btw_goes_to_a_working_core_and_changes_nothing_about_its_turn(tmp_path):
+    core = tmp_path / "side-core"
+    core.write_text(f"#!{sys.executable}\n{_SIDE_CORE}", encoding="utf-8")
+    broker = EventBroker()
+    process = SessionProcess(server_id="local", workspace=tmp_path, session="one", broker=broker,
+                             command=[sys.executable, str(core)])
+    received = lambda: [json.loads(envelope.event["message"]) for envelope in broker.after(0, timeout=0)
+                        if envelope.event["type"] == "debug"]
+    try:
+        process.start()
+        # A core started only to be asked about its conversation does not leave the page "starting".
+        states = [envelope.event["state"] for envelope in broker.after(0, timeout=0)
+                  if envelope.event["type"] == "agent.state_changed"]
+        assert states[-1] == "idle"
+        process.send_goal("work")
+        _wait_for(lambda: process.snapshot().last_event_type == "status")
+        process.command("btw", ["how is it / going?"])
+        _wait_for(lambda: "command_result" in _types(broker))
+        assert received()[1] == {"type": "command", "name": "btw", "args": ["how is it / going?"]}
+        assert process.snapshot().state == ExecutionState.RUNNING
+        side = [envelope for envelope in broker.after(0, timeout=0)
+                if envelope.event["type"] in ("btw", "command_result")]
+        assert [envelope.durable for envelope in side] == [False, False, False]
+        process.command("btw_stop", ["b1"])
+        _wait_for(lambda: len(received()) == 3)
+        assert received()[2] == {"type": "btw_stop", "btw_id": "b1"}
+    finally:
+        process.terminate()
+
+
+def test_a_btw_result_does_not_unlock_a_model_change_in_flight(tmp_path):
+    process, _broker = _process(tmp_path)
+    try:
+        process.start()
+        process.command("effort", ["low"])
+        process._handle_event({"type": "command_result", "name": "btw", "ok": True, "message": "", "effects": {}})
+        with pytest.raises(ValueError, match="model change"):
+            process.send_goal("next")
+    finally:
+        process.terminate()
+
+
+def test_btw_starts_the_core_of_a_conversation_that_has_none_and_stop_does_not(tmp_path, monkeypatch):
+    asked = []
+    runtime = LocalRuntime.__new__(LocalRuntime)
+    process = SimpleNamespace(command=lambda name, args: asked.append((name, args)))
+    runtime.supervisor = SimpleNamespace(get_or_start=lambda *_: process, find=lambda *_: None)
+    monkeypatch.setattr(runtime, "_workspace", lambda workspace: tmp_path)
+    assert runtime.command("w", "one", "btw_stop", ["b1"]) == {"ok": True}
+    assert asked == []
+    runtime.command("w", "one", "btw", ["how"])
+    assert asked == [("btw", ["how"])]

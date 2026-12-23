@@ -22,6 +22,7 @@ const MANIFEST = {
     { name: "changes", description: "Show what the agent changed" },
     { name: "best-of", description: "Several agents try one task", via: "core" },
     { name: "council", description: "Four angles on one question", via: "core" },
+    { name: "btw", description: "Ask how the work goes without stopping it", via: "core", live: true },
   ],
   api_settings: [],
 };
@@ -215,8 +216,24 @@ export function createMock(emit) {
     ]);
   }
 
+  // `/btw`: the answer comes beside the turn, on timers of its own, so that stopping one leaves the other.
+  const sides = new Map();
+  let asked = 0;
+
+  function sideQuestion(agent, question) {
+    const id = `btw-${++asked}`;
+    const answer = "I have read `src/parser.py` and I am **fixing the edge case**.\n\n- the test is written\n- the suite has not run yet\n\nNext: `pytest -q`.";
+    const event = (state, text = "") => ({ type: "btw", btw_id: id, question, state, text });
+    const steps = [[30, event("started")]];
+    for (let at = 0; at < answer.length; at += 16) steps.push([at === 0 ? 300 : 40, event("delta", answer.slice(at, at + 16))]);
+    steps.push([40, event("done", answer)], [10, { type: "command_result", name: "btw", ok: true, message: answer, effects: { btw_id: id } }]);
+    let at = 0;
+    sides.set(id, steps.map(([gap, ev]) => setTimeout(() => emit(agent, ev), (at += gap))));
+  }
+
   function command(agent, message) {
     const name = message.name;
+    if (name === "btw") return sideQuestion(agent, message.args?.[0] ?? "");
     const result = (ok, text, effects = {}) => after(agent, 40, { type: "command_result", name, ok, message: text, effects });
     if (name === "best-of") bestOf(agent, message.args ?? []);
     else if (name === "council") council(agent, message.args ?? []);
@@ -271,6 +288,7 @@ export function createMock(emit) {
         if (message.request_id) pending.get(message.request_id)?.(message), pending.delete(message.request_id);
         else if (message.type === "goal") goal(id, message.text);
         else if (message.type === "command") command(id, message);
+        else if (message.type === "btw_stop") sides.get(message.btw_id)?.forEach(clearTimeout);
         else if (message.type === "cancel" || message.type === "pause") {
           cancel(id);
           script(id, [[20, { type: "final", message: "Stopped.", user_messages: [], outcome: "incomplete", paused: message.type === "pause" }], [10, { type: "turn_end" }]]);

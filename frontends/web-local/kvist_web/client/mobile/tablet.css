@@ -37,6 +37,7 @@
 /* The text keeps a reading width in the middle of the pane, however wide the pane is. */
 :root:not([data-layout="narrow"]) .feed,
 :root:not([data-layout="narrow"]) .composer,
+:root:not([data-layout="narrow"]) .btw,
 :root:not([data-layout="narrow"]) .chat > .sheet {
   padding-left: max(24px, calc((100% - var(--column)) / 2));
   padding-right: max(24px, calc((100% - var(--column)) / 2));

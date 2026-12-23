@@ -24,6 +24,7 @@ import { Toast, ToastProvider, useToast } from "./oc/tui/ui/toast"
 import { createCommands } from "./commands"
 import { KvistProvider, useKvist, type LaunchOptions } from "./kvist"
 import { ApprovalPrompt } from "./screens/approval"
+import { BtwPanel } from "./screens/btw"
 import { ClosedBar } from "./screens/closed"
 import { remoteNotice } from "../../ink/remote"
 import { Home } from "./screens/home"
@@ -187,6 +188,8 @@ function Shell(props: { onSession?(name: string): void; copy(text: string): Prom
   }
   const scrollPage = (direction: 1 | -1) => scroll?.scrollBy(direction * Math.max(1, Math.floor((scroll.viewport.height || 10) * 0.8)))
   const idle = () => !dialog.stack.length && !approval()
+  // The `/btw` panel, unless something that needs the person stands in its place; it comes back after.
+  const aside = () => (!state().remote && state().observer === null && !approval() ? state().btw : null)
 
   Keymap.createLayer(() => ({
     mode: "global",
@@ -215,12 +218,12 @@ function Shell(props: { onSession?(name: string): void; copy(text: string): Prom
       "messages.copy",
       "opencode.status",
       "help.show",
-      "session.page.up",
-      "session.page.down",
       "app.exit",
     ],
   }))
-  Keymap.createLayer(() => ({ enabled: () => idle() && state().running, bindings: ["session.interrupt"] }))
+  // Under the `/btw` panel Escape and the page keys are the panel's.
+  Keymap.createLayer(() => ({ enabled: () => idle() && !aside(), bindings: ["session.page.up", "session.page.down"] }))
+  Keymap.createLayer(() => ({ enabled: () => idle() && !aside() && state().running, bindings: ["session.interrupt"] }))
   Keymap.createLayer(() => ({ enabled: () => idle() && (promptRef()?.text ?? "") !== "", bindings: ["prompt.clear"] }))
   Keymap.createLayer(() => ({ enabled: () => idle() && (promptRef()?.text ?? "") === "", bindings: ["kvist.interrupt"] }))
 
@@ -270,18 +273,36 @@ function Shell(props: { onSession?(name: string): void; copy(text: string): Prom
   })
 
   // What replaces the prompt: a link to a server that is down, a session another frontend drives
-  // (its dialogs are the driver's to answer), an approval that waits, or the notice of a closed session.
-  const approvalView = () => {
-    const link = state().remote
-    if (link) return <ClosedBar notice={remoteNotice(link, /[а-яё]/i.test(link.reason))} active={false} />
-    const watching = state().observer
-    if (watching !== null) return <ClosedBar notice={watching} active={!dialog.stack.length} label={/[а-яё]/i.test(watching) ? "Перехватить" : "Take over"} onNewSession={() => kvist.takeOver()} />
-    const request = approval()
-    if (request) return <ApprovalPrompt request={request} onDecide={(decision) => kvist.answer(request, decision !== "no", decision === "remember")} />
-    const notice = state().closed
+  // (its dialogs are the driver's to answer), an approval that waits, the `/btw` panel, or the notice of a
+  // closed session. It is built once and kept: it reads these memos and not the state, which changes with
+  // every event and would build a new panel (and a second set of its key handlers) each time.
+  const link = createMemo(() => state().remote)
+  const watching = createMemo(() => state().observer)
+  const request = createMemo(approval)
+  const closedNotice = createMemo(() => state().closed)
+  const hasAside = createMemo(() => aside() !== null)
+  const replacement = createMemo(() => {
+    const down = link()
+    if (down) return <ClosedBar notice={remoteNotice(down, /[а-яё]/i.test(down.reason))} active={false} />
+    const driven = watching()
+    if (driven !== null) return <ClosedBar notice={driven} active={!dialog.stack.length} label={/[а-яё]/i.test(driven) ? "Перехватить" : "Take over"} onNewSession={() => kvist.takeOver()} />
+    const asked = request()
+    if (asked) return <ApprovalPrompt request={asked} onDecide={(decision) => kvist.answer(asked, decision !== "no", decision === "remember")} />
+    if (hasAside()) {
+      return (
+        <BtwPanel
+          btw={aside()!}
+          active={!dialog.stack.length}
+          onClose={kvist.closeAside}
+          copy={props.copy}
+          onFailure={(message) => kvist.note(message, "error")}
+        />
+      )
+    }
+    const notice = closedNotice()
     if (notice === null) return undefined
     return <ClosedBar notice={notice} active={!state().running && !state().command && !dialog.stack.length} onNewSession={() => void kvist.run("new").catch((error: Error) => kvist.note(error.message, "warn"))} />
-  }
+  })
 
   // Releasing a drag copies what it selected; ctrl+c with a selection clears it instead of stopping the turn.
   useKeyboard((event) => Selection.handleSelectionKey(renderer, toast, event, clipboard, true))
@@ -297,13 +318,13 @@ function Shell(props: { onSession?(name: string): void; copy(text: string): Prom
       <Toast />
       <Show
         when={route() === "session"}
-        fallback={<Home ref={setPromptRef} commands={commands()} disabled={state().pending !== null && !approval()} approval={approvalView()} />}
+        fallback={<Home ref={setPromptRef} commands={commands()} disabled={state().pending !== null && !approval()} approval={replacement()} />}
       >
         <Session
           ref={setPromptRef}
           commands={commands()}
           disabled={state().pending !== null && !approval()}
-          approval={approvalView()}
+          approval={replacement()}
           stopArmed={stopArmedAt() > 0}
           scrollRef={(element) => (scroll = element)}
         />

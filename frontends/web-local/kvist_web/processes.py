@@ -38,6 +38,8 @@ _TRANSIENT_CORE_EVENTS = frozenset(
         "job_output",
         "context",
         "command_result",
+        # The answer to /btw: never part of the conversation.
+        "btw",
         # Written by stdio-multi straight to stdout, like command_result (the real session after a foreign-state question).
         "session",
         # Best-of snapshots, an executor's calls and its patch are live only (UI_API.md section 7).
@@ -134,6 +136,10 @@ class SessionProcess:
         snapshot = self.snapshot()
         if snapshot.state == ExecutionState.FAILED:
             raise RuntimeError(snapshot.error or "Kvist core failed to start.")
+        with self._state_lock:
+            # A core started for something other than a goal (/btw, an undo) must not stay "starting" on the page.
+            if self._snapshot.state == ExecutionState.IDLE:
+                self._set_state(ExecutionState.IDLE)
 
     def send_goal(self, text: str) -> None:
         if not text.strip():
@@ -160,6 +166,13 @@ class SessionProcess:
 
         if not isinstance(args, list) or not all(isinstance(v, str) and v.strip() for v in args):
             raise ValueError("Command arguments must be nonempty text.")
+        # /btw runs beside anything, a turn included: it takes no part in the process's state (UI_API.md section 7).
+        if name == "btw" and args:
+            self._write({"type": "command", "name": name, "args": args})
+            return
+        if name == "btw_stop" and len(args) == 1:
+            self._write({"type": "btw_stop", "btw_id": args[0]})
+            return
         if not ((name == "models" and len(args) == len(MODEL_ROLES)) or
                 (name == "effort" and len(args) == 1 and args[0] in EFFORT_LEVELS) or
                 (name == "role" and len(args) == 1 and args[0] in ROLE_CHOICES)):
@@ -326,6 +339,8 @@ class SessionProcess:
             elif kind == "error":
                 self._snapshot.state = ExecutionState.FAILED
                 self._snapshot.error = str(event.get("message", "Kvist failed."))
+            elif kind == "command_result" and event.get("name") == "btw":
+                pass
             elif kind == "command_result" and self._command_in_flight:
                 self._command_in_flight = False
                 self._snapshot.pending_input = None

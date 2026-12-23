@@ -7,17 +7,18 @@ import { t } from './i18n.js';
 // The core's own commands do the work (model, reasoning, role), so a change is saved the way the other
 // interfaces save it, and the answer comes back as a command_result event.
 
-const PHONE = ['model', 'reasoning', 'role', 'diff', 'new', 'stop'];
+const PHONE = ['model', 'reasoning', 'role', 'btw', 'diff', 'new', 'stop'];
 const KIND = { model: 'model', reasoning: 'effort', role: 'role' };
 const effortLabel = value => (value === 'false' ? 'off' : value);
 
-// ctx: selection(), hello() (what the core said about itself), busy(), createSession(), stop(), toast(text).
+// ctx: selection(), hello() (what the core said about itself), busy(), createSession(), stop(), toast(text), prefill(text).
 export function createControls(ctx) {
     const modelId = () => ctx.hello().models?.fast || ctx.hello().model || '';
     const current = {
         model: () => { const id = modelId(); return ctx.hello().model_names?.[id] || id; },
         reasoning: () => effortLabel(String(ctx.hello().effort ?? '')),
         role: () => ctx.hello().role || '',
+        btw: () => t('btwHint'),
     };
 
     function main() {
@@ -96,6 +97,11 @@ export function createControls(ctx) {
     function run(name) {
         if (name === 'model' || name === 'reasoning' || name === 'role') return choose(name);
         if (name === 'diff') return diff();
+        if (name === 'btw') {
+            closeMenu();
+            ctx.prefill('/btw ');
+            return Promise.resolve();
+        }
         if (name === 'new') {
             closeMenu();
             return ctx.createSession();

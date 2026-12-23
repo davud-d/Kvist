@@ -45,7 +45,7 @@ function reportView(report) {
 }
 
 // ctx: state() -> { selection, blocks, pending, inbox }; open(selection); toast(text); request (the sheet),
-// chat and composer (where the sheet lives when the desk does not hold it); toggle (the drawer's button).
+// chat and after (the sheet lives in the conversation before it when the desk does not hold it); toggle (the drawer's button).
 export function createDesk(root, ctx) {
     let mode = 'narrow', tab = 'activity', drawerOpen = false;
     // forSession starts as null, so the first update counts as arriving at a session (or at none).
@@ -212,7 +212,7 @@ export function createDesk(root, ctx) {
             if (mode === 'narrow') drawerOpen = false;
             // Wide: the request is the desk's first thing. Otherwise it goes back to sit above the composer.
             if (mode === 'wide') requestSlot.append(ctx.request);
-            else ctx.chat.insertBefore(ctx.request, ctx.composer);
+            else ctx.chat.insertBefore(ctx.request, ctx.after);
             paintShell();
         },
         update() {

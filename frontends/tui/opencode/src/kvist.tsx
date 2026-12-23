@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs"
 
 import { batch, createContext, createSignal, onCleanup, onMount, useContext, type Accessor, type ParentProps } from "solid-js"
 
-import { newPluginProblems, parseSlash, routeOf, sessionArgs, setPluginCommands } from "../../ink/commands.js"
+import { newPluginProblems, parseSlash, routeOf, sessionArgs, setPluginCommands, sideQuestion } from "../../ink/commands.js"
 import { KvistCore, type CoreCommand, type CoreOptions } from "../../ink/core.js"
 import { englishOnly } from "../../ink/format.js"
 import { relaunchOf, restartOf } from "../../ink/remote.js"
@@ -60,6 +60,10 @@ export interface Kvist {
   run(name: string, args?: string[]): Promise<CommandResult>
   // A typed slash command: routed to the UI, the core or the classic notice.
   slash(text: string): void
+  // `/btw`: taken at any moment, it keeps nothing busy; the answer arrives as `state().btw`.
+  aside(question: string): void
+  // Closes its panel, stopping an unfinished answer and nothing else.
+  closeAside(): void
   answer(request: InputRequest, value: boolean | string | null, remember?: boolean): void
   cancel(): void
   pause(): void
@@ -211,6 +215,20 @@ export function KvistProvider(props: ParentProps<{ options: LaunchOptions; onQui
     run(name, args).catch((error: Error) => note(error.message, "warn"))
   }
 
+  const aside = (question: string) => {
+    try {
+      core.sendCommand("btw", question ? [question] : [])
+    } catch (error) {
+      note(error instanceof Error ? error.message : String(error), "error")
+    }
+  }
+
+  const closeAside = () => {
+    const btw = state().btw
+    if (btw?.state === "answering") core.stopBtw(btw.id)
+    dispatch({ type: "btw_close" })
+  }
+
   const local: Kvist["local"] = { handler: () => false }
 
   const slash = (text: string) => {
@@ -219,6 +237,8 @@ export function KvistProvider(props: ParentProps<{ options: LaunchOptions; onQui
     const { name, args } = parsed
     if (local.handler(name, args)) return
     switch (routeOf(name)) {
+      case "side":
+        return aside(sideQuestion(text))
       case "turn":
       case "core":
         return runQuietly(name, name === "session" ? sessionArgs(args) : name === "new" ? args.slice(0, 1) : args)
@@ -290,6 +310,8 @@ export function KvistProvider(props: ParentProps<{ options: LaunchOptions; onQui
     submit,
     run,
     slash,
+    aside,
+    closeAside,
     answer,
     cancel: () => {
       dispatch({ type: "interrupt" })

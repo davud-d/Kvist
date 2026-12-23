@@ -2,7 +2,7 @@ import { Box, Static, Text, useApp, useInput, useStdout } from "ink"
 import { writeFileSync } from "node:fs"
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 
-import { CLASSIC_COMMAND, EFFORTS, FRONTENDS, FRONTEND_REQUEST_ID, NAME_WIDTH, frontendOf, parseSlash, routeOf, sessionArgs, newPluginProblems, setConnectedServices, setPluginCommands, suggest } from "../commands.js"
+import { CLASSIC_COMMAND, EFFORTS, FRONTENDS, FRONTEND_REQUEST_ID, MAX_VISIBLE_SUGGESTIONS, NAME_WIDTH, frontendOf, parseSlash, routeOf, sessionArgs, newPluginProblems, setConnectedServices, setPluginCommands, sideQuestion, suggest } from "../commands.js"
 import { copyToClipboard } from "../clipboard.js"
 import { restoreWindowTitle, setWindowTitle } from "../window-title.js"
 import { KvistCore, type CoreCommand } from "../core.js"
@@ -10,7 +10,7 @@ import type { Pointer } from "../pointer.js"
 import type { CoreEvent, JournalEvent } from "../protocol.js"
 import { contextLabel, englishOnly } from "../format.js"
 import { addInputHistory, inputHistory, sessionHistory } from "../session.js"
-import { answerFromEnd, initialState, neighborsLabel, reduce, requestIsRussian } from "../state.js"
+import { answerFromEnd, initialState, neighborsLabel, reduce, requestIsRussian, type State } from "../state.js"
 import type { Starters } from "../starters.js"
 import { ClaudePrompt } from "./skins/claude-code/dialogs.js"
 import { ClaudeFooter, NoticeLine, nextMode, modeOf, type Mode } from "./skins/claude-code/chrome.js"
@@ -19,6 +19,7 @@ import { ClaudeItemView, FoldLine, WidthContext, collapse, type Entry } from "./
 import { ClaudeLive, ClaudeLiveBottom } from "./skins/claude-code/live.js"
 import { Pager, transcriptLines } from "./skins/claude-code/pager.js"
 import { useWindowSize } from "./window-size.js"
+import { BtwPanel, btwRows } from "./btw.js"
 import { ViewContext } from "./context.js"
 import { NoticeBar, InputBox } from "./input.js"
 import { saveSnow, snowWanted } from "../snow-choice.js"
@@ -283,6 +284,21 @@ export function App(props: AppProps) {
     }
   }, [note])
 
+  // `/btw` goes at any moment: the core answers it beside whatever runs, so nothing here waits or locks.
+  const askAside = useCallback((question: string) => {
+    try {
+      core.current?.sendCommand("btw", question ? [question] : [])
+    } catch (error) {
+      note(error instanceof Error ? error.message : String(error), "error")
+    }
+  }, [note])
+
+  const closeBtw = useCallback(() => {
+    const btw = stateRef.current.btw
+    if (btw?.state === "answering") core.current?.stopBtw(btw.id)
+    dispatch({ type: "btw_close" })
+  }, [])
+
   // The launcher checks the server (and offers to install the service there), then starts this
   // interface again with the core on it, or on this machine for "local".
   const switchRemote = useCallback((choice: string) => {
@@ -372,12 +388,14 @@ export function App(props: AppProps) {
         return sendCommand(name, name === "session" ? sessionArgs(args) : name === "new" ? args.slice(0, 1) : args)
       case "turn":
         return sendTurnCommand(name, args, text.trim())
+      case "side":
+        return askAside(sideQuestion(text))
       case "classic":
         return note(CLASSIC_NOTE, "warn")
       default:
         return note(`Unknown command /${name}. Try /help.`, "warn")
     }
-  }, [runLocal, sendCommand, sendTurnCommand, note])
+  }, [runLocal, sendCommand, sendTurnCommand, askAside, note])
 
   const submit = useCallback((raw: string, shown: string = raw) => {
     const text = raw.trim()
@@ -388,8 +406,10 @@ export function App(props: AppProps) {
     if (props.skin === "claude" && (stateRef.current.running || stateRef.current.command) && !text.startsWith("/")) return setQueued((waiting) => [...waiting, raw])
     // A "goal" command is an ordinary request the core expands itself.
     if (text.startsWith("/") && routeOf(parseSlash(text)?.name ?? "") !== "goal") {
-      // The reply of a command hangs off its echo, as in Claude Code; a turn command shows its own request.
-      if (props.skin === "claude" && routeOf(parseSlash(text)?.name ?? "") !== "turn") dispatch({ type: "echo", text })
+      // The reply of a command hangs off its echo, as in Claude Code; a turn command shows its own request, and
+      // `/btw` has its panel.
+      const route = routeOf(parseSlash(text)?.name ?? "")
+      if (props.skin === "claude" && route !== "turn" && route !== "side") dispatch({ type: "echo", text })
       return void runCommand(text)
     }
     try {
@@ -444,6 +464,13 @@ export function App(props: AppProps) {
     submit(next)
   }, [idle, queued, wantedMode, wantedEffort, props.skin, submit, state.closed, state.observer, state.remote])
 
+  // The Ink skin takes only a `/btw` line while a turn runs; anything else stays in the box.
+  const takenWhileBusy = (line: string) => {
+    if (!stateRef.current.running || routeOf(parseSlash(line.trim())?.name ?? "") === "side") return true
+    note("Wait for the current run to finish.", "warn")
+    return false
+  }
+
   // Ctrl+C stops everything the task runs; Escape (twice) pauses it and keeps its state.
   const stop = () => {
     setQueued([])
@@ -470,6 +497,8 @@ export function App(props: AppProps) {
   useInput((input, key) => {
     const current = stateRef.current
     if (props.skin === "claude" && pager) return
+    // Escape closes the `/btw` panel and leaves the turn alone.
+    if (key.escape && btwShown(current)) return closeBtw()
     if (input === "d" && key.ctrl && !current.running && !current.pending) return askToExit("D")
     if (props.skin === "claude" && key.ctrl && input === "o" && !current.pending) {
       return setPager(transcriptLines(current.items, view, current, Math.max(20, columns - 1), current.showDebug))
@@ -534,6 +563,7 @@ export function App(props: AppProps) {
   const configuredRole = state.info.role || props.role
   const role = state.running ? (state.info.routedRole ?? configuredRole) : configuredRole
   const armed = stopArmedAt > 0
+  const aside = btwShown(state)
   // The claude skin speaks English only.
   const russian = props.skin === "claude" ? false : requestIsRussian(state)
   const view = { workspace: props.workspace, info: state.info, effort: state.effort, russian, denied: denied.current, pointer: props.pointer ?? null }
@@ -572,7 +602,7 @@ export function App(props: AppProps) {
 
   // Snow falls while there is nothing to read: only the welcome on the screen and nothing asked.
   const untouched = claude ? entries.every((entry) => "item" in entry && entry.item.kind === "banner") : state.items.every((item) => item.kind === "banner")
-  const waiting = idle && state.closed === null && state.observer === null && state.remote === null && !pager && !leaving
+  const waiting = idle && state.btw === null && state.closed === null && state.observer === null && state.remote === null && !pager && !leaving
   const sky = snowOn && untouched && waiting && stdout.isTTY === true && rows >= SNOW_MIN_ROWS
   const snow = sky && boxEmpty ? <Snow hint="/snow to turn off" /> : null
   // Inline, the sky keeps its room while a line is typed, so the input does not jump; the first message takes it away.
@@ -600,6 +630,8 @@ export function App(props: AppProps) {
           russian={russian}
         />
       </>
+    ) : aside ? (
+      <BtwPanel btw={aside} />
     ) : state.closed !== null ? (
       <NoticeBar notice={state.closed} active={!state.running && !state.command} caption={footer} onEnter={() => sendCommand("new", [])} />
     ) : (
@@ -633,7 +665,9 @@ export function App(props: AppProps) {
         onSubmit={submit}
       />
     )
-    const live = <ClaudeLive state={state} held={held?.fold ?? null} queued={queued} rows={rows} effort={state.effort} paused={state.taskState === "pause_requested"} />
+    // What the panel takes, the streamed answer above it gives up.
+    const liveRows = aside ? rows - btwRows(rows) : rows
+    const live = <ClaudeLive state={state} held={held?.fold ?? null} queued={queued} rows={liveRows} effort={state.effort} paused={state.taskState === "pause_requested"} />
     if (props.pointer) {
       const followKey = state.items.filter((item) => item.kind === "user").length + queued.length
       return (
@@ -664,7 +698,7 @@ export function App(props: AppProps) {
                     {"item" in entry ? <ClaudeItemView item={entry.item} showDebug={state.showDebug} /> : <FoldLine fold={entry.fold} />}
                   </Box>
                 ))}
-                <ClaudeLive state={state} held={held?.fold ?? null} queued={queued} rows={rows} effort={state.effort} paused={state.taskState === "pause_requested"} pinned />
+                <ClaudeLive state={state} held={held?.fold ?? null} queued={queued} rows={liveRows} effort={state.effort} paused={state.taskState === "pause_requested"} pinned />
               </ClaudeScreen>
             )}
           </WidthContext.Provider>
@@ -710,12 +744,15 @@ export function App(props: AppProps) {
     <NoticeBar notice={state.observer} active onEnter={() => core.current?.takeOver()} caption={caption} />
   ) : state.pending ? (
     <Prompt key={state.pending.request_id} request={state.pending} onAnswer={answer} />
+  ) : aside ? (
+    <BtwPanel btw={aside} />
   ) : state.closed !== null ? (
     // Enter takes the same way as /new.
     <NoticeBar notice={state.closed} active={!state.running && !state.command} caption={caption} onEnter={() => sendCommand("new", [])} />
   ) : (
     <InputBox mentions={mentions}
-      active={!state.running && !state.command}
+      active={!state.command}
+      accepts={takenWhileBusy}
       history={history}
       placeholder={state.command ? `running /${state.command}…` : state.running ? "working…" : "Ask Kvist, or / for commands"}
       starters={historyRead && history.length === 0 && !state.items.some((item) => item.kind === "user") ? props.starters : null}
@@ -736,13 +773,20 @@ export function App(props: AppProps) {
       </Static>
       <Box flexDirection="column" minHeight={skyRows}>
         {sky ? <Box flexGrow={1}>{snow}</Box> : null}
-        <Live state={state} />
+        {/* A panel below, or the command menu of a line being typed, takes its rows from the streamed answer. */}
+        <Live state={state} rows={rows - (aside ? btwRows(rows) : boxEmpty ? 0 : MAX_VISIBLE_SUGGESTIONS + 1)} />
         {jobs}
         {input}
-        <Footer running={state.running} armed={armed} usage={state.usage} version={state.info.kvistVersion} />
+        {/* Under the panel its keys would be wrong: Escape closes it. */}
+        {aside ? null : <Footer running={state.running} armed={armed} usage={state.usage} version={state.info.kvistVersion} />}
       </Box>
     </ViewContext.Provider>
   )
+}
+
+// The `/btw` panel, unless something that needs the person stands in its place; it comes back after.
+function btwShown(state: State): State["btw"] {
+  return state.pending === null && state.remote === null && state.observer === null ? state.btw : null
 }
 
 // What an entry of the claude skin draws; reasoning and hidden debug notes draw nothing.

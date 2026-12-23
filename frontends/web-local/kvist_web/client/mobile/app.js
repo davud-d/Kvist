@@ -2,6 +2,8 @@ import { mountMentions } from "/assets/utils/mentions.js";
 import { api } from '/assets/utils/api.js';
 import { initialState, reduce, reducesLive, LATE_LINE_READS_MS } from '/assets/features/blocks.js';
 import { answerSummary } from '/assets/features/format.js';
+import { sideQuestion } from '/assets/features/commands.js';
+import { createSidePanel } from '/assets/features/side-panel.js';
 import { $, el } from '/assets/utils/ui.js';
 import { isWinter } from './season.js';
 import { lang, t } from './i18n.js';
@@ -60,7 +62,7 @@ const desk = createDesk($('#desk'), {
     state: () => ({ selection: app.selection, blocks: app.feedState.blocks, pending: pendingRequest(), inbox: app.navigation.inbox || [] }),
     open: selection => go(selection),
     toast: message => toast(message),
-    request: sheet, chat: $('#chat'), composer: $('#composer'), toggle: $('#desk-toggle'),
+    request: sheet, chat: $('#chat'), after: $('#btw'), toggle: $('#desk-toggle'),
 });
 desk.setMode(layout.mode);
 
@@ -71,6 +73,21 @@ const controls = createControls({
     busy: () => BUSY.has(app.execution),
     createSession: () => (app.selection ? createSession({ serverId: app.selection.serverId, workspace: app.selection.workspace }) : Promise.resolve()),
     stop: () => (app.selection ? api.stop(app.selection) : Promise.resolve()),
+    toast: message => toast(message),
+    prefill: text => {
+        prompt.value = text;
+        autosize();
+        paintComposer();
+        prompt.focus();
+    },
+});
+
+// "/btw <question>": asked beside the agent, shown in a sheet above the composer.
+const side = createSidePanel($('#btw'), {
+    selection: () => app.selection,
+    send: (selection, name, args) => api.command(selection, name, args),
+    words: { copy: t('copy'), close: t('close'), copied: t('copied'), copyFailed: t('copyFailed'), thinking: t('thinking'), stopped: t('stopped'), buttonClass: 'btw-button' },
+    russian: lang === 'ru',
     toast: message => toast(message),
 });
 
@@ -163,7 +180,8 @@ function paintComposer() {
     const closed = app.feedState.meta.closed !== null;
     $('#composer').hidden = closed;
     $('#closed').hidden = !closed;
-    const busy = BUSY.has(app.execution);
+    // A "/btw" line is sent while the agent works too, so the button is not "Stop" for it.
+    const busy = BUSY.has(app.execution) && sideQuestion(prompt.value) === null;
     const send = $('#send');
     send.dataset.mode = busy ? 'stop' : 'send';
     send.textContent = busy ? '■' : '▶';
@@ -224,6 +242,7 @@ async function openSession(selection) {
     feedBox.replaceChildren();
     sheet.hidden = true;
     sheet.replaceChildren();
+    side.paint();
     setExecution(sessionItem(selection)?.execution);
     show('chat');
     paint();
@@ -246,6 +265,7 @@ async function openSession(selection) {
 
 function onLive(envelope) {
     const event = envelope.event;
+    if (side.receive(envelope)) return;
     if (!app.selection || !sameSelection(app.selection, { serverId: envelope.server_id, workspace: envelope.workspace, session: envelope.session })) return;
     reconcile(event);
     if (event.type === 'command_result') toast(event.message || t('commandDone'));
@@ -412,6 +432,15 @@ function autosize() {
 
 $('#composer').addEventListener('submit', event => {
     event.preventDefault();
+    const question = sideQuestion(prompt.value);
+    if (question !== null) {
+        // Bare, the line is completed for the question; nothing is sent.
+        if (question && !side.ask(question)) return;
+        prompt.value = question ? '' : '/btw ';
+        autosize();
+        paintComposer();
+        return;
+    }
     if (BUSY.has(app.execution)) {
         if (app.selection) guard(api.stop(app.selection));
         return;
@@ -427,12 +456,20 @@ $('#composer').addEventListener('submit', event => {
     }
     guard(send(text));
 });
+prompt.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || !sideQuestion(prompt.value)) return;
+    event.preventDefault();
+    // The tablet's own Cmd/Ctrl+Enter below would send the emptied field a second time.
+    event.stopPropagation();
+    $('#composer').requestSubmit();
+});
 $('#more').onclick = () => controls.main();
 $('#slash').onclick = () => controls.main();
 prompt.addEventListener('input', () => { autosize(); paintComposer(); });
 $('#back').onclick = () => history.back();
 // A hardware keyboard on a tablet: Cmd/Ctrl+Enter sends, Cmd/Ctrl+K opens the commands, Escape closes them.
 addEventListener('keydown', event => {
+    if (event.key === 'Escape' && $('#menu').hidden && side.close()) return;
     if (layout.mode === 'narrow') return;
     if (event.key === 'Escape') closeMenu();
     else if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && document.activeElement === prompt && !BUSY.has(app.execution)) $('#composer').requestSubmit();

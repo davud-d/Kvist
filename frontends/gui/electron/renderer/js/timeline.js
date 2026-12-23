@@ -519,5 +519,6 @@
   }
 
   K.Timeline = Timeline
+  K.markdownNode = renderMarkdown
   K.describeCall = describe
 })(typeof window !== "undefined" ? window : globalThis)

@@ -79,6 +79,15 @@ rl.on("line", (line) => {
     waiting.get(message.request_id)?.(message)
     return
   }
+  // `/btw` runs beside anything and never makes the core busy.
+  if (message && message.type === "command" && message.name === "btw") {
+    void aside(message.args[0] ?? "")
+    return
+  }
+  if (message && message.type === "btw_stop") {
+    stopAside.get(message.btw_id)?.()
+    return
+  }
   if (message && message.type === "command") {
     void command(message)
     return
@@ -120,6 +129,12 @@ async function turn(goal) {
   } else if (goal === "ask") {
     out({ type: "input_request", request_id: "r1", kind: "confirm", title: "Run command?", body: "rm -rf build", options: null, current_value: "", help_text: "" })
     const reply = await new Promise((resolve) => waiting.set("r1", resolve))
+    out({ type: "final", message: reply.approved ? "approved" : "denied", user_messages: [] })
+  } else if (goal === "ask-later") {
+    // The question comes a moment into the turn, so a test can open something else first.
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    out({ type: "input_request", request_id: "r3", kind: "confirm", title: "Run command?", body: "rm -rf build", options: null, current_value: "", help_text: "" })
+    const reply = await new Promise((resolve) => waiting.set("r3", resolve))
     out({ type: "final", message: reply.approved ? "approved" : "denied", user_messages: [] })
   } else if (goal === "remember" || goal === "forget") {
     out(goal === "remember" ? remembered("kept", "noted: write full paths") : remembered("undone", "forgot: write full paths"))
@@ -539,6 +554,36 @@ async function turnCommand(name, args) {
   busy = false
   out({ type: "turn_end" })
   finish(name, result.ok, result.message, result.effects)
+}
+
+// The question picks the scenario: "hold" waits for `btw_stop`, "long" answers past one screen, "broken" fails.
+let asideCount = 0
+const stopAside = new Map()
+async function aside(question) {
+  const btw_id = `btw_${++asideCount}`
+  const said = (ok, message) => out({ type: "command_result", name: "btw", ok, message, effects: { btw_id } })
+  if (!question) return said(false, `Usage: /btw <question> / ${TR}`)
+  const say = (state, text) => out({ type: "btw", btw_id, question, state, text })
+  say("started", "")
+  await pause()
+  if (question === "broken") {
+    say("failed", `The model gave no answer. / ${TR}`)
+    return said(false, `The model gave no answer. / ${TR}`)
+  }
+  if (question === "hold") {
+    say("delta", "So far ")
+    await new Promise((resolve) => stopAside.set(btw_id, resolve))
+    say("stopped", "")
+    return said(false, "")
+  }
+  const answer = question === "long"
+    ? Array.from({ length: 60 }, (_, i) => `- point ${i + 1}`).join("\n")
+    : `I am **halfway** through: ${question}`
+  say("delta", answer.slice(0, 10))
+  say("delta", answer.slice(10))
+  say("done", answer)
+  out({ type: "usage", input_tokens: 10, output_tokens: 5, context_tokens: 100, context_limit: 1000, model: "", kind: "btw", step: 0, side: true })
+  said(true, answer)
 }
 
 async function command(message) {

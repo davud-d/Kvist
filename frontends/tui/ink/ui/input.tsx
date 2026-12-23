@@ -25,6 +25,8 @@ interface Props {
   starters?: Starters | null
   // Shown directly under the frame, above the command suggestions.
   caption?: ReactNode
+  // False keeps the line in the box instead of sending it.
+  accepts?: (text: string) => boolean
   // `shown` is the line as typed, with paste labels; `text` has the pasted text put back.
   onSubmit: (text: string, shown: string) => void
   // The claude skin: the workspace `@` lists paths of, and what the box lets the app do with its text and keys.
@@ -128,7 +130,7 @@ interface Model {
   help: boolean
 }
 
-export function InputBox({ mentions = [], active, history, placeholder, mask = false, starters = null, caption, onSubmit, workspace = "", russian = false, running = false, recallQueued, onEscapeEmpty, controlRef, onEmpty, above }: Props) {
+export function InputBox({ mentions = [], active, history, placeholder, mask = false, starters = null, caption, accepts, onSubmit, workspace = "", russian = false, running = false, recallQueued, onEscapeEmpty, controlRef, onEmpty, above }: Props) {
   // Several keys can arrive in one stdin chunk and are handled before React
   // re-renders, so the source of truth is a ref, not the render's closure.
   const model = useRef<Model>({ editor: emptyEditor, recall: -1, pick: 0, draft: "", shell: false, help: false })
@@ -179,6 +181,8 @@ export function InputBox({ mentions = [], active, history, placeholder, mask = f
   }
 
   if (controlRef) controlRef.current = { text: editor.text, clear: () => update({ editor: emptyEditor, shell: false, recall: -1, pick: 0 }) }
+  // A box that left the screen has no text for Ctrl+C to clear.
+  useEffect(() => () => void (controlRef && (controlRef.current = null)), [controlRef])
 
   const attach = (getImage: () => ImageAttachment | null): boolean => {
     try {
@@ -197,6 +201,7 @@ export function InputBox({ mentions = [], active, history, placeholder, mask = f
 
   const submit = (typed: string) => {
     const text = joinShell({ shell: model.current.shell, text: typed })
+    if (accepts && !accepts(text)) return update({ editor: { text: typed, cursor: typed.length } })
     update({ editor: emptyEditor, recall: -1, pick: 0, draft: "", shell: false, help: false })
     const expanded = expandPastes(pastes.current, text)
     pastes.current = emptyPasteStore()

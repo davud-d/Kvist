@@ -17,6 +17,8 @@ other one (`docs/UI_API.md`), written in Rust (Tauri 2) with a plain-JavaScript 
 - **Settings** (gear, bottom left) do what the slash commands do (role, effort, style, models, sessions,
   changes, revert, ...), plus the look: five themes, size, animations on or off, window transparency.
 - Plan offers, command approvals and overwrite diffs appear as dialogs, as in the other interfaces.
+- **`/btw <question>`** asks how the work goes, during a turn or after it, without touching it. The answer appears in
+  a panel above the composer (copy, close; Escape closes it too), not in the feed, and is gone with the window.
 - **best-of and council** (`/best-of N <task>`, `/council <question>`), the same screens as in Classic, from the same core events
   (`docs/UI_API.md` §7). Both commands are whole turns: your line stands in the feed, Stop works, and the input is free again
   when the result comes (also when the command fails before its turn begins).

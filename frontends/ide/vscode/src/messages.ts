@@ -59,6 +59,8 @@ export type ToHost =
     | { type: 'respond'; requestId: string; answer: boolean | string | null; remember: boolean }
     | { type: 'cancel' }
     | { type: 'pause' }
+    // A `/btw` answer nobody will read: its card was closed before it was done.
+    | { type: 'stopBtw'; btwId: string }
     // A core on a server lets one frontend write; this asks to be that one.
     | { type: 'takeover' }
     // The core asked the panel to work on another machine (a saved one, an address, or null for this computer).

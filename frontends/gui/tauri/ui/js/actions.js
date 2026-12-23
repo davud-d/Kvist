@@ -3,6 +3,7 @@
 
 import { isTurnCommand } from "./bestof.js";
 import * as bridge from "./bridge.js";
+import * as btw from "./btw.js";
 import { localized, t } from "./i18n.js";
 import { addNote, addUser, askUndo, beginTurn, clearFeed, createAgent, replayHistory } from "./reducer.js";
 import { addAgent, announce, dispatch, removeAgent, saveTabs, setActive, setPref, store } from "./store.js";
@@ -18,6 +19,12 @@ function newId() {
 
 export function startListening() {
   bridge.onCore(({ agent: id, event }) => {
+    const asked = store.agents.get(id);
+    if (asked && (event.type === "btw" || event.type === "gone" || (event.type === "command_result" && event.name === "btw"))) {
+      sideEvent(asked, event);
+      // Nothing else is to make of them: no feed item, no busy state, no toast of a command.
+      if (event.type !== "gone") return;
+    }
     dispatch(id, event);
     if (event.type === "hello") ready.get(id)?.();
     if (event.type === "command_result") reportCommand(id, event);
@@ -32,6 +39,44 @@ export function startListening() {
   });
 }
 
+function stopSide(agent, btwId) {
+  bridge.sendToAgent(agent.id, { type: "btw_stop", btw_id: btwId }).catch(() => {});
+}
+
+function sideEvent(agent, event) {
+  const { stop, notice } = btw.receive(agent.side, event);
+  if (stop) stopSide(agent, stop);
+  if (notice) toast(localized(notice), "error");
+  announce({ kind: "agent", id: agent.id });
+}
+
+/** `/btw <question>`: sent beside whatever the agent does, at any moment; the turn is not touched. */
+export async function askSide(agent, question) {
+  const old = btw.ask(agent.side, question, agent.session);
+  const panel = agent.side.panel;
+  if (old) stopSide(agent, old);
+  announce({ kind: "agent", id: agent.id });
+  if (agent.state === "asleep") await wake(agent);
+  else if (agent.state === "starting") await agent.opened;
+  if (agent.state === "gone") {
+    sideEvent(agent, { type: "gone", message: "not running" });
+    return;
+  }
+  // A core that has just started is the first to say which session it holds.
+  panel.session = agent.session;
+  announce({ kind: "agent", id: agent.id });
+  bridge.sendToAgent(agent.id, { type: "command", name: "btw", args: [question] }).catch((error) => fail(agent, error));
+}
+
+/** Closes the `/btw` panel on screen; false when there is none. */
+export function closeSide(agent) {
+  if (!agent.side.panel || agent.side.panel.session !== agent.session) return false;
+  const stop = btw.close(agent.side);
+  if (stop) stopSide(agent, stop);
+  announce({ kind: "agent", id: agent.id });
+  return true;
+}
+
 function reportCommand(id, event) {
   if (id !== store.activeId || !event.message) return;
   toast(localized(event.message), event.ok ? "ok" : "error");
@@ -39,6 +84,8 @@ function reportCommand(id, event) {
 
 function fail(agent, error) {
   agent.state = "gone";
+  // A start that waited for this core goes on, and finds it gone.
+  ready.get(agent.id)?.();
   addNote(agent, String(error), "error");
   announce({ kind: "agent", id: agent.id });
 }
@@ -92,6 +139,7 @@ export function newAgent(workspace) {
 function startCore(agent, session) {
   agent.state = "starting";
   const opened = new Promise((resolve) => ready.set(agent.id, resolve));
+  agent.opened = opened;
   bridge.openAgent(agent.id, agent.workspace, session).catch((error) => fail(agent, error));
   announce({ kind: "agent", id: agent.id });
   return opened;

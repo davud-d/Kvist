@@ -1124,6 +1124,53 @@ details[open] > summary > .chevron {
   white-space: nowrap;
 }
 
+/* /btw: a question beside the work, docked above the input. A rule, the question, the answer; long answers
+   scroll inside. With a request open it keeps to a quarter of the window, so the request stays in reach. */
+.btw {
+  display: flex;
+  flex-direction: column;
+  max-height: 45vh;
+  margin-bottom: 8px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+
+.pending-input:not([hidden]) ~ .composer-area .btw {
+  max-height: 22vh;
+}
+
+.btw-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 0 2px;
+}
+
+.btw-line {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 13px/1.6 var(--mono);
+}
+
+.btw-question,
+.btw-note {
+  color: var(--text-3);
+}
+
+.btw-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 6px;
+}
+
+.btw-note {
+  margin: 4px 0 0;
+}
+
 /* Composer */
 .composer {
   background: var(--bg-1);

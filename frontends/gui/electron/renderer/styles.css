@@ -518,6 +518,18 @@ textarea.field-input { resize: vertical; }
 .bar .btn { margin-left: auto; }
 .bar.is-warn { color: var(--text); }
 .bar.is-closed { justify-content: space-between; padding: 14px 16px; }
+/* /btw: a question beside the task, docked above the message box. A rule, the question, the answer; long answers
+   scroll inside. With a request open it takes less, so the request stays in reach. */
+.btw { display: flex; flex-direction: column; max-height: 45vh; margin-bottom: 8px; border-top: 1px solid var(--line-heavy); }
+.request-host:not(.is-hidden) ~ .btw { max-height: 22vh; }
+.btw-head { display: flex; align-items: center; gap: 4px; padding: 6px 0 2px; }
+.btw-line { flex: 1; min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-sm); }
+.btw-command { font-family: var(--mono); }
+.btw-question, .btw-note { color: var(--text-3); }
+.btw-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0; font-size: var(--fs); line-height: var(--lh-chat); user-select: text; }
+.btw-note { margin: 0; font-size: var(--fs-sm); }
+.btw-thinking { animation: btw-wait 1.4s ease-in-out infinite; }
+@keyframes btw-wait { 50% { opacity: 0.35; } }
 .composer-wrap { position: relative; }
 .strip { display: flex; align-items: center; gap: 2px; margin: 0 12px; padding: 6px 8px 18px; border-radius: 15px 15px 0 0; background: var(--strip); box-shadow: inset 0 0 0 1px var(--line-light); color: var(--text-2); font-size: var(--fs-sm); }
 .strip:empty { display: none; }

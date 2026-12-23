@@ -98,6 +98,7 @@ internal class KvistChatHost(
             "respond" -> respond(message)
             "cancel" -> send { it.cancel() }
             "pause" -> send { it.pause() }
+            "stopBtw" -> send { it.stopBtw(message.stringField("btwId").orEmpty()) }
             "takeover" -> send { it.takeOver() }
             // The core asked to work on another machine; this IDE has no setting to choose a server yet, so it says how to get there.
             "relaunch" -> post(fault(relaunchAdvice(message.stringField("machine"), message.stringField("host"), message.stringField("folder"))))

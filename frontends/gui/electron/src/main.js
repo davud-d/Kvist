@@ -5,6 +5,7 @@ const path = require("node:path")
 
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, shell } = require("electron")
 
+const { SideQuestions } = require("./btw")
 const { resolveKvistCommand, resolveSessionCommand: resolveNativeSessionCommand } = require("./command-resolver")
 const { runCoreJson, runCoreOk, runConfigOk } = require("./core-ops")
 const { gitInfo, gitDiff, gitCommit, splitPatchByFile } = require("./git")
@@ -213,6 +214,19 @@ function send(channel, payload) {
   windowRef.webContents.send(channel, payload)
 }
 
+// `/btw` runs beside the task, never through it.
+const sideQuestions = new SideQuestions({ program: nativeCommand, send: (payload) => send("kvist:btw", payload) })
+
+function askSide(payload) {
+  const folder = validateWorkspace(payload?.workspace)
+  const session = checkedSessionName(payload?.session)
+  const question = String(payload?.question || "").trim()
+  if (!question) throw new Error("The question is empty.")
+  const running = Boolean(runner?.child && !runner.turnOver && runner.workspace === folder)
+  sideQuestions.ask({ workspace: folder, session, question, running })
+  return { ok: true }
+}
+
 async function stopRunner() {
   const active = runner
   if (!active) return
@@ -250,6 +264,7 @@ async function requireIdle() {
 function attachRunner(active) {
   active.on("event", (event) => {
     if (active.turnOver && !AFTER_TURN.has(event.type)) return
+    sideQuestions.watch(event)
     // A chat reply has no `final`.
     if (event.type === "final" || event.type === "turn_end") letLeave(active)
     send("kvist:event", event)
@@ -395,6 +410,11 @@ function registerSessionIpc() {
 }
 
 function registerRunIpc() {
+  ipcMain.handle("kvist:btw", (_event, payload) => askSide(payload))
+  ipcMain.handle("kvist:btw-stop", (_event, payload) => {
+    sideQuestions.stop(String(payload?.btwId || ""))
+    return { ok: true }
+  })
   ipcMain.handle("kvist:undo-remembered", async (_event, payload) => {
     const lineId = String(payload?.lineId || "")
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(lineId)) throw new Error("Unknown line.")
@@ -584,6 +604,7 @@ function createWindow() {
   })
   windowRef.on("closed", () => {
     windowRef = null
+    sideQuestions.close()
     for (const start of starting) start.told = "cancel"
     void stopRunner()
   })

@@ -6,6 +6,7 @@
 // feed item has its own `rev`, so a view redraws only what moved.
 
 import { clearScreens, createBestof, foldRun, noteRequest, noteUsage } from "./bestof.js";
+import { createSlot } from "./btw.js";
 import { parseImageGoal } from "./views/attachments.js";
 
 const MAX_ACTIVITY = 30;
@@ -51,6 +52,8 @@ export function createAgent(id, workspace, session = "") {
     attention: false,
     needsHistory: false,
     command: null,
+    // `/btw`: asked beside the work, see btw.js
+    side: createSlot(),
     // Best-of run, council, tool mode and money: see bestof.js
     bestof: createBestof(),
     rev: 0,

@@ -16,7 +16,7 @@ const INK = {
   onAccentDim: "#2b5163",
   delBg: "#3a1d22",
   addBg: "#173324",
-  // The horizontal rules around the input in the claude skin; unused by the ink skin.
+  // The horizontal rules around the input in the claude skin, and the one above the `/btw` panel.
   rule: "#4a5a65",
   // The highlighted suggestion or dialog option in the claude skin.
   select: "#4fc3f7",

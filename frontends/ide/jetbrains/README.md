@@ -8,6 +8,7 @@ The **Kvist** tool window (right side) shows the VS Code extension's chat panel 
 
 - The page talks to the plugin through one `JBCefJSQuery`. `frontends/ide/vscode/webview/host.ts` is the only place in the panel that knows which IDE it runs in.
 - The plugin starts the bundled core as a child process in mode B (`--frontend stdio-multi`, UI_API.md) and passes NDJSON between it and the page. The first event must be `hello` with `protocol_version` 1. Approvals are fail-closed: open requests are denied when the core stops.
+- `/btw <question>` asks how the work goes, during a turn or after it: the answer is a card above the input (Copy, Close, Esc), outside the conversation.
 - Title buttons: New Session, Settings, Reload (a new page and a new core, like Reload Window in VS Code; also how an exited core is restarted) and Run Kvist in the terminal.
 - Environment variables for the core (Settings in the panel) are stored in the IDE's application properties in plain text. Keep API keys in the provider settings.
 - Without JCEF (a boot runtime without it, or JCEF turned off) the tool window says so and offers the terminal mode instead. **Run Kvist** in the toolbar and the Tools menu works as before.

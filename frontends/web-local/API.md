@@ -55,7 +55,7 @@ Live envelopes have this stable shape:
 
 `durable: true` means the event is also present in the addressed session
 journal and must be reconciled by the per-session `seq` cursor, rather than
-trusted as a second transcript. `stream_chunk`, `action_output`, `job_output`, status, `command_result`
+trusted as a second transcript. `stream_chunk`, `action_output`, `job_output`, status, `btw`, `command_result`
 (the core writes it outside the journal) and connection/process notifications
 are transient. A client may paint a `stream_start` eagerly so
 chunks have a target, but must make its later durable replay idempotent.
@@ -114,7 +114,11 @@ the submitted response is never included in an event DTO.
 - `POST /api/v1/configuration/models` — the provider's live model list for saved
   or supplied credentials, saving nothing.
 - `POST /api/v1/command` — `models`, `effort` or `role` for an idle session's
-  running core; the answer arrives as a transient `command_result` event.
+  running core; the answer arrives as a transient `command_result` event. `btw`
+  (`args: [question]`) and `btw_stop` (`args: [btw_id]`) are accepted at any
+  moment, during a turn too: `btw` starts a core if the session has none, and the
+  answer arrives as transient `btw` events (docs/UI_API.md §7) that the client
+  draws in a panel of that session, never in the conversation.
 
 The backend layers behind this contract are `WebController` → `Runtime`
 (`LocalRuntime` or `RemoteRuntime`) → core/bridge. Replacing everything under

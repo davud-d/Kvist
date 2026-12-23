@@ -51,7 +51,7 @@
   }
 
   class Composer {
-    // host: { getConfig() -> configInfo|null, ensureConfig(), commands() -> [...], onSubmit(text, images), onPause(), onStop(), openSettings(), addProvider() }
+    // host: { getConfig() -> configInfo|null, ensureConfig(), commands() -> [...], onSubmit(text, images), onSide(question) -> asked, onPause(), onStop(), openSettings(), addProvider() }
     constructor(host) {
       this.host = host
       this.run = loadRun()
@@ -264,12 +264,14 @@
     }
 
     updateSend() {
+      // A "/btw" line is sent while a task runs too, so the button is not "Stop" for it.
+      const stop = this.running && K.sideQuestion(this.input.value) === null
       K.clear(this.send)
-      this.send.classList.toggle("is-stop", this.running)
-      this.send.append(K.icon(this.running ? "stop" : "arrowUp", this.running ? 18 : 18))
-      this.send.setAttribute("aria-label", this.running ? "Stop" : "Send")
-      this.send.title = this.running ? "Stop all" : "Send (Enter)"
-      this.send.disabled = !this.running && !this.input.value.trim() && !this.images.length
+      this.send.classList.toggle("is-stop", stop)
+      this.send.append(K.icon(stop ? "stop" : "arrowUp", 18))
+      this.send.setAttribute("aria-label", stop ? "Stop" : "Send")
+      this.send.title = stop ? "Stop all" : "Send (Enter)"
+      this.send.disabled = !stop && !this.input.value.trim() && !this.images.length
     }
 
     setContext(tokens, limit) {
@@ -303,6 +305,8 @@
 
     // --- submit ----------------------------------------------------------------------------
     submit() {
+      const question = K.sideQuestion(this.input.value)
+      if (question !== null) return this.askSide(question)
       if (this.running) {
         // The second click of a double one falls on the button that has just become "Stop".
         if (Date.now() - this.runningSince > DOUBLE_CLICK_MS) this.host.onStop()
@@ -316,6 +320,21 @@
       this.input.value = ""
       this.images = []
       this.renderTray()
+      this.historyIndex = -1
+      this.historyEntries = null
+      this.closeSuggest()
+      this.autosize()
+      this.updateSend()
+    }
+
+    // `/btw <question>`: beside the task, so nothing is queued and attached images stay for the next message.
+    askSide(question) {
+      // Bare, the line is completed for the question; nothing is sent.
+      if (!question) return this.setText("/btw ")
+      const line = this.input.value.trim()
+      if (!this.host.onSide(question)) return
+      void root.kvist.inputHistoryAdd(line).catch(() => {})
+      this.input.value = ""
       this.historyIndex = -1
       this.historyEntries = null
       this.closeSuggest()
@@ -526,7 +545,7 @@
       if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.isComposing) {
         event.preventDefault()
         // Enter never stops a task: only the Stop button does.
-        if (this.running) {
+        if (this.running && K.sideQuestion(this.input.value) === null) {
           K.toast("Kvist is working. Press Esc to pause it, or use Stop.", { ms: 2800 })
           return
         }
