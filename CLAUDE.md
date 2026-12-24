@@ -19,6 +19,8 @@ back, and repeats until done. Several frontends drive the same Python core.
   with no Python first: `src/launch.rs`, Unix only; the installed wrapper runs it, exit code 3 = Python goes on)
   (Linux/macOS/BSD/Windows, optional; `kernel/session/native.py` and `kernel/config/native.py` hand requests to it, Python
   serves them when it is missing).
+  Its `src/hub/` (`--hub`, Unix) owns the cores of all terminal windows that ask for it with `--agents`: several windows on one
+  session, work that outlives its window, the live list of sessions (`docs/UI_API.md` §8j; `test_hub_native.py`). Used by Codex CLI.
   It also answers `/btw` (`src/btw/`, docs/UI_API.md §7) beside the core, in the gateway or as `kvist-session --btw`; there is
   no Python twin, the core only writes `<session>.btw.json` (`kernel/agent/btw_card.py`). Never read an address or a key from it.
 - `kernel/recorder-rs/` — Rust crate `kvist-rec` (Linux): records the `app_screen` skill's virtual screen to MP4 with
@@ -93,6 +95,8 @@ cd frontends/tui/space && cargo test && cargo clippy --all-targets && cargo buil
   `test_session_native.py` fails until they agree again, and is skipped when the crate is not built.
 - `--config-op`/`--config-info` likewise: `main.py` + `kernel/config/` and `kernel/session-rs/src/config_ops.rs`;
   `test_config_native.py` holds them together. A new op is added to both and to `config/native.NATIVE_CONFIG_OPS`.
+- Several cores run in one folder: never rely on the folder's *active* session inside a running core (another window moves
+  that marker); use the agent's `current_session`. Raise `REVISION` in `session-rs/src/hub/link.rs` when the hub's wire form changes.
 - `--open-space` (`session-rs/src/launch.rs`) decides like `kernel/launcher.py::open_space_directly`; `test_launch_native.py`
   holds them together. A change to what makes a launch "plain" is a change to both.
 - The secret mask walk has two implementations: `sandbox/secret_paths.py` and `session-rs/src/secret_walk.rs`
