@@ -375,6 +375,10 @@ def test_openrouter_supports_streaming():
     assert llm_clients.provider_supports_streaming("freeflow") is False
 
 
+def test_ollama_supports_streaming():
+    assert llm_clients.provider_supports_streaming("ollama") is True
+
+
 def test_omniroute_streams_only_when_the_host_asks_for_it(monkeypatch):
     monkeypatch.setenv("OMNIROUTE_STREAM", "1")
     assert llm_clients.provider_supports_streaming("omniroute") is True
