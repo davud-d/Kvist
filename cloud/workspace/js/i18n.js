@@ -47,7 +47,6 @@ const RU = {
   "sec": "с",
   "thinking": "Думаю",
   "agent": "Агент",
-  "interface": "Интерфейс",
   "role": "Роль",
   "effort": "Усилие",
   "style": "Стиль",
@@ -60,15 +59,12 @@ const RU = {
   "projects": "Проекты",
   "add project": "Добавить проект",
   "new session": "Новый чат",
-  "size": "Размер",
-  "animations": "Анимации",
   "window transparency": "Прозрачное окно",
   "restarting": "Перезапуск, чтобы применить…",
   "speed": "Анимации",
   "font": "Шрифт",
   "scale": "Масштаб",
   "scanlines": "Развёртка",
-  "available between turns": "Доступно между ходами",
   "changes": "Изменения",
   "revert": "Откатить",
   "resume": "Продолжить",
@@ -151,7 +147,6 @@ const RU = {
   "repository link": "Ссылка на репозиторий (https://…)",
   "empty folder": "Пустая папка",
   "add repository": "Добавить репозиторий",
-  "language": "Язык",
   "server": "Сервер",
   "hours": "Часы",
   "files": "Файлы",
@@ -223,8 +218,6 @@ const RU = {
   "model key": "Ключ модели",
   "account": "Аккаунт",
   "plan": "Тариф",
-  "sign out": "Выйти",
-  "key not set": "ключ не задан",
   "provider": "Провайдер",
   "get a key": "Где взять ключ",
   "key": "Ключ",
@@ -293,9 +286,6 @@ const RU = {
   "empty cloud": "Пока пусто. Выберите проект, опишите задачу — Kvist начнёт работу в его папке на вашем сервере.",
   "universal": "универсал",
   "running tasks": "идут задачи",
-  "theme system": "Как в системе",
-  "theme light": "Светлая",
-  "theme dark": "Тёмная",
   "task plan": "План",
   "home": "Главная",
   "tasks": "Задачи",
@@ -434,9 +424,7 @@ const RU = {
   "details": "Подробнее",
   "warn region switched": "{value} недоступна в вашем регионе — Kvist переключилась на {to}.",
   "pause: region_locked": "эта модель недоступна в вашей стране. Напишите сообщение: Kvist продолжит на другой модели",
-  "advanced": "Дополнительно",
   "own connection": "Своё подключение",
-  "own key": "Свой ключ модели",
   "model lasts": "хватит {time} работы",
   "model lasts none": "время закончилось",
   "models locked": "Недоступны в вашей стране",
@@ -677,8 +665,8 @@ const EN = {
   "screen fps hint": "Frames a second: 60 when the connection allows, otherwise 30 or 15",
   "new task": "new task", "key ok": "The key works", "checking key": "Checking the key…",
   "screen idle": "No picture: the agent is quiet or the screen is closed.", "waiting picture": "Waiting for the first picture…",
-  "theme": "Theme", "theme system": "System", "theme light": "Light", "theme dark": "Dark",
-  "interface": "Interface", "account": "Account", "language": "Language", "size": "Size", "animations": "Animations", "effort": "Effort",
+  "theme": "Theme",
+  "account": "Account", "effort": "Effort",
   "hours left": "Hours left", "history": "History", "context left": "Context left", "machine": "Machine",
   "pause": "Pause", "stop all": "Stop", "resume": "Resume", "task plan": "Plan",
   "home": "Home", "tasks": "Tasks", "all tasks": "All tasks", "server": "Server", "jobs": "Background commands",
@@ -689,8 +677,8 @@ const EN = {
   "asks you": "the agent asked a question", "worked": "worked",
   "working now": "Working", "work done": "Done",
   "server and hours": "Server and hours", "close": "Close", "cancel": "Cancel", "settings": "Settings",
-  "send": "Send", "stop": "Stop", "save": "Save", "sign out": "Sign out", "rename": "Rename", "open": "Open",
-  "model key": "Model key", "key not set": "not set", "buy hours": "Buy more time", "manage plan": "Plan and billing",
+  "send": "Send", "stop": "Stop", "save": "Save", "rename": "Rename", "open": "Open",
+  "model key": "Model key", "buy hours": "Buy more time", "manage plan": "Plan and billing",
   "start trial": "Start the trial", "no plan": "There is no active plan right now.", "no hours history": "No entries yet.",
   "get a key": "Where to get a key", "change key": "Change key", "hours": "Time", "files": "Files", "plan": "Plan",
   "wake": "wake", "sleep": "Sleep", "no server": "No server yet: it is made with the first task.",
@@ -750,9 +738,7 @@ const EN = {
   "details": "Details",
   "warn region switched": "{value} is not available in your region — Kvist switched to {to}.",
   "pause: region_locked": "this model is not available in your country. Write a message: Kvist will go on with another model",
-  "advanced": "Advanced",
   "own connection": "Your own connection",
-  "own key": "Your own model key",
   "model lasts": "lasts {time} of work",
   "model lasts none": "time is up",
   "models locked": "Not available in your country",
@@ -824,12 +810,6 @@ export function detectLanguage() {
   const chosen = cookie?.slice("kc_lang=".length);
   if (chosen === "ru" || chosen === "en") return chosen;
   return (navigator.language || "en").toLowerCase().startsWith("ru") ? "ru" : "en";
-}
-
-/** Remembers the choice where the rest of the cloud reads it, and redraws everything in it. */
-export function chooseLanguage(value) {
-  document.cookie = `kc_lang=${value}; max-age=${365 * 24 * 3600}; path=/; samesite=lax`;
-  location.reload();
 }
 
 export function t(key) {

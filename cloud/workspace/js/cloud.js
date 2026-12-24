@@ -2,7 +2,7 @@
 // the task list. The rest of the page asks this module; only this module and bridge.js talk to the server.
 // Pure helpers sit at the top (no DOM, no fetch) so node --test covers them.
 
-import { claimDrafts, forgetDrafts } from "./drafts.js";
+import { claimDrafts } from "./drafts.js";
 import { lang, localized } from "./i18n.js";
 
 export const FINISHED = new Set(["done", "cancelled", "failed"]);
@@ -524,10 +524,4 @@ export async function machineAction(action) {
   if (!machine) return;
   await api(`/api/machines/${machine.id}/${action}`, { method: "POST" });
   await refreshMachine();
-}
-
-export async function signOut() {
-  await api("/auth/logout", { method: "POST" }).catch(() => {});
-  forgetDrafts();
-  location.assign("/");
 }

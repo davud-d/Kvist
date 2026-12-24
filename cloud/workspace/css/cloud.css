@@ -32,7 +32,6 @@
 .privacy { font-size: var(--t-sm); }
 .dialog .bad { color: var(--err); }
 
-.settings-group .action-grid .setting:first-child { grid-column: 1 / -1; }
 .repo-list { max-height: 220px; overflow-y: auto; }
 
 /* The key dialog: the three usual providers, the rest behind a picker. */

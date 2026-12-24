@@ -20,6 +20,7 @@ import { openModelDialog } from "./views/builtin-models.js";
 import { setNotices } from "./views/notices.js";
 import { openPalette } from "./views/palette.js";
 import { mountRail } from "./views/rail.js";
+import { openSdkKeys } from "./views/sdk-keys.js";
 import { openKeyDialog } from "./views/settings-dialogs.js";
 import { mountSheet } from "./views/sheet.js";
 import { watchPause } from "./views/pay-sheet.js";
@@ -137,13 +138,22 @@ async function boot() {
   lookForQuestions();
   await openByAddress();
   const url = new URL(location.href);
-  if (url.searchParams.get("settings") === "model") {
+  // The settings page (the account app) sends the person here for the windows that live in the workspace.
+  const asked = { model: openKeyDialog, sdk: openSdkKeys }[url.searchParams.get("settings")];
+  if (asked) {
     url.searchParams.delete("settings");
     history.replaceState(history.state, "", url);
-    openKeyDialog();
+    asked();
   }
   settled = true;
 }
+
+// "Back" from the settings page may bring this very page out of the browser's memory, with the look it had before.
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  loadPrefs();
+  applyPrefs(store.prefs);
+});
 
 const RETRY_MS = 3000;
 

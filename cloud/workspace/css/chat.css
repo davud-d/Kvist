@@ -114,6 +114,9 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
 .session-head { display: flex; align-items: center; gap: var(--s4); padding: var(--s4) var(--s6) var(--s3); }
 .session-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .session-title { margin: 0; font-size: var(--t-title); font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title-edit { max-width: 100%; margin: 0 -6px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; letter-spacing: inherit; overflow: hidden; text-overflow: ellipsis; cursor: text; }
+.title-edit:disabled { cursor: default; }
+@media (hover: hover) and (pointer: fine) { .title-edit:not(:disabled):hover { background: var(--surface-2); } }
 .session-meta { margin: 0; font-size: var(--t-sm); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .meta-warn { color: var(--warn); }
 .session-tools, .session-controls { display: flex; align-items: center; gap: var(--s1); }

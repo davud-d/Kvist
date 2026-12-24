@@ -1,5 +1,6 @@
-// Settings: the plan with a visible one-click cancel, language, account, machine.
+// Settings: how the pages look, language, the plan with a visible one-click cancel, keys, account, machine.
 import { api, signOut } from "../api.js";
+import { appearanceCard } from "../appearance-card.js";
 import { choosePayment } from "../paydialog.js";
 import { h, modal, replace, skeleton } from "../dom.js";
 import { plansOpen, shortDate } from "../format.js";
@@ -142,9 +143,15 @@ export async function settingsScreen(root, { me, navigate }) {
 
   replace(root, h("div.stack-lg.settings-page", {},
     h("h1.h2", {}, t("settings.title")),
-    gmailCard(me?.gmail, me?.gmail_read),
-    h("section.card", { id: "plan" }, h("h2.h3", {}, t("settings.planTitle")), planBox),
+    appearanceCard(),
     h("section.card", { id: "language" }, h("h2.h3", {}, t("settings.langTitle")), language),
+    h("section.card", { id: "plan" }, h("h2.h3", {}, t("settings.planTitle")), planBox),
+    gmailCard(me?.gmail, me?.gmail_read),
+    // Both windows belong to the workspace, which opens them by this address.
+    h("section.card", { id: "keys" }, h("h2.h3", {}, t("settings.keysTitle")),
+      h("div.row", {},
+        h("a.btn.ghost", { href: "/workspace/?settings=model" }, t("settings.ownModel")),
+        h("a.btn.ghost", { href: "/workspace/?settings=sdk" }, t("settings.sdkKeys")))),
     h("section.card", { id: "account" }, h("h2.h3", {}, t("settings.accountTitle")),
       h("p.dim", {}, me?.github ? t("settings.signedInAs", { login: me.login }) : me?.name || (me?.google ? "Google" : "Apple")),
       h("a.btn.ghost", { href: "/connections" }, "Telegram · Gmail"),

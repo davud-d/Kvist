@@ -23,6 +23,12 @@ function glyph(name) {
   return svg;
 }
 
+/** The task the person came to the settings from (workspace/js/views/rail.js leaves its address), else the start. */
+function workPlace() {
+  const from = sessionStorage.getItem("kvist.back") ?? "";
+  return from.startsWith("/workspace/") ? from : "/workspace/";
+}
+
 export function accountNav(me) {
   const route = location.pathname.replace(/\/$/, "");
   const link = (name, href, label) => h("a", { href, "data-link": "",
@@ -42,7 +48,7 @@ export function accountNav(me) {
     empty.hidden = !pages.hidden;
   };
   return h("nav.account-nav", { "aria-label": t("nav.settings") },
-    h("a.back", { href: "/workspace/" }, glyph("back"), t("accountNav.back")),
+    h("a.back", { href: workPlace() }, glyph("back"), t("accountNav.back")),
     h("label.nav-search", {}, glyph("search"), input),
     me.name || me.login ? group(t("accountNav.profile"), h("div.identity", {}, glyph("user"), me.name || me.login)) : null,
     pages, empty);

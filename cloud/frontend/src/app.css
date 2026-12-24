@@ -608,3 +608,6 @@ dialog.tg-guide {
 /* The page is as wide as the screen's middle here, so the snow keeps to the very edges. */
 @media (min-width: 900px) { .landing > .snow { -webkit-mask: linear-gradient(90deg, #000, transparent calc(50% - 640px) calc(50% + 640px), #000); mask: linear-gradient(90deg, #000, transparent calc(50% - 640px) calc(50% + 640px), #000); } }
 @media (prefers-reduced-motion: reduce) { .demo-page img { animation: none !important; } .demo-slide, .demo-made, .demo-given, .demo-work li { transition: none; } }
+
+/* A named choice in the settings: the name on the left, its options on the right. */
+.look-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }

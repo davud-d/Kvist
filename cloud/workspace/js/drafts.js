@@ -45,16 +45,5 @@ export function keepDraft(place, text) {
   }
 }
 
-/** The person signs out: nothing typed in this tab stays in it. */
-export function forgetDrafts() {
-  drafts.clear();
-  try {
-    globalThis.sessionStorage?.clear();
-  } catch (error) {
-    // Forbidden storage has kept nothing.
-    if (!(error instanceof DOMException)) throw error;
-  }
-}
-
 /** Words that could not be sent come back in front of whatever was typed since. */
 export const joinDrafts = (returned, typed) => [returned, typed].filter((text) => text.trim()).join("\n\n");

@@ -25,6 +25,7 @@ import { makeOrb, orbState, setOrb, syncOrb } from "./orb.js";
 import { mountNotices } from "./notices.js";
 import { mountResult } from "./result-line.js";
 import { fieldMenus, runPicks } from "./run-picks.js";
+import { openRename } from "./settings-dialogs.js";
 
 const NEAR_BOTTOM = 80;
 // Below this share of the context left, the header says so; above it the number is noise.
@@ -32,7 +33,9 @@ const CONTEXT_WARN = 0.2;
 const LIVE_HELPERS = new Set(["starting", "running", "paused"]);
 
 export function mountChat(root) {
-  const title = h("h1", { class: "session-title" });
+  // The name is changed where it stands: pressing it opens the field.
+  const name = h("button", { class: "title-edit", type: "button", title: t("rename"), onclick: () => openRename(active()) });
+  const title = h("h1", { class: "session-title" }, name);
   const meta = h("p", { class: "session-meta" });
   const tools = h("div", { class: "session-tools" });
   const controls = h("div", { class: "session-controls" });
@@ -136,7 +139,8 @@ export function mountChat(root) {
   // The state in words a person uses, and the hours this task has cost, in one line under the name.
   function paintHeader(agent) {
     const state = summary(agent);
-    title.textContent = agent.title || t("new task");
+    name.textContent = agent.title || t("new task");
+    name.disabled = !agent.session;
     const { tokens, limit } = agent.context;
     const left = limit ? 1 - Math.min(1, tokens / limit) : 1;
     const parts = [

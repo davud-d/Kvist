@@ -506,7 +506,8 @@ probe("a double press makes one key, and a list that fails does not take it away
   });
   await home(page);
   await page.locator("#rail").getByRole("button", { name: "Settings" }).click();
-  await page.getByText("Keys for your own programs").first().click();
+  await page.waitForURL("**/settings");
+  await page.getByRole("link", { name: "Keys for your own programs" }).click();
   const name = page.locator("#modals input.field").last();
   await name.fill("laptop");
   await name.press("Enter");

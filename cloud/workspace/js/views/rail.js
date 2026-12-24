@@ -12,9 +12,15 @@ import { fill, frameThrottle, h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { setPref, setSheet, store, subscribe } from "../store.js";
 import { openPalette, taskRow } from "./palette.js";
-import { toggleSettings } from "./settings.js";
+import { openProjectDialog } from "./project-dialog.js";
 
 const MACHINE_DOT = { ready: "idle", working: "running", waiting_for_you: "asks", creating: "starting", waking: "starting", error: "gone" };
+
+/** The account's own pages; their "Back to workspace" leads to the address the person left from. */
+function openSettings() {
+  sessionStorage.setItem("kvist.back", location.pathname);
+  location.assign("/settings");
+}
 
 function railButton(iconName, label, onclick, extra = {}) {
   const dot = h("span", { class: "rail-dot" });
@@ -62,7 +68,9 @@ function mountHomeDrawer(home) {
   const nav = h("div", { class: "home-nav" });
   const drawer = h("div", { class: "home-drawer", hidden: true });
   const body = h("div", { class: "drawer-rows" });
-  drawer.append(h("div", { class: "drawer-head" }, t("projects")), body);
+  const add = h("button", { class: "drawer-project", type: "button", onclick: () => { drawer.hidden = true; openProjectDialog(); } },
+    icon("plus", 16), h("span", { class: "drawer-project-name" }, t("new project")));
+  drawer.append(h("div", { class: "drawer-head" }, t("projects")), body, add);
   nav.append(home, drawer);
 
   const open = () => { drawer.hidden = false; };
@@ -111,7 +119,7 @@ export function mountRail(root) {
   home.classList.add("rail-home");
   const tasks = railButton("list", t("tasks"), () => openPalette(), { title: `${t("all tasks")} (Ctrl+K)` });
   const server = railButton("server", t("server"), () => setSheet({ kind: "server" }));
-  const gear = railButton("gear", t("settings"), () => toggleSettings(gear), { "aria-haspopup": "dialog" });
+  const gear = railButton("gear", t("settings"), openSettings);
   const { nav, paint } = mountHomeDrawer(home);
   root.append(h("div", { class: "rail-top" }, nav, tasks), h("div", { class: "rail-bottom" }, server, gear));
 
