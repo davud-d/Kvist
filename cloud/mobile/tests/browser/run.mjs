@@ -600,6 +600,33 @@ scenario("past the ends of the effort track: reasoning off with its costs, and P
   assert.deepEqual(page.problems, []);
 });
 
+scenario("pulled past Max by a finger, the effort track names the level above it and lets the round button out", async (page) => {
+  await signIn(page);
+  await startTrial(page);
+  await addKeyAndProject(page);
+  await page.locator(".chips .chip").click();
+  await page.waitForFunction(() => document.querySelector(".sheet")?.getAnimations().length === 0);
+  const box = await page.locator(".dial-track").boundingBox();
+  const y = box.y + box.height / 2;
+  const at = (stop) => box.x + box.height / 2 + ((box.width - box.height) * stop) / 4;
+  // Playwright has no finger that drags: the page is given the pointer events one makes.
+  const finger = (type, x) => page.locator(".dial-track").dispatchEvent(type, { pointerId: 7, pointerType: "touch", isPrimary: true, button: 0, clientX: x, clientY: y, bubbles: true });
+  await page.evaluate(() => (Element.prototype.setPointerCapture = () => {}));
+  await finger("pointerdown", at(1));
+  await visible(page, ".et-tip.shown");
+  await finger("pointermove", at(3));
+  assert.equal(await page.locator(".et-tip").innerText(), "Extra high");
+  await finger("pointermove", at(4) + 20);
+  assert.equal(await page.locator(".ef").getAttribute("data-side"), "", "a little past the end it only gives");
+  await finger("pointermove", at(4) + 36);
+  assert.equal(await page.locator(".ef").getAttribute("data-side"), "right");
+  await finger("pointerup", at(4) + 36);
+  assert.equal(await page.locator(".ef").getAttribute("data-side"), "right", "letting go does not put it back");
+  await page.waitForFunction(async () => (await (await fetch("/api/model-key")).json()).effort === "max");
+  assert.equal(await page.locator(".et-tip.shown").count(), 0);
+  assert.deepEqual(page.problems, []);
+});
+
 scenario("the start screen's heading types out a line letter by letter and stands still when the box is touched; the box keeps its words", async (page) => {
   // The lines change only for a person who has tasks (before the first one the question stands still): this one has a task.
   await page.route("**/api/tasks", (route) => (route.request().method() === "GET"

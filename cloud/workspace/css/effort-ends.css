@@ -1,17 +1,18 @@
 /* The ends of the effort track (js/effort-ends.js): one strip that slides, a round button past each end. The same file is
    cloud/mobile/css/effort-ends.css and cloud/workspace/css/effort-ends.css (a test keeps them equal). */
-.ef { --end: 48px; --step: 60px; }
+.ef { --end: 48px; --step: 60px; --pull: 0; }
 .ef-row { position: relative; margin: 2px 0 0; }
-.ef-view { overflow: hidden; margin: 0 -6px; padding: 5px 6px; }
+.ef-view { overflow: hidden; margin: 0 -14px; padding: 6px 14px; }
 .ef[data-side="right"] .ef-view { -webkit-mask: linear-gradient(90deg, transparent, #000 28px); mask: linear-gradient(90deg, transparent, #000 28px); }
 .ef[data-side="left"] .ef-view { -webkit-mask: linear-gradient(270deg, transparent, #000 28px); mask: linear-gradient(270deg, transparent, #000 28px); }
 .ef-strip { position: relative; display: grid; align-items: center; min-height: var(--end); transition: transform .34s cubic-bezier(.32, .72, 0, 1); }
-.ef-strip > :nth-child(2) { margin-top: 0; }
 .ef[data-side="right"] .ef-strip { transform: translateX(calc(-1 * var(--step))); }
 .ef[data-side="left"] .ef-strip { transform: translateX(var(--step)); }
 .ef-end { position: absolute; top: 0; width: var(--end); height: var(--end); padding: 0; border: 0; border-radius: 50%; overflow: hidden; color: inherit; cursor: pointer; opacity: 0; transition: opacity .2s, box-shadow .3s; }
 .ef[data-side="left"] .ef-off, .ef[data-side="right"] .pm { opacity: 1; }
-.ef-end:active { transform: scale(.95); }
+.ef-end { transition: opacity .2s, box-shadow .3s, scale .4s cubic-bezier(.3, 1.5, .5, 1); scale: .5; }
+.ef[data-side="left"] .ef-off, .ef[data-side="right"] .pm { scale: 1; }
+.ef .ef-end:active { scale: .9; transition-duration: .2s, .3s, .1s; }
 .ef-off { right: calc(100% + 12px); display: grid; place-items: center; background: color-mix(in srgb, currentColor 12%, transparent); }
 .ef-off[aria-pressed="true"] { background: light-dark(#c27a12, #f0b04a); color: light-dark(#fff, #241700); }
 
@@ -24,6 +25,7 @@
 .ef-arrow.right::before { right: -14px; }
 .ef-arrow.left svg { transform: scaleX(-1); }
 .ef-arrow.shown { opacity: 1; }
+.ef-arrow { translate: calc(var(--pull, 0) * 2px); scale: calc(1 + max(var(--pull, 0), -1 * var(--pull, 0)) * .3); }
 .ef-arrow.shown svg { animation: ef-more 1.8s ease-in-out infinite; }
 .ef-arrow.left.shown svg { animation-name: ef-less; }
 @keyframes ef-more { 0%, 60%, 100% { transform: none; } 30% { transform: translateX(2px); } }
@@ -34,13 +36,37 @@
 .ef-note b { font-weight: 600; }
 .ef[data-on="off"] .ef-note { color: light-dark(#8a5200, #f0b04a); }
 
-/* An end that is on takes the thumb's place: the track is empty when reasoning is off, and all alight in Persistent Mode. */
-.ef[data-on]:not([data-on=""]) :is(.effort-thumb, .dial-thumb) { opacity: 0; }
-.ef[data-on="off"] :is(.effort-fill, .dial-fill) { width: 0 !important; }
-.ef[data-on="persistent"] :is(.effort-fill, .dial-fill) { width: 100% !important; overflow: hidden; background: #ff2f9e; }
-.ef[data-on="persistent"] :is(.effort-track, .dial-track) { box-shadow: 0 0 14px rgb(255 47 158 / .45); }
-.ef[data-on="persistent"] :is(.effort-fill, .dial-fill)::before, .pm-glow { background: linear-gradient(90deg, #8a24ff, #ff2f9e, #ff9a3d, #ff2f9e, #8a24ff) 0 0 / 50% 100%; }
-.ef[data-on="persistent"] :is(.effort-fill, .dial-fill)::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 400%; animation: pm-shimmer 9s linear infinite; }
+/* The track itself (js/effort-track.js). Each page sets --et-h, --et-thumb and the colours; everything that moves is a transform. */
+.et { position: relative; height: var(--et-h); border-radius: 99px; cursor: grab; touch-action: none; outline: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.et.held { cursor: grabbing; }
+/* The finger may miss it by a little. */
+.et::before { content: ""; position: absolute; inset: -9px 0; }
+.et i { position: absolute; display: block; pointer-events: none; }
+.et-bar { inset: 0; overflow: hidden; border-radius: inherit; background: var(--et-bar); }
+.et:focus-visible .et-bar { box-shadow: 0 0 0 2px var(--et-fill); }
+.et-fill { inset: 0; border-radius: inherit; background: var(--et-fill); transform: translateX(-100%); }
+.et-fill::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgb(255 255 255 / .5), transparent); opacity: 0; transition: opacity .3s; }
+.et.max .et-fill::after { opacity: 1; animation: et-sheen 2.6s ease-in-out infinite; }
+@keyframes et-sheen { 0% { transform: translateX(-100%); } 55%, 100% { transform: translateX(100%); } }
+.et-stop { top: 50%; left: 0; width: 4px; height: 4px; border-radius: 50%; background: var(--et-stop); }
+.et-stop.passed { background: #fff; opacity: .7; }
+.et-thumb { top: 50%; left: 0; width: var(--et-thumb); height: var(--et-thumb); border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .3); transition: opacity .18s, box-shadow .2s; will-change: transform; }
+.et.held .et-thumb { box-shadow: 0 4px 14px rgb(0 0 0 / .4); }
+.et-ring { top: 50%; right: calc(var(--et-h) / 2); width: var(--et-h); height: var(--et-h); border-radius: 50%; border: 2px solid var(--et-fill); opacity: 0; }
+/* The level's name over the finger that covers the track. */
+.et-tip { position: absolute; z-index: 5; left: 0; bottom: calc(100% + 40px); padding: 8px 16px; border-radius: 14px; background: #f5f5f7; color: #111214; font-size: 17px; font-weight: 600; line-height: 1.3; white-space: nowrap; box-shadow: 0 6px 24px rgb(0 0 0 / .4); opacity: 0; scale: .7; transform-origin: 50% 100%; pointer-events: none; transition: opacity .14s, scale .22s cubic-bezier(.3, 1.4, .5, 1); }
+.et-tip > span { display: block; }
+.et-tip.shown { opacity: 1; scale: 1; }
+
+/* An end that is on takes the thumb with it: the track runs empty when reasoning is off; in Persistent Mode light pours over it
+   from the round button, and back into it. */
+.ef[data-on]:not([data-on=""]) .et-thumb { opacity: 0; }
+.et-glow { inset: 0; overflow: hidden; border-radius: inherit; clip-path: inset(0 0 0 100%); transition: clip-path .65s cubic-bezier(.32, .72, 0, 1); }
+.et-glow::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 400%; animation: pm-shimmer 9s linear infinite; }
+.ef[data-on="persistent"] .et-glow { clip-path: inset(0); }
+.ef[data-on="persistent"] .et-bar { box-shadow: 0 0 14px rgb(255 47 158 / .45); }
+.ef:not([data-on="persistent"]) .et-glow::before { animation-play-state: paused; }
+.et-glow::before, .pm-glow { background: linear-gradient(90deg, #8a24ff, #ff2f9e, #ff9a3d, #ff2f9e, #8a24ff) 0 0 / 50% 100%; }
 @keyframes pm-shimmer { to { transform: translateX(-50%); } }
 
 /* Persistent Mode's picture: grey while it is off, as the rest of the page is. */

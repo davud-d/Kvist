@@ -51,13 +51,13 @@ const SCENE = `<i class="pm-sky night"></i><i class="pm-sky dusk"></i><i class="
 
 /**
  * The dial with its ends. `words`: {off, offLead, offCosts, back, persistent, note}; `pick(level)` saves a level.
- * Returns {node, sync(level)}: `sync` shows the level the track or the account has now.
+ * `track` is {node, tip} of effort-track.js. Returns {node, sync(level, held), slide(side)}: `sync` shows the level the track or
+ * the account has now (`held`: a hand is on the track, which must not move from under it), `slide` brings out an end.
  */
-export function effortEnds({ line, track, words, level, pick }) {
+export function effortEnds({ line, track, words, level, pick, feel = () => {} }) {
   let now = level;
   // An end that is on is in sight from the start: it is what the track shows.
   let side = level === OFF ? "left" : level === PERSISTENT ? "right" : "";
-  let held = false;
   // Where pressing an end again goes back to.
   let before = STOPS.includes(level) ? level : level === OFF ? "low" : "max";
 
@@ -67,17 +67,18 @@ export function effortEnds({ line, track, words, level, pick }) {
   const right = button("ef-arrow right", "", BRACKET, () => slide(side === "left" ? "" : "right"));
   const note = el("p", "ef-note");
   note.setAttribute("aria-live", "polite");
-  const node = el("div", "ef", line, el("div", "ef-row", left, el("div", "ef-view", el("div", "ef-strip", off, track, persistent)), right), note);
+  const node = el("div", "ef", line, el("div", "ef-row", left, el("div", "ef-view", el("div", "ef-strip", off, track.node, persistent)), right, track.tip), note);
 
   function slide(to) {
     side = to;
     paint();
-    (to === "left" ? off : to === "right" ? persistent : track).focus({ preventScroll: true });
+    (to === "left" ? off : to === "right" ? persistent : track.node).focus({ preventScroll: true });
   }
 
   function choose(next) {
     if (STOPS.includes(now)) before = now;
     now = next;
+    feel(next === PERSISTENT ? "on" : "tick");
     paint();
     pick(next);
   }
@@ -103,18 +104,13 @@ export function effortEnds({ line, track, words, level, pick }) {
     const text = side === "left" ? [words.off, now === OFF ? words.offCosts : words.offLead] : [words.persistent, words.note];
     if (side) note.replaceChildren(el("b", "", `${text[0]}. `), text[1]);
   }
-  track.addEventListener("pointerdown", () => (held = true), true);
-  for (const end of ["pointerup", "pointercancel"]) track.addEventListener(end, () => {
-    held = false;
-    if (!STOPS.includes(now)) return;
-    side = "";
-    paint();
-  });
+  // The bracket leans after the pull, so the hand sees that there is something to pull at.
+  track.node.addEventListener("et-pull", (event) => node.style.setProperty("--pull", String(event.detail)));
   paint();
-  return { node, sync: (next) => {
+  return { node, slide, sync: (next, held = false) => {
     if (STOPS.includes(next)) {
       before = next;
-      // The track was used: it comes back to its place, but never from under the finger that is on it.
+      // The track was used: it comes back to its place, but never from under the hand that is on it.
       if (!held) side = "";
     }
     now = next;
