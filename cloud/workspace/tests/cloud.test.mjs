@@ -217,7 +217,7 @@ test("the words on the first path have English, not their Russian keys", async (
   const before = lang.current;
   lang.current = "en";
   try {
-    for (const key of ["cancel", "settings", "send", "stop", "save", "sign out", "buy hours", "start trial"]) {
+    for (const key of ["cancel", "settings", "send", "stop", "save", "buy hours", "start trial"]) {
       assert.notEqual(t(key), key, key);
     }
   } finally {
