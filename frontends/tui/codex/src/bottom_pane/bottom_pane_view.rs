@@ -30,6 +30,11 @@ pub(crate) trait BottomPaneView: Renderable {
         false
     }
 
+    /// Whether the arrow to the left moves something here; else it leads to the list of sessions.
+    fn uses_left(&self) -> bool {
+        false
+    }
+
     /// The core's request this view answers, if any.
     fn request_id(&self) -> Option<&str> {
         None

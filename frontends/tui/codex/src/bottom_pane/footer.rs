@@ -90,7 +90,9 @@ fn footer_lines(props: &FooterProps) -> Vec<Line<'static>> {
         FooterMode::ShortcutSummary => {
             let mut line = Line::from(vec![
                 key_hint::plain(KeyCode::Char('?')).into(),
-                Span::styled(format!(" {}", strings().for_shortcuts), secondary_text_style()),
+                Span::styled(format!(" {} · ", strings().for_shortcuts), secondary_text_style()),
+                key_hint::plain(KeyCode::Left).into(),
+                Span::styled(format!(" {}", strings().for_sessions), secondary_text_style()),
             ]);
             if let Some(context) = context_window_spans(props.context_window_percent) {
                 line.push_span(Span::styled(" · ", secondary_text_style()));

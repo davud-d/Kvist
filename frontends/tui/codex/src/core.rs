@@ -7,10 +7,14 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+/// One log per core: a window that moves to another session starts the next before it leaves the last.
+static NEXT_LOG: AtomicU32 = AtomicU32::new(0);
 
 /// A checkout's interpreter and entry point, for running from the source tree.
 const CHECKOUT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
@@ -23,6 +27,73 @@ pub enum Message {
     InputHistory(Vec<String>),
     /// The core's stdout closed; the text says how it ended.
     Gone(String),
+}
+
+/// The program between this window and the core that knows every other session (`kvist-session`), when the
+/// launcher put it there: `["kvist-session", "--gateway", …]`. Only it can keep a session in more than one window.
+fn has_hub(argv: &[String]) -> bool {
+    cfg!(unix) && argv.get(1).is_some_and(|argument| argument == "--gateway") && std::env::var_os("KVIST_HUB").is_none_or(|on| on != "0")
+}
+
+/// What every start of the core in this interface is told. `--wake`: it shows turns the core starts by itself, so
+/// helpers and background jobs may outlive an answer.
+fn core_arguments(workspace: &Path) -> [String; 5] {
+    ["--workspace".into(), workspace.display().to_string(), "--frontend".into(), "stdio-multi".into(), "--wake".into()]
+}
+
+/// The list of every session, live (`kvist-session --agents`): one JSON object a line, both ways.
+pub struct AgentsLink {
+    child: Child,
+    stdin: Option<ChildStdin>,
+}
+
+impl AgentsLink {
+    /// `None` when nothing here knows the other sessions. The receiver ends when the list does.
+    pub fn open(argv: &[String], workspace: &Path) -> io::Result<Option<(AgentsLink, UnboundedReceiver<Value>)>> {
+        if !has_hub(argv) {
+            return Ok(None);
+        }
+        let mut child = Command::new(&argv[0])
+            .arg("--agents")
+            .args(&argv[2..])
+            .args(core_arguments(workspace))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let stdout = child.stdout.take().ok_or_else(|| io::Error::other("the list has no stdout"))?;
+        let (sender, events) = unbounded_channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Ok(event) = serde_json::from_str(&line)
+                    && sender.send(event).is_err()
+                {
+                    return;
+                }
+            }
+        });
+        let stdin = child.stdin.take();
+        Ok(Some((AgentsLink { child, stdin }, events)))
+    }
+
+    pub fn send(&mut self, message: &Value) {
+        // A list that ended says so by the end of its events.
+        if let Some(stdin) = &mut self.stdin
+            && writeln!(stdin, "{message}").and_then(|()| stdin.flush()).is_err()
+        {
+            self.stdin = None;
+        }
+    }
+}
+
+impl Drop for AgentsLink {
+    fn drop(&mut self) {
+        // The end of its input ends it at once.
+        self.stdin = None;
+        if let Err(error) = self.child.wait() {
+            tracing::debug!("the list of sessions: {error}");
+        }
+    }
 }
 
 pub struct Core {
@@ -120,19 +191,23 @@ fn check_launch(success: bool, stdout: &str) -> io::Result<()> {
 impl Core {
     pub fn spawn(argv: &[String], workspace: &Path, session: Option<&str>) -> io::Result<(Core, UnboundedReceiver<Message>)> {
         let session_argv = session_command(std::env::var("KVIST_SESSION_CMD").ok().as_deref(), argv);
+        let hub = has_hub(argv);
         let history = match session {
+            // The hub opens the session and sends its conversation (`history`), or a new one.
+            _ if hub => None,
             Some(name) => resume_session(&session_argv, workspace, name)?,
             None => {
                 prepare_session(&session_argv, workspace)?;
                 None
             }
         };
-        let log = std::env::temp_dir().join(format!("kvist-codex-core-{}.log", std::process::id()));
-        let mut child = Command::new(&argv[0])
-            .args(&argv[1..])
-            // `--wake`: this interface shows turns the core starts by itself, so
-            // helpers and background jobs may outlive an answer.
-            .args(["--workspace", &workspace.display().to_string(), "--frontend", "stdio-multi", "--wake"])
+        let log = std::env::temp_dir().join(format!("kvist-codex-core-{}-{}.log", std::process::id(), NEXT_LOG.fetch_add(1, Ordering::Relaxed)));
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]).args(core_arguments(workspace));
+        if hub {
+            command.arg("--agents").args(session.map(|name| ["--open-session", name]).into_iter().flatten());
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(File::create(&log)?)
@@ -301,6 +376,16 @@ mod tests {
         assert_eq!(session_command(Some(r#"["/opt/kvist-session"]"#), &core), ["/opt/kvist-session"]);
         for unusable in [None, Some("[]"), Some(r#"[""]"#), Some("/opt/kvist-session")] {
             assert_eq!(session_command(unusable, &core), core);
+        }
+    }
+
+    #[test]
+    fn only_the_native_gateway_knows_the_other_sessions() {
+        let argv = |items: &[&str]| items.iter().map(|item| item.to_string()).collect::<Vec<_>>();
+        assert!(!has_hub(&argv(&["python", "kernel/__main__.py"])));
+        assert!(!has_hub(&argv(&["kvist-core", "--remote", "host"])));
+        if std::env::var_os("KVIST_HUB").is_none() {
+            assert_eq!(has_hub(&argv(&["kvist-session", "--gateway", "--core-cmd", "[]"])), cfg!(unix));
         }
     }
 

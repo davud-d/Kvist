@@ -25,5 +25,9 @@ pub(crate) enum AppEvent {
     SwitchFrontend(String),
     /// The core asked for this program to start again (`effects.restart` / `effects.relaunch`); the value is its `switch`.
     Relaunch(String),
+    /// Show every session (`/agents`, `←` in an empty input).
+    ShowAgents,
+    /// Go to a session of this folder, or to a new one; the one on the screen goes on without this window.
+    OpenSession(Option<String>),
     ExitRequest,
 }

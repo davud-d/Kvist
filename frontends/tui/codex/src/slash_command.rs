@@ -21,6 +21,8 @@ pub enum LocalCommand {
     Quit,
     /// Pick another of Kvist's interfaces (the launcher starts it).
     Tui,
+    /// The list of every session.
+    Agents,
 }
 
 /// A command that can be invoked by starting a message with a leading slash.
@@ -60,6 +62,7 @@ fn local(name: &str, aliases: &[&str], description: &str, command: LocalCommand)
 pub fn local_commands() -> Vec<SlashCommand> {
     let s = strings();
     vec![
+        local("agents", &[], s.cmd_agents, LocalCommand::Agents),
         local("tui", &[], s.cmd_tui, LocalCommand::Tui),
         local("quit", &["exit", "bye"], s.cmd_quit, LocalCommand::Quit),
     ]
@@ -138,10 +141,10 @@ mod tests {
         });
         let commands = from_manifest(&manifest);
         let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["role", "session", "tui", "quit", "deploy"]);
-        assert_eq!(commands[3].kind, SlashKind::Local(LocalCommand::Quit));
+        assert_eq!(names, ["role", "session", "agents", "tui", "quit", "deploy"]);
+        assert_eq!(commands[4].kind, SlashKind::Local(LocalCommand::Quit));
         assert!(commands[1].answers_to("sessions"));
-        assert_eq!(commands[4].kind, SlashKind::Plugin);
+        assert_eq!(commands[5].kind, SlashKind::Plugin);
         assert_eq!(commands[0].description, "choose a role");
     }
 

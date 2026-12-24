@@ -106,6 +106,10 @@ impl CustomPromptView {
 }
 
 impl BottomPaneView for CustomPromptView {
+    fn uses_left(&self) -> bool {
+        true
+    }
+
     fn handle_key_event(&mut self, key_event: KeyEvent) {
         match key_event {
             KeyEvent {

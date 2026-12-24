@@ -1421,3 +1421,67 @@ core instead when the program exits with code 3, cannot be started, or answers
 `unrecognized arguments: --config-…` (a build older than these operations). Never with a remote core:
 the configuration in question is the server's. `kernel/tests/test_config_native.py` runs both on the same
 configs.
+
+## 8j. Several windows and the list of sessions: the hub
+
+By default a frontend owns its core: two windows know nothing of each other, and closing one stops its work. With
+the hub, one small native program (`kvist-session --hub`, Unix only) owns the cores of all windows of this person.
+It starts with the first window that needs it and leaves half a minute after the last session ended.
+
+**Joining it.** A frontend behind the native gateway (`KVIST_CORE_CMD` is `[<kvist-session>, "--gateway", …]`) adds
+`--agents` to the core's arguments, and `--open-session NAME` for an existing session; without a name it gets a new
+one. It does not run `--session-op launch` or `switch` first: the hub makes or opens the session, so two windows
+that start at once never share one by accident. Where the hub cannot run (Windows, a remote core, no private
+runtime folder) the gateway runs the core itself and nothing else changes. `KVIST_HUB=0` turns it off in the Codex
+interface.
+
+**What a frontend has to know then**
+
+- **The conversation comes as an event.** `{"type": "history", "events": [...], "has_more": bool}` holds what
+  `--session-op history` would give, only the events. Draw it as you draw a history; do not ask for it yourself.
+- **A turn can begin in another window.** `{"type": "user", "text": str, "live": true}` is a message sent from
+  another window or from the list, or the turn that was running when this window came. Show the text (when there is
+  any) as the person's message and mark the turn as running. A window never gets its own message back.
+- **Any window may write and answer.** A dialog of the turn is shown in every window; when one answers, the others get
+  `input_closed` with `reason: "answered"`. The dialogs and the `command_result` of a command go only to the window
+  that sent it; what it changed (model, effort, title…) reaches the others as another `hello`, so apply every `hello`.
+- **Another session is another core.** `new`, `session` and a `resume` with nothing to resume here are answered with
+  `effects.open = {"session": name or null}` (go there: start a core with that name, or without one) or
+  `effects.agents = true` (show the list).
+- **Closing the window does not stop the work.** The core goes on; a finished session nobody looks at gives its memory
+  back after ten minutes. To stop the work send `cancel`.
+
+**The list.** `kvist-session --agents --core-cmd <JSON> <the core's arguments>` prints one line whenever something
+changes, at most about twelve a second:
+
+```json
+{"type": "agents", "more": ["/work/shop"], "agents": [
+  {"workspace": "/work/shop", "session": "chat-20261225-034012", "title": "Fix the payments", "state": "working",
+   "doing": {"kind": "terminal", "name": {"en": "Terminal", "ru": "Терминал"}, "target": "npm test", "purpose": "Check the tests"},
+   "question": null, "model": "Claude Opus 5.6", "effort": "high", "updated_at": 1798160412.5,
+   "unseen": false, "pinned": false, "windows": 2, "used": true}]}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `state` | `needs_you` (a question is open), `working` (a turn, a background job or a helper), `ready` (has a core, does nothing), `inactive` (on the disk) |
+| `doing` | what it does now: a `tool` object without `input` ([TOOL_VIEW.md](TOOL_VIEW.md)), `{"kind": "thinking"}`, `{"kind": "answer"}`, `{"kind": "skill", "target": name}` or `null` |
+| `question` | the title of the open question |
+| `unseen` | it finished with no window on it, and none has been opened since |
+| `windows` | how many windows show it |
+| `more` | the folders that have older sessions than the ones listed |
+
+It takes one JSON object a line:
+
+| Message | Effect |
+| --- | --- |
+| `{"op": "watch", "workspace", "session"}` | follow one session: `{"type": "watching", …}`, then every event as `{"type": "watched", "workspace", "session", "event": {…}}`. One at a time; `{"op": "unwatch"}` ends it |
+| `{"op": "send", "workspace", "session", "message": {…}}` | a line for that session as its own window would send it (a goal, a dialog's answer, `cancel`). A goal opens a session that has no core |
+| `{"op": "pin", "workspace", "session", "on": bool}` | keeps it on top of every list |
+| `{"op": "more"}` | list older sessions too |
+
+A request that fails is answered with `{"type": "agents_error", "message"}`. Sessions of interfaces that do not use
+the hub are listed from their files, so their `state` is always `inactive`.
+
+**A session's own model.** The core keeps the provider, the models and the effort a session works with in its document
+(`model_choice`) and opens the session with them. The config stays the choice a new session starts with.

@@ -186,6 +186,23 @@ impl Chat {
     ) -> Self {
         // The header is the first thing in the conversation, before the core has said anything.
         app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(WelcomeCell::new(workspace.clone()))));
+        Self::without_header(app_event_tx, frame_requester, enhanced_keys_supported, scrolls_in_place, workspace, pet_shown)
+    }
+
+    /// A session shown beside the list of all of them: its header has no advice on how to begin.
+    pub(crate) fn beside(app_event_tx: AppEventSender, frame_requester: FrameRequester, workspace: PathBuf) -> Self {
+        app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(WelcomeCell::short(workspace.clone()))));
+        Self::without_header(app_event_tx, frame_requester, true, true, workspace, false)
+    }
+
+    fn without_header(
+        app_event_tx: AppEventSender,
+        frame_requester: FrameRequester,
+        enhanced_keys_supported: bool,
+        scrolls_in_place: bool,
+        workspace: PathBuf,
+        pet_shown: bool,
+    ) -> Self {
         let pet = pet_shown.then(|| Pet::new(frame_requester.clone()));
         let mut bottom_pane = BottomPane::new(BottomPaneParams {
             app_event_tx: app_event_tx.clone(),
@@ -244,6 +261,10 @@ impl Chat {
     fn refresh_status_line(&mut self) {
         let line = status_line(&self.model_label, &self.workspace, &self.session_title, &self.nearby);
         self.bottom_pane.set_status_line(line);
+    }
+
+    pub(crate) fn session_name(&self) -> &str {
+        &self.session_name
     }
 
     pub(crate) fn bottom_pane(&mut self) -> &mut BottomPane {
@@ -327,6 +348,10 @@ impl Chat {
         match command.kind {
             SlashKind::Local(crate::slash_command::LocalCommand::Quit) => Local::Quit,
             SlashKind::Local(crate::slash_command::LocalCommand::Tui) => Local::ChooseFrontend,
+            SlashKind::Local(crate::slash_command::LocalCommand::Agents) => {
+                self.app_event_tx.send(AppEvent::ShowAgents);
+                Local::None
+            }
             // A plain plugin is typed into the goal; the core expands it.
             SlashKind::Plugin => {
                 let line = if rest.is_empty() { format!("/{}", command.name) } else { format!("/{} {rest}", command.name) };
@@ -481,6 +506,14 @@ impl Chat {
             "hello" => self.on_hello(event),
             "manifest" => self.on_manifest(event),
             "wake" => self.on_turn_started(),
+            "history" => self.replay_history(event.get("events").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default()),
+            // A turn begun in another window of this session, or running when this one came.
+            "user" if flag(event, "live") => {
+                if !text("text").is_empty() {
+                    self.add_to_history(history_cell::new_user_prompt(text("text")));
+                }
+                self.on_turn_started();
+            }
             "user" if !text("text").is_empty() => self.add_to_history(history_cell::new_user_prompt(text("text"))),
             "reasoning_start" => self.set_status_header(strings().thinking.to_string()),
             "reasoning_chunk" => self.on_reasoning_chunk(&text("text"), flag(event, "append")),
@@ -784,6 +817,16 @@ impl Chat {
         if let Some(switch) = relaunch_switch(event) {
             // The program ends here; its words would only flash past.
             self.app_event_tx.send(AppEvent::Relaunch(switch.to_string()));
+            return;
+        }
+        // Another session is another core: the window goes there, and this one works on.
+        if let Some(open) = event.pointer("/effects/open") {
+            self.app_event_tx.send(AppEvent::OpenSession(open.get("session").and_then(Value::as_str).map(str::to_string)));
+            return;
+        }
+        if event.pointer("/effects/agents").and_then(Value::as_bool) == Some(true) {
+            self.app_event_tx.send(AppEvent::ShowAgents);
+            self.maybe_send_next_queued();
             return;
         }
         let message = event.get("message").and_then(Value::as_str).unwrap_or("");

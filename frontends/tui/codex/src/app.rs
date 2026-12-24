@@ -30,12 +30,15 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio_stream::StreamExt;
 
+use crate::agents::AgentsScreen;
+use crate::agents::Wish;
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
 use crate::chat::Chat;
 use crate::chat::Local;
+use crate::core::AgentsLink;
 use crate::core::Core;
 use crate::core::Message;
 use crate::history_cell::HistoryCell;
@@ -79,7 +82,7 @@ pub async fn run(mode: Mode, workspace: &Path, session: Option<&str>) -> io::Res
         crate::mascot::upload_pictures(&mut std::io::stdout())?;
     }
     let mut tui = Tui::new(terminal);
-    let result = App::run(&mut tui, core, core_rx, mode, workspace.to_path_buf(), pet_shown).await;
+    let result = App::run(&mut tui, argv, core, core_rx, mode, workspace.to_path_buf(), pet_shown).await;
     if mode == Mode::Inline {
         // The composer leaves; the conversation stays in the scrollback.
         let _ = tui.terminal.clear();
@@ -96,6 +99,15 @@ fn switch_request(mode: Mode, switch: &str) -> String {
 
 struct App {
     mode: Mode,
+    argv: Vec<String>,
+    /// The folder of the session on the screen; the list of sessions can lead to another.
+    workspace: PathBuf,
+    pet_shown: bool,
+    /// The list of sessions over everything else, while it is open.
+    agents: Option<AgentsScreen>,
+    /// The events of a core or a list that was just started, for the loop to listen to.
+    next_core: Option<UnboundedReceiver<Message>>,
+    next_agents: Option<UnboundedReceiver<serde_json::Value>>,
     chat: Chat,
     core: Core,
     core_alive: bool,
@@ -113,6 +125,7 @@ struct App {
 impl App {
     async fn run(
         tui: &mut Tui,
+        argv: Vec<String>,
         core: Core,
         mut core_rx: UnboundedReceiver<Message>,
         mode: Mode,
@@ -126,11 +139,17 @@ impl App {
             tui.frame_requester(),
             tui.enhanced_keys_supported(),
             mode == Mode::Full,
-            workspace,
+            workspace.clone(),
             pet_shown,
         );
         let mut app = App {
             mode,
+            argv,
+            workspace,
+            pet_shown,
+            agents: None,
+            next_core: None,
+            next_agents: None,
             chat,
             core,
             core_alive: true,
@@ -148,8 +167,25 @@ impl App {
         tokio::pin!(tui_events);
         tui.frame_requester().schedule_frame();
 
+        let mut agents_rx: Option<UnboundedReceiver<serde_json::Value>> = None;
         while app.exit_code.is_none() {
+            if let Some(next) = app.next_core.take() {
+                core_rx = next;
+            }
+            if let Some(next) = app.next_agents.take() {
+                agents_rx = Some(next);
+            }
             select! {
+                event = next_of(&mut agents_rx) => match (event, app.agents.as_mut()) {
+                    (Some(event), Some(agents)) => agents.on_event(&event),
+                    (None, agents) => {
+                        agents_rx = None;
+                        if let Some(agents) = agents {
+                            agents.on_gone();
+                        }
+                    }
+                    (Some(_), None) => {}
+                },
                 Some(event) = app_event_rx.recv() => app.handle_event(tui, event)?,
                 Some(event) = tui_events.next() => app.handle_tui_event(tui, event)?,
                 Some(message) = core_rx.recv() => app.handle_core_message(message),
@@ -185,6 +221,8 @@ impl App {
             AppEvent::ShowPager { title, lines } => self.open_overlay(tui, Overlay::new_static_with_lines(lines, title)),
             AppEvent::SwitchFrontend(name) => self.switch_frontend(&name),
             AppEvent::Relaunch(switch) => self.leave_for(&switch_request(self.mode, &switch)),
+            AppEvent::ShowAgents => self.show_agents(tui),
+            AppEvent::OpenSession(session) => self.open_session(tui, self.workspace.clone(), session),
             AppEvent::ExitRequest => self.exit_code = Some(0),
         }
         tui.frame_requester().schedule_frame();
@@ -246,7 +284,7 @@ impl App {
                 self.has_emitted_history_lines = true;
             }
         }
-        if self.overlay.is_some() {
+        if self.overlay.is_some() || self.agents.is_some() {
             self.deferred_history_lines.extend(display);
         } else {
             tui.insert_history_lines(display);
@@ -262,6 +300,11 @@ impl App {
 
     fn close_overlay(&mut self, tui: &mut Tui) {
         self.overlay = None;
+        self.back_to_conversation(tui);
+    }
+
+    /// From the alternate screen back over the scrollback, with what was said meanwhile.
+    fn back_to_conversation(&mut self, tui: &mut Tui) {
         if self.mode == Mode::Inline {
             let _ = tui.leave_alt_screen();
             let lines = std::mem::take(&mut self.deferred_history_lines);
@@ -272,7 +315,99 @@ impl App {
         tui.frame_requester().schedule_frame();
     }
 
+    // --- The list of sessions ---
+
+    fn show_agents(&mut self, tui: &mut Tui) {
+        if self.agents.is_some() || self.overlay.is_some() {
+            return;
+        }
+        let notice = |level: &str, text: &str| serde_json::json!({"type": "notice", "level": level, "text": text});
+        let (link, events) = match AgentsLink::open(&self.argv, &self.workspace) {
+            Ok(Some(opened)) => opened,
+            Ok(None) => return self.chat.on_core_event(&notice("warn", strings().agents_unavailable)),
+            Err(error) => return self.chat.on_core_event(&notice("error", &error.to_string())),
+        };
+        self.next_agents = Some(events);
+        let current = Some(self.chat.session_name().to_string()).filter(|name| !name.is_empty());
+        self.agents = Some(AgentsScreen::new(link, self.workspace.clone(), current, tui.frame_requester()));
+        if self.mode == Mode::Inline {
+            let _ = tui.enter_alt_screen();
+        }
+        tui.frame_requester().schedule_frame();
+    }
+
+    fn close_agents(&mut self, tui: &mut Tui) {
+        self.agents = None;
+        self.back_to_conversation(tui);
+    }
+
+    fn handle_agents_event(&mut self, tui: &mut Tui, event: TuiEvent) -> io::Result<()> {
+        let Some(agents) = self.agents.as_mut() else { return Ok(()) };
+        let wish = match event {
+            TuiEvent::Key(key) => agents.on_key(key),
+            TuiEvent::Paste(pasted) => {
+                agents.on_paste(pasted.replace('\r', "\n"));
+                Wish::None
+            }
+            TuiEvent::Mouse(mouse) => {
+                agents.on_mouse(tui, mouse);
+                Wish::None
+            }
+            TuiEvent::Draw => {
+                agents.draw(tui)?;
+                Wish::None
+            }
+        };
+        match wish {
+            Wish::None => {}
+            Wish::Close => self.close_agents(tui),
+            Wish::New => {
+                self.close_agents(tui);
+                self.open_session(tui, self.workspace.clone(), None);
+            }
+            Wish::Open(workspace, session) => {
+                self.close_agents(tui);
+                let here = workspace == self.workspace && session == self.chat.session_name();
+                if !here || !self.core_alive {
+                    self.open_session(tui, workspace, Some(session));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// This window goes to another session. The one it leaves works on: the hub holds it, not the window.
+    fn open_session(&mut self, tui: &mut Tui, workspace: PathBuf, session: Option<String>) {
+        let (core, events) = match Core::spawn(&self.argv, &workspace, session.as_deref()) {
+            Ok(started) => started,
+            Err(error) => {
+                self.chat.on_core_event(&serde_json::json!({"type": "notice", "level": "error", "text": error.to_string()}));
+                return;
+            }
+        };
+        self.core = core;
+        self.core_alive = true;
+        self.core.request_input_history();
+        self.next_core = Some(events);
+        self.workspace = workspace;
+        self.commit_anim_running.store(false, Ordering::Release);
+        self.transcript_cells.clear();
+        self.conversation = ConversationView::new();
+        self.chat = Chat::new(
+            self.app_event_tx.clone(),
+            tui.frame_requester(),
+            tui.enhanced_keys_supported(),
+            self.mode == Mode::Full,
+            self.workspace.clone(),
+            self.pet_shown,
+        );
+        tui.frame_requester().schedule_frame();
+    }
+
     fn handle_tui_event(&mut self, tui: &mut Tui, event: TuiEvent) -> io::Result<()> {
+        if self.agents.is_some() {
+            return self.handle_agents_event(tui, event);
+        }
         if let Some(overlay) = &mut self.overlay {
             overlay.handle_event(tui, event)?;
             if overlay.is_done() {
@@ -315,6 +450,11 @@ impl App {
                 self.exit_code = Some(0);
             }
             tui.frame_requester().schedule_frame();
+            return;
+        }
+        // As in Codex: there is nothing to the left of an empty input but the other sessions.
+        if key_event.code == KeyCode::Left && key_event.modifiers.is_empty() && self.chat.bottom_pane().left_is_free() {
+            self.show_agents(tui);
             return;
         }
         // The `/btw` panel's arrows and pages are its own.
@@ -440,6 +580,14 @@ impl App {
                 frame.set_cursor_position((x, y));
             }
         })
+    }
+}
+
+/// The next event of a list that is open; without one it never comes.
+async fn next_of(events: &mut Option<UnboundedReceiver<serde_json::Value>>) -> Option<serde_json::Value> {
+    match events {
+        Some(events) => events.recv().await,
+        None => std::future::pending().await,
     }
 }
 

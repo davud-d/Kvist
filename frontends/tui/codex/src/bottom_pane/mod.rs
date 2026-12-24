@@ -349,6 +349,14 @@ impl BottomPane {
         self.active_view().is_none() && !self.aside.is_open() && !self.composer.popup_active()
     }
 
+    /// Whether the arrow to the left has nothing to do here: an empty input, or a dialog one only chooses in.
+    pub(crate) fn left_is_free(&self) -> bool {
+        match self.active_view() {
+            Some(view) => !view.uses_left(),
+            None => self.no_modal_or_popup_active() && self.composer.is_empty(),
+        }
+    }
+
     /// The commands offered after `/`.
     pub(crate) fn set_commands(&mut self, commands: Vec<SlashCommand>) {
         self.composer.set_commands(commands);

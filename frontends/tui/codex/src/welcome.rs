@@ -41,11 +41,17 @@ pub(crate) const BUBBLE_ROWS: u16 = 3;
 #[derive(Debug)]
 pub(crate) struct WelcomeCell {
     directory: PathBuf,
+    /// Whether the commands to start with stand under the header.
+    advice: bool,
 }
 
 impl WelcomeCell {
     pub(crate) fn new(directory: PathBuf) -> Self {
-        Self { directory }
+        Self { directory, advice: true }
+    }
+
+    pub(crate) fn short(directory: PathBuf) -> Self {
+        Self { directory, advice: false }
     }
 }
 
@@ -72,8 +78,10 @@ impl HistoryCell for WelcomeCell {
                 Span::styled(format!(" {}", strings().heist_line), secondary_text_style()),
             ]));
         }
-        lines.push(Line::default());
-        lines.extend(help_lines());
+        if self.advice {
+            lines.push(Line::default());
+            lines.extend(help_lines());
+        }
         lines
     }
 }

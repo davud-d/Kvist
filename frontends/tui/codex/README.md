@@ -55,6 +55,19 @@ tmux). `KVIST_MASCOT=pictures` asks for it in another terminal, `off` hides it;
 | `hello`, `session_title` | the status line: model and effort · folder · session title |
 | `manifest.slash_commands` (`via: "core"`), `plugin_commands` | the `/` popup; `/tui` and `/quit` are answered here |
 
+## The list of sessions
+
+`/agents`, or `←` in an empty input, shows every session of every folder, live, laid out as the latest Codex does:
+tabs (All, Needs you, Working, Ready, Inactive), groups by project or by state (Ctrl+G), pinned ones on top. Under a
+session at work stands what it does, in the words Kvist gives with a command, or the file, or the skill; under one
+that waits, its question. The selected session is shown beside the list (from 100 columns), and Tab goes into it: write
+to it or answer its question without leaving the list. Enter opens it in this window, `n` starts a new one, `s`
+stops its work, `p` pins it.
+
+The session one leaves works on, and so does one whose window is closed. Two terminals can show the same session:
+both see everything as it happens and either may write. This is the hub's doing ([UI_API.md](../../../docs/UI_API.md),
+section 8j); on Windows and with a core on a server there is no list, and a window owns its core as before.
+
 ## Build and run
 
 It comes with Kvist: the release binary carries it on every system (Linux, macOS, Windows,

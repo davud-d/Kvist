@@ -5,6 +5,8 @@
 // (docs/UI_API.md §7, §8c). See NOTICE and THIRD_PARTY.md.
 
 mod ansi_escape;
+mod agents;
+mod agents_list;
 mod app;
 mod app_event;
 mod app_event_sender;
