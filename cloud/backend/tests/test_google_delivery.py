@@ -175,7 +175,7 @@ def test_account_deletion_revokes_gmail_unless_shared(cloud, shared):
 
 
 def test_google_offer_on_home_page(client_factory, tmp_path):
-    (tmp_path / "pricing.en.html").write_text("<!doctype html><!--google-->")
+    (tmp_path / "pricing.en.html").write_text("<!doctype html><!--google--><!--gmail-->")
     client = client_factory(FRONTEND_DIST=str(tmp_path), GOOGLE_CLIENT_ID="google", GOOGLE_CLIENT_SECRET="secret")
     for path in ("/", "/auth/choose"):
         page = client.get(path, headers={"Accept-Language": "en"}).text

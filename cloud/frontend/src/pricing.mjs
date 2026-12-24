@@ -1,6 +1,8 @@
-// The pricing page, rendered at build time per locale. No script: the button is a link, so the
-// page works the moment its HTML arrives, also on a slow phone with JavaScript blocked.
+// The landing page, rendered at build time per locale: what Kvist does on the left and at work on the right, then the plans
+// side by side. The buttons are links and the demonstration arrives finished, so the page says all of it before its one
+// script (js/landing.js, which only replays the work) or without it.
 
+import { counted, renderDemo, RUNS, timesInPlan } from "./demo.mjs";
 import { previewWorkMinutes, workHours } from "./work.mjs";
 
 const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -11,14 +13,13 @@ function duration(minutes, t) {
   return t.units.min.replace("{m}", minutes);
 }
 
-// About 82.2 RUB per USD (the Central Bank of Russia, 19 Nov 2026), rounded to ten. Only what the page shows:
-// the amount charged is the server's PLATEGA_PRICE_*, shown again on the payment screen.
-const RUB = { start: 1230, pro: 3210, max: 8140 };
+// What the page says until the server puts its own PLATEGA_PRICE_* in their place (web.py, _own_prices).
+const RUB = { start: 1290, pro: 3290, max: 8290 };
 const spaced = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
 
 function price(t, plan) {
   const p = t.pricing;
-  return `<span class="usd">${esc(p.perMonth.replace("{p}", plan.price_usd))}</span><span class="rub">${esc(p.perMonthRub.replace("{p}", spaced(RUB[plan.id])))}</span>`;
+  return `<span class="usd">${esc(p.perMonth.replace("{p}", plan.price_usd))}</span><span class="rub">${esc(p.perMonthRub).replace("{p}", `<!--rub:${plan.id}-->${spaced(RUB[plan.id])}<!--/rub-->`)}</span>`;
 }
 
 function table(t, plans) {
@@ -42,13 +43,19 @@ ${rows}
 
 function paidCards(t, plans) {
   const p = t.pricing;
-  const cards = plans.filter((plan) => plan.id !== "trial").map((plan) => `<div class="card">
-<p class="spread"><span class="h3">${esc(p.planNames[plan.id])}</span><span class="price">${price(t, plan)}</span></p>
-<ul class="facts"><li>${esc(p.paidHours.replace("{h}", workHours(plan.hours)))}<br><span class="small">${esc(p.paidOwn.replace("{h}", plan.hours))}</span></li></ul>
-<p><a class="btn ghost wide" href="/auth/choose?next=/start">${esc(p.pay)}</a></p>
+  // What the hours hold is said in work the visitor has just watched being done, at the time it really took.
+  const [deck, report] = RUNS[t.lang];
+  const holds = (plan) => p.holds.replace("{a}", counted(timesInPlan(deck, plan), deck.many, t.lang)).replace("{b}", counted(timesInPlan(report, plan), report.many, t.lang));
+  const cards = plans.filter((plan) => plan.id !== "trial").map((plan) => `<div class="card plan${plan.id === "start" ? " chosen" : ""}">
+<h3 class="h3">${esc(p.planNames[plan.id])}</h3>
+<p class="price">${price(t, plan)}</p>
+<p>${esc(p.paidHours.replace("{h}", workHours(plan.hours)))}<br><span class="small">${esc(holds(plan))}</span></p>
+<p class="small">${esc(p.paidOwn.replace("{h}", plan.hours))}</p>
+<p class="plan-go"><a class="btn ${plan.id === "start" ? "" : "ghost "}wide" href="/auth/choose?next=/start">${esc(p.pay)}</a></p>
 </div>`).join("\n");
-  return `<h2 class="section-title" id="paid-title">${esc(p.paidTitle)}</h2>
-<div class="stack">
+  return `<h2 class="h2" id="paid-title">${esc(p.paidTitle)}</h2>
+<p class="lede">${esc(p.paidLede)}</p>
+<div class="plan-row">
 ${cards}
 </div>
 <p class="small rub-note">${esc(p.rubNote)}</p>`;
@@ -56,6 +63,8 @@ ${cards}
 
 export function renderPricing(t, catalog, styles) {
   const p = t.pricing;
+  const startPlan = catalog.plans.find((plan) => plan.id === "start");
+  const start = startPlan && { ...startPlan, price_rub: RUB.start };
   const other = t.lang === "ru" ? "en" : "ru";
   return `<!doctype html>
 <html lang="${t.lang}">
@@ -66,35 +75,36 @@ export function renderPricing(t, catalog, styles) {
 <meta name="description" content="${esc(t.meta.description)}">
 <link rel="icon" href="data:,">
 <style>${styles}</style>
+<script type="module" src="/assets/landing.js"></script>
 </head>
-<body>
+<body class="landing">
 <!--season-->
 <a class="skip" href="#main">${esc(t.common.skip)}</a>
-<input class="cur-box" type="checkbox" id="cur" aria-label="${esc(p.curSwitch)}">
+<input class="cur-box" type="checkbox" id="cur"${t.lang === "ru" ? " checked" : ""} aria-label="${esc(p.curSwitch)}">
 <header class="top"><div class="wrap top-row">
 <a class="mark" href="/"><span class="dot" aria-hidden="true"></span>${esc(t.common.brand)}<span class="sub">${esc(t.common.cloud)}</span></a>
 <nav class="nav"><!--guest--><a class="chip" href="/auth/choose?next=/dashboard">${esc(p.signIn)}</a><!--/guest--><!--member--><a class="chip" href="/dashboard">${esc(p.signedIn)}</a><!--/member--><label class="chip cur-switch" for="cur" title="${esc(p.curSwitch)}"><span class="usd">$</span><span class="rub">₽</span> ⇄</label> <a class="chip" href="/?lang=${other}" hreflang="${other}" lang="${other}" aria-label="${esc(t.common.otherLangName)}">${esc(t.common.otherLang)}</a></nav>
 </div></header>
 <main class="wrap" id="main">
 <section class="hero">
+<div class="hero-words">
 <h1 class="h1">${esc(p.title)}</h1>
 <p class="lede">${esc(p.lede)}</p>
-</section>
-<section class="offer card chosen" aria-labelledby="trial-title">
-<p class="spread"><span class="h3" id="trial-title">${esc(p.trialName)}</span><span class="price">${esc(p.trialPrice)}</span></p>
-<p>${esc(p.note.replace("{n}", previewWorkMinutes()))}</p>
-<!--cta--><p><a class="btn wide" href="/auth/choose?next=/workspace/">${esc(p.cta)}</a></p><!--/cta-->
+<!--cta--><p><a class="btn hero-go" href="/auth/choose?next=/workspace/">${esc(p.cta)}</a></p><!--/cta-->
 <!--google-->
-<p class="small"><a href="/auth/github/login?next=/workspace/">${esc(p.githubLink)}</a></p>
-<p class="small">${esc(p.fine)}</p>
+<p class="small">${esc(p.note.replace("{n}", previewWorkMinutes()))}</p>
+<p class="small"><a href="/auth/github/login?next=/workspace/">${esc(p.githubLink)}</a> · ${esc(p.fine)}</p>
+</div>
+${start ? renderDemo(t.lang, p.demo, start) : ""}
 </section>
-<section class="stack" style="margin-top:32px">
-${paidCards(t, catalog.plans)}
+<section class="plans-part">
+${start ? paidCards(t, catalog.plans) : ""}
 <details class="compare"><summary>${esc(p.compare)}</summary>
 ${table(t, catalog.plans)}
 </details>
-<h2 class="section-title" style="margin-top:24px">${esc(p.howTitle)}</h2>
+<h2 class="h3 how-title">${esc(p.howTitle)}</h2>
 <ul class="how">${p.how.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>
+<!--gmail-->
 </section>
 </main>
 <footer class="foot"><div class="wrap row">

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from . import google
 from .auth import SESSION_COOKIE, me, request_locale, user_from_cookie
+from .config import Settings
 from .db import session_scope, utcnow
 from .errors import ApiError
 from .funnel import record_pricing_view
@@ -198,8 +199,22 @@ def is_new_year(now: datetime) -> bool:
     return (now.month == 12 and now.day >= 20) or (now.month == 1 and now.day <= 8)
 
 
-def _google_offer(ru: bool) -> str:
-    """The home page's Google button and what the app does with the account: Google's reviewers read it here."""
+def _own_prices(html: str, settings: Settings) -> str:
+    """The rouble prices this server charges, in place of the ones the page was built with."""
+    if settings.platega_currency != "RUB":
+        return html
+
+    def price(found: re.Match[str]) -> str:
+        amount = settings.platega_prices.get(found[1])
+        if amount is None:
+            return found[2]
+        return f"{amount:,.2f}".removesuffix(".00").replace(",", "\u00a0").replace(".", ",")
+
+    return re.sub(r"<!--rub:(\w+)-->(.*?)<!--/rub-->", price, html)
+
+
+def _gmail_words(ru: bool) -> str:
+    """What the app does with a connected Gmail: Google's reviewers read it on the home page."""
     gmail = (
         "По желанию можно подключить Gmail: Kvist ищет и читает письма, когда задаче это нужно, и отправляет "
         "итоговые ответы выбранного чата получателю, которого вы указали. Удалять и менять письма она не может."
@@ -207,8 +222,7 @@ def _google_offer(ru: bool) -> str:
         else "You can optionally connect Gmail: Kvist searches and reads mail when a task needs it, and sends the "
         "final answers of a chat you choose to the recipient you set. It cannot delete or change mail."
     )
-    button = google.button("next=/workspace/", ru, "btn wide")
-    return f'<p>{button}</p><p class="small">{gmail}</p>'
+    return f'<p class="small">{gmail}</p>'
 
 
 @router.get("/", include_in_schema=False)
@@ -231,7 +245,10 @@ def pricing(request: Request) -> Response:
         if settings.google_client_id and settings.google_client_secret:
             # One button, not two: the server's Google one replaces the page's own call to action.
             html = re.sub(r"<!--cta-->.*?<!--/cta-->", "", html, flags=re.S)
-            html = html.replace("<!--google-->", _google_offer(request_locale(request) == "ru"))
+            ru = request_locale(request) == "ru"
+            html = html.replace("<!--google-->", f'<p>{google.button("next=/workspace/", ru, "btn hero-go")}</p>')
+            html = html.replace("<!--gmail-->", _gmail_words(ru))
+        html = _own_prices(html, settings)
         if is_new_year(utcnow()):
             html = html.replace("<!--season-->", SNOW, 1)
         response = HTMLResponse(html)

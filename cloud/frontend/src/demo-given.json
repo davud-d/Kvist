@@ -1,0 +1,30 @@
+{
+  "ru": {
+    "deck": [
+      "заметки.md",
+      "# Итоги 3 квартала — заметки к пятнице\n\nЦветочная лавка «Пион», онлайн-магазин, 3 человека + 2 курьера.\n\n- выручка за квартал: 12,4 млн ₽ (2 кв.: 10,2 млн) — рост 21%\n- заказов: 4 310 (было 3 720), средний чек 2 880 ₽\n- лучший месяц — сентябрь, 4,8 млн ₽ (1 сентября + свадьбы)\n- повторные покупатели 38% (было 31%) — сработала карта лояльности\n- топ товаров: букет пионов (612 заказов), подписка «цветы раз в месяц» (390 активных), коробки с сухоцветами (288)\n- проблемы: 47 опозданий доставки в августе (жара, курьер болел), 9 возвратов\n- реклама 860 тыс. ₽, в основном Instagram; стоимость заказа упала с 262 до 200 ₽\n- план на 4 кв.: нанять курьера до 15 декабря, предзаказ к 14 февраля с 10 января, корпоративные подарочные коробки (уже спросили 3 компании)\n- цель на 4 кв.: 15,5 млн ₽\n"
+    ],
+    "site": [
+      "о нас.txt",
+      "Кофейня «Берёза»\nул. Пушкина, 12\nоткрыты 8:00–22:00, завтраки до 12:00\nобжариваем зерно сами по четвергам\nэспрессо 150 ₽, капучино 220 ₽, флэт уайт 230 ₽, фильтр 190 ₽\nбулочка с кардамоном 160 ₽, чизкейк 310 ₽, тост с авокадо 420 ₽\ninstagram @bereza.coffee, телефон +7 900 000-01-42\n"
+    ],
+    "report": [
+      "аэропорт_2026-11-16.csv",
+      "дата;товар;кол-во;цена\n16.11.2026;Капучино;18;220\n16.11.2026;Латте;34;240\n16.11.2026;Флэт уайт;22;230\n16.11.2026;Круассан;16;160\n16.11.2026;Чизкейк;20;310\n16.11.2026;Зерно 250 г;28;790\n16.11.2026;Американо;27;170\n17.11.2026;Капучино;26;220\n17.11.2026;Латте;33;240\n17.11.2026;Флэт уайт;29;230\n17.11.2026;Круассан;24;160\n17.11.2026;Чизкейк;28;310\n17.11.2026;Зерно 250 г;34;790\n17.11.2026;Американо;30;170\n18.11.2026;Капучино;31;220"
+    ]
+  },
+  "en": {
+    "deck": [
+      "notes.md",
+      "# Q3 review — notes for Friday\n\nPetal & Co, online flower shop, 3 people + 2 couriers.\n\n- revenue Q3: $184,200 (Q2: $151,900) — up 21%\n- orders: 4,310 (Q2: 3,720), average order $42.7\n- best month: September, $71,400 (back-to-school + weddings)\n- repeat customers 38% (was 31%) — the loyalty card worked\n- top products: peony bouquet (612 orders), \"monthly flowers\" subscription (390 active), dried-flower boxes (288)\n- problems: 47 late deliveries in August (heat, one courier sick), 9 refunds\n- ad spend $12,800, from Instagram mostly; cost per order fell from $3.90 to $2.97\n- plan Q4: hire 1 courier before Dec 15, Valentine's pre-orders from Jan 10, corporate gift boxes (3 companies already asked)\n- target Q4: $230,000\n"
+    ],
+    "site": [
+      "about.txt",
+      "Birch — coffee shop\n12 Harbour Lane\nopen 8:00–22:00, breakfast until noon\nwe roast our own beans on Thursdays\nespresso $2.5, cappuccino $3.8, flat white $4, filter $3.2\ncardamom bun $3, cheesecake $5.5, avocado toast $8\ninstagram @birch.coffee, phone +1 555 0142\n"
+    ],
+    "report": [
+      "airport_2026-11-16.csv",
+      "date,product,qty,price\n2026-11-16,Cappuccino,18,3.8\n2026-11-16,Latte,34,4.2\n2026-11-16,Flat white,22,4.0\n2026-11-16,Croissant,16,2.9\n2026-11-16,Cheesecake,20,5.5\n2026-11-16,Beans 250g,28,12.0\n2026-11-16,Americano,27,3.0\n2026-11-17,Cappuccino,26,3.8\n2026-11-17,Latte,33,4.2\n2026-11-17,Flat white,29,4.0\n2026-11-17,Croissant,24,2.9\n2026-11-17,Cheesecake,28,5.5\n2026-11-17,Beans 250g,34,12.0\n2026-11-17,Americano,30,3.0\n2026-11-18,Cappuccino,31,3.8"
+    ]
+  }
+}

@@ -64,6 +64,8 @@ async function buildOnce() {
 
   rmSync(DIST, { recursive: true, force: true });
   mkdirSync(new URL("assets/fonts/", DIST), { recursive: true });
+  cpSync(new URL("demo/", SRC), new URL("assets/demo/", DIST), { recursive: true });
+  cpSync(new URL("js/landing.js", SRC), new URL("assets/landing.js", DIST));
   cpSync(new URL("gmail.svg", SRC), new URL("assets/gmail.svg", DIST));
   cpSync(new URL(`fonts/${FONT}`, SRC), new URL(`assets/fonts/${FONT}`, DIST));
   cpSync(new URL("fonts/OFL-golostext.txt", WORKSPACE), new URL("assets/fonts/OFL-golostext.txt", DIST));

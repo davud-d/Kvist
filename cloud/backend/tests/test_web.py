@@ -136,3 +136,12 @@ def test_the_landing_page_has_snow_from_december_20_to_january_8():
     days = {(2026, 12, 19): False, (2026, 12, 20): True, (2027, 1, 8): True, (2027, 1, 9): False}
     for (year, month, day), snows in days.items():
         assert web.is_new_year(datetime(year, month, day, tzinfo=UTC)) is snows
+
+
+def test_the_landing_page_names_the_prices_this_server_charges(client_factory, dist):
+    from platega_fake import PLATEGA
+
+    (dist / "pricing.ru.html").write_text("<!doctype html><!--rub:start-->1<!--/rub--> <!--rub:max-->2<!--/rub-->")
+    charged = {**PLATEGA, "PLATEGA_PRICE_START": "1490", "PLATEGA_PRICE_MAX": "9900.50"}
+    page = client_factory(FRONTEND_DIST=str(dist), **charged).get("/", headers={"Accept-Language": "ru"}).text
+    assert "1\u00a0490 9\u00a0900,50" in page
