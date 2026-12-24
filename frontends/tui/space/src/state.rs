@@ -262,6 +262,8 @@ pub struct Session {
     /// is only for the silent work between them.
     pub talking: bool,
     pub name: String,
+    /// The session works in its own copy of the project.
+    pub in_worktree: bool,
     pub title: String,
     pub provider: String,
     /// The model's readable name, or its id from a core that sends no name.
@@ -577,6 +579,7 @@ impl Session {
         self.role = text_of(event, "role");
         self.effort = text_of(event, "effort");
         self.name = text_of(event, "session");
+        self.in_worktree = event.get("worktree").is_some_and(Value::is_object);
         self.state_pending = event.get("state_pending").and_then(Value::as_bool) == Some(true);
         self.location = text_of(event, "location");
         self.commands = event
@@ -1100,6 +1103,9 @@ impl Session {
         }
         if let Some(effort) = effects.get("effort").and_then(Value::as_str) {
             self.effort = effort.to_string();
+        }
+        if let Some(worktree) = effects.get("worktree") {
+            self.in_worktree = worktree.is_object();
         }
         if let Some(title) = effects.get("title").and_then(Value::as_str) {
             self.title = title.to_string();

@@ -351,9 +351,9 @@ impl Early {
         // A hello waiting on a decision about the folder is not one to repeat.
         let pending = hello.as_object().and_then(|h| h.get("state_pending")).is_some_and(Value::is_true);
         if !pending && (opening.sent_hello.as_ref() != Some(hello) || opening.sent_manifest.as_ref() != Some(manifest)) {
-            // The title is the session's, and the next launch has another.
+            // The title and the copy of the project are the session's, and the next launch has another.
             let hello = hello.as_object().map_or(Value::Null, |hello| {
-                Value::Object(Object::from_pairs(hello.iter().filter(|(key, _)| key != "title").cloned().collect()))
+                Value::Object(Object::from_pairs(hello.iter().filter(|(key, _)| key != "title" && key != "worktree").cloned().collect()))
             });
             write_cache(&cache_path(&self.config_dir, &self.workspace), &self.key, &hello, manifest);
         }

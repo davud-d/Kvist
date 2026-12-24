@@ -44,6 +44,8 @@ pub struct Row {
     pub updated: f64,
     pub unseen: bool,
     pub pinned: bool,
+    /// It works in its own copy of the project.
+    pub worktree: bool,
 }
 
 impl Row {
@@ -67,6 +69,7 @@ impl Row {
             updated: row.get("updated_at").and_then(Value::as_f64).unwrap_or(0.0),
             unseen: flag("unseen") == Some(true),
             pinned: flag("pinned") == Some(true),
+            worktree: flag("worktree") == Some(true),
         })
     }
 }

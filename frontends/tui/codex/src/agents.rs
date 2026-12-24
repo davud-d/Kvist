@@ -50,6 +50,8 @@ pub(crate) enum Wish {
     Close,
     Open(PathBuf, String),
     New,
+    /// A new session in its own copy of the project.
+    NewCopy,
 }
 
 /// The selected session beside the list: a chat of its own, fed by the hub.
@@ -198,6 +200,7 @@ impl AgentsScreen {
             KeyCode::Left | KeyCode::Char('h') => self.list.turn_tab(false),
             KeyCode::Right | KeyCode::Char('l') => self.list.turn_tab(true),
             KeyCode::Char('n') => return Wish::New,
+            KeyCode::Char('w') => return Wish::NewCopy,
             KeyCode::Char('p') => self.pin(),
             KeyCode::Char('s') => self.stop(),
             KeyCode::Tab => {
@@ -450,6 +453,7 @@ fn help_lines() -> Vec<Line<'static>> {
         ("enter", s.agents_open),
         ("tab", s.agents_help_write),
         ("n", s.agents_new),
+        ("w", s.agents_new_copy),
         ("s", s.agents_help_stop),
         ("p", s.agents_help_pin),
         ("ctrl + g", s.agents_help_group),
@@ -497,7 +501,8 @@ fn agent_line(agent: &Agent, now: f64, width: u16, selected: bool) -> Line<'stat
     };
     let room = usize::from(width).saturating_sub(4 + STATE_COLUMN + AGE_COLUMN + 2);
     let title = if agent.title.trim().is_empty() { strings().agents_untitled } else { agent.title.trim() };
-    let title = cut(title, room);
+    let title = if agent.worktree { format!("{} · {}", cut(title, room.saturating_sub(strings().in_worktree.len() + 3)), strings().in_worktree) } else { title.to_string() };
+    let title = cut(&title, room);
     let gap = " ".repeat(room - title.width() + 1);
     let age = cut(&age(now - agent.updated), AGE_COLUMN);
     let state = cut(state_name(agent.state), STATE_COLUMN);
@@ -580,7 +585,7 @@ mod tests {
 
     fn agent(state: State, doing: Value) -> Agent {
         let key = Key { workspace: "/w".to_string(), session: "s".to_string() };
-        Agent { key, title: "Чинит платежи".to_string(), state, doing, question: "Run it?\nmore".to_string(), updated: 0.0, unseen: false, pinned: false }
+        Agent { key, title: "Чинит платежи".to_string(), state, doing, question: "Run it?\nmore".to_string(), updated: 0.0, unseen: false, pinned: false, worktree: false }
     }
 
     fn told(line: &Line) -> String {
@@ -592,7 +597,11 @@ mod tests {
         for title in ["", "short", "Очень длинное название сессии, которому не хватит места в строке", "日本語のとても長いタイトルがここに入りますよ"] {
             let mut agent = agent(State::Working, Value::Null);
             agent.title = title.to_string();
-            assert_eq!(told(&agent_line(&agent, 300.0, 60, false)).width(), 60, "{title}");
+            for worktree in [false, true] {
+                agent.worktree = worktree;
+                let line = told(&agent_line(&agent, 300.0, 60, false));
+                assert_eq!((line.width(), line.contains("· worktree")), (60, worktree), "{title}");
+            }
         }
     }
 

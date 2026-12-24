@@ -365,6 +365,11 @@ impl App {
                 self.close_agents(tui);
                 self.open_session(tui, self.workspace.clone(), None);
             }
+            Wish::NewCopy => {
+                self.close_agents(tui);
+                self.open_session(tui, self.workspace.clone(), None);
+                self.chat.make_worktree();
+            }
             Wish::Open(workspace, session) => {
                 self.close_agents(tui);
                 let here = workspace == self.workspace && session == self.chat.session_name();

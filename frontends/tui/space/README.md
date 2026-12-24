@@ -207,6 +207,7 @@ narrower, one is on screen at a time.
 | → / Tab / typing | write to the chosen session |
 | Enter, a second click | open it in this window; the one you leave works on |
 | Ctrl+N | a new session |
+| Ctrl+W | a new session in a git worktree of its own; `/worktree` takes its changes later |
 | Ctrl+X | stop the chosen session's work |
 | Ctrl+P | pin it on top of every list, or unpin |
 | Esc | back to this window's session |

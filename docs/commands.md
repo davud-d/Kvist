@@ -10,6 +10,7 @@ Type `/` to see the list your interface has. Some interfaces offer the same thro
 | --- | --- |
 | `/new`, `/session`, `/rename` | Start a session, switch or delete one, give it a title |
 | `/agents` | Every session, live: what each one does and who waits for you (Codex CLI and Space interfaces; also ← in an empty input) |
+| `/worktree` | Give this session its own copy of the project; then take its changes into your branch as one commit, see them or drop them |
 | `/resume` | Continue an interrupted task from its last checkpoint |
 | `/diff`, `/changes` | Changes of this session; changes of all sessions |
 | `/changes ownership` | Whose uncommitted changes these are: Kvist's, another session's or yours |

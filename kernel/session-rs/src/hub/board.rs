@@ -188,7 +188,7 @@ fn read_kept(path: &Path) -> Option<Kept> {
 fn read_row((workspace, session): &Key) -> Option<Object> {
     let document = sessions::read_document(workspace, session).ok()?;
     let said = |key: &str| document.get(key).is_some_and(Value::is_truthy);
-    if document.get("service").and_then(Value::as_object).is_some() || !(said("session_history") || said("chat_history") || said("checkpoint")) {
+    if document.get("service").and_then(Value::as_object).is_some() || !(said("session_history") || said("chat_history") || said("checkpoint") || said("worktree")) {
         return None;
     }
     // What the session works with, as the core keeps it there (kernel/session/model_choice.py).
@@ -206,6 +206,7 @@ fn read_row((workspace, session): &Key) -> Option<Object> {
         ("unseen", false.into()),
         ("windows", 0usize.into()),
         ("used", true.into()),
+        ("worktree", said("worktree").into()),
     ]))
 }
 

@@ -32,6 +32,7 @@ from kernel.plugins.manifest import MAX_PACKAGE_BYTES, ManifestError, load_manif
 from kernel.plugins.registry import RegistryError, SkillRegistry
 from kernel.sandbox.auto_approval import refusal_note
 from kernel.session.change_journal import JournalUnavailableError, load_baseline
+from kernel.session.agent_logging import session_root
 
 MAX_CHECKS_PER_TASK = 10
 MAX_DRAFTS_PER_TASK = 3
@@ -151,7 +152,7 @@ def install_draft(agent: Any, ledger: BuildLedger, relative: str) -> dict[str, A
             raise BuildError("the installed content differs from the checked content; nothing was activated")
         registry.activate(result.skill_id, result.version, result.digest)
     ledger.installs += 1
-    agent.skills.grants.put(manifest.id, digest, Path(agent.executor.workspace), manifest.required_capabilities())
+    agent.skills.grants.put(manifest.id, digest, Path(session_root(agent)), manifest.required_capabilities())
     agent.skills.defer_until_restart(manifest.id)
     agent.skills._catalog_cache = None
     deps_note = ""

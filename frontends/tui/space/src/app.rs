@@ -188,6 +188,8 @@ pub struct App {
     pub core_error: Option<String>,
     /// Enter was pressed while the core was starting: the input is sent when it says hello.
     pub send_when_ready: bool,
+    /// A new session that asked for its own copy of the project: the core is told once it is up.
+    pub(crate) copy_when_ready: bool,
     starting: Option<Receiver<Result<Core, String>>>,
     history: Option<Receiver<Result<History, String>>>,
     input_history: Option<Receiver<Result<Vec<String>, String>>>,
@@ -301,6 +303,7 @@ impl App {
             core: None,
             core_error: None,
             send_when_ready: false,
+            copy_when_ready: false,
             starting: None,
             history: None,
             input_history: None,
@@ -546,6 +549,9 @@ impl App {
                     take_manifest(event, self.hub);
                 }
                 self.session.take_live_commands(event);
+                if std::mem::take(&mut self.copy_when_ready) {
+                    self.run_slash("worktree", vec!["on".to_string()], now);
+                }
             }
             Some("turn_end") => {
                 self.last_sent = None;
@@ -1880,6 +1886,7 @@ impl App {
         self.answer = Input::default();
         self.core_error = None;
         self.send_when_ready = false;
+        self.copy_when_ready = false;
         self.history = None;
         self.input_history = None;
         self.rows.clear();

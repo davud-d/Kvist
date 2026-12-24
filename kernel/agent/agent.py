@@ -277,6 +277,13 @@ def _runtime_message(text: str) -> dict[str, str]:
     return {"role": "user", "content": end_session.runtime_block("", text)}
 
 
+def elsewhere_message(session: str) -> str:
+    return (
+        f"Session {session} works in its own copy of the project (/worktree); open it in Space or Codex CLI. / "
+        f"Сессия {session} работает в своей копии проекта (/worktree); открой её в Space или Codex CLI."
+    )
+
+
 class LocalAgent:
     def __init__(
         self,
@@ -367,7 +374,7 @@ class LocalAgent:
         self._background_role: str | None = None
         self.console = console or Console()
         self._git_facts = GitFacts(lambda: self.executor.git_context())
-        self._perf_logger = perf_logger or PerfLogger(executor.workspace)
+        self._perf_logger = perf_logger or PerfLogger(self.session_workspace)
         # Everything the agent shows is also recorded to the session's event
         # journal, so a frontend can redraw the session later.
         executor_id = (service_session or {}).get("executor_id")
@@ -380,21 +387,21 @@ class LocalAgent:
         )
         self._ui = JournalingUI(ui, self._journal)
         self._tray = (
-            TrayLink(executor.workspace, lambda: self.current_session, debug=lambda message: self._ui.debug_print(message))
+            TrayLink(self.session_workspace, lambda: self.current_session, debug=lambda message: self._ui.debug_print(message))
             if is_terminal_host() and not self.is_helper
             else None
         )
         self._memory_auto = (
-            AutoProcessor(executor.workspace, lambda: memory_model(self), lambda message: self._ui.debug_print(message))
+            AutoProcessor(self.session_workspace, lambda: memory_model(self), lambda message: self._ui.debug_print(message))
             if self.config.memory_auto_processing and not self.is_helper
             else None
         )
         self._recall = (
-            Recall(executor.workspace, lambda message: self._ui.debug_print(message))
+            Recall(self.session_workspace, lambda message: self._ui.debug_print(message))
             if self.config.memory_auto_processing and not self.is_helper else None
         )
         self._listener = Listener(
-            executor.workspace, lambda: memory_model(self), self._tell_remembered,
+            self.session_workspace, lambda: memory_model(self), self._tell_remembered,
             lambda message: self._ui.debug_print(message),
             provider=lambda: f"{self.config.provider} {endpoint(self)}".strip(),
         )
@@ -413,7 +420,7 @@ class LocalAgent:
         self.executor.service_dir_factory = self._service_dir
         self.skills = SkillManager(self)
         self.helpers = None if self.is_helper else HelperManager(self)
-        self.scheduler = None if self.is_helper else Scheduler(executor.workspace)
+        self.scheduler = None if self.is_helper else Scheduler(self.session_workspace)
         self.images = ImageJobs()
         # Loading tiktoken's rank table costs tens of MiB and is unnecessary
         # for session recovery. A run starts loading it in the background;
@@ -447,6 +454,10 @@ class LocalAgent:
         self._pending_action: dict[str, Any] | None = None
         # Identifies the active run; a new run() stamps a fresh id.
         self._run_id: str | None = None
+        # The folder of the session's own copy of the project, set from its document (session_worktree.py).
+        self.worktree: str | None = None
+        # Set where a session of another folder can be opened: the transport then builds the agent anew there.
+        self.follows_worktrees = False
         # Lifecycle phase of a resumed checkpoint (set by load_checkpoint).
         self._resumed_phase: str = "executing"
         load_session(self)
@@ -764,6 +775,8 @@ class LocalAgent:
         target_document = self._read_session_document(name)
         if not target_document:
             raise ValueError(f"Unknown session: {name!r}")
+        if not self.follows_worktrees and target_document.get("worktree") != self.worktree:
+            raise ValueError(elsewhere_message(name))
         self.stop_left_running()
         self.executor.scratchpad.clear()
         self.save_session()
@@ -797,7 +810,8 @@ class LocalAgent:
         git_header, git_details = self._git_facts.current()
         self._state.system_git = git_header
         self._state.system_git_details = git_details
-        self._state.system_workspace = current_workspace_context(self.executor.workspace)
+        self._state.system_workspace = current_workspace_context(
+            self.executor.workspace, getattr(self.executor, "copy_of", None))
         self._state.system_scratchpad = scratchpad_context(self.executor.scratchpad)
         self._state.system_sandbox = current_sandbox_context(
             self.executor.sandbox_mode, False, self.executor.workspace_is_home
@@ -1082,7 +1096,7 @@ class LocalAgent:
             self.helpers.person_wrote()
         labels = " ".join(f"[Image #{index + 1}]" for index in range(len(attachments)))
         typed_goal = user_goal
-        plugin = typed_plugin_command(user_goal, Path(self.executor.workspace))
+        plugin = typed_plugin_command(user_goal, Path(self.session_workspace))
         user_goal, language_text = expand_prompt_command(user_goal)
         note_pending(self, typed_goal)
         shown = typed_goal if self.shown_goal is None else self.shown_goal
@@ -1226,9 +1240,19 @@ class LocalAgent:
         the journal and any model call, and writes nothing to the session.
         """
         if not self.is_session_closed():
-            return None
+            return self._refuse_wrong_folder()
         reply = end_session.closed_reply(end_session.closure_language(self))
         self._ui.print_final(reply, [], outcome="closed")
+        return reply
+
+    def _refuse_wrong_folder(self) -> str | None:
+        """A session with a copy of its own never works on the project's files because a transport did not know of it."""
+        from kernel.session.session_worktree import works_in_place
+
+        if works_in_place(self):
+            return None
+        reply = elsewhere_message(self.current_session)
+        self._ui.print_final(reply, [], outcome="incomplete")
         return reply
 
     def _run_turn(

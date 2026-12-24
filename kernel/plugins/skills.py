@@ -42,6 +42,7 @@ from kernel.plugins.services import AttachedSkill, CoreServices, SkillCall, stag
 from kernel.sandbox.auto_approval import refusal_note
 from kernel.sandbox.redaction import defang_prompt_boundary_tags, escape_terminal_controls, redact_text
 from kernel.plugins.resources import CleanupReport, Owner
+from kernel.session.agent_logging import session_root
 
 WIRE_SEPARATOR = "__"
 # At 12 the catalog cut bundled skills in alphabetical order, so "video", "visualize" and
@@ -393,7 +394,7 @@ class SkillManager:
 
     def _grant_for(self, entry: CatalogEntry, language: str):
         assert entry.manifest is not None
-        existing = self.grants.get(entry.id, entry.digest, Path(self._agent.executor.workspace))
+        existing = self.grants.get(entry.id, entry.digest, Path(session_root(self._agent)))
         required = entry.manifest.required_capabilities()
         if existing is not None and all(name in existing.capabilities for name in required):
             return existing
@@ -413,7 +414,7 @@ class SkillManager:
             raise SkillUseError(refusal_note(self._agent.executor.approvals)
                                 or f"the person did not allow {entry.id}; do not try to reach the same result another "
                                 "way that the skill's permissions would have covered")
-        return self.grants.put(entry.id, entry.digest, Path(self._agent.executor.workspace), required)
+        return self.grants.put(entry.id, entry.digest, Path(session_root(self._agent)), required)
 
     def _tool_list(self, skill: AttachedSkill) -> list[dict[str, Any]]:
         if skill.grant is None:
@@ -639,7 +640,7 @@ class SkillManager:
                 continue
             grant = None
             if entry.manifest is not None and entry.manifest.kind == KIND_TOOLS:
-                grant = self.grants.get(entry.id, entry.digest, Path(self._agent.executor.workspace))
+                grant = self.grants.get(entry.id, entry.digest, Path(session_root(self._agent)))
                 if grant is None:
                     notes.append(f"{entry.id} lost its approval; attach it again to ask the person.")
                     continue
@@ -721,7 +722,7 @@ class SkillManager:
             client.stop()
             raise SkillUseError(f"MCP server {name} could not start: {error}") from None
         digest = tools_digest(tools)
-        if self.grants.get(f"mcp:{name}", digest, Path(agent.executor.workspace)) is None:
+        if self.grants.get(f"mcp:{name}", digest, Path(session_root(agent))) is None:
             if not getattr(agent.config, "interactive", False):
                 client.stop()
                 raise SkillUseError(f"MCP server {name} needs the person's approval of its tools, and nobody can answer here")
@@ -736,7 +737,7 @@ class SkillManager:
                 client.stop()
                 raise SkillUseError(refusal_note(agent.executor.approvals)
                                     or f"the person did not allow MCP server {name}")
-            self.grants.put(f"mcp:{name}", digest, Path(agent.executor.workspace), {"mcp": {}})
+            self.grants.put(f"mcp:{name}", digest, Path(session_root(agent)), {"mcp": {}})
         attached = AttachedServer(server, client, {wire_tool_name(name, tool["name"]): tool for tool in tools}, digest)
         self.mcp_attached[name] = attached
         return {"attached": f"mcp:{name}", "tools": _mcp_tool_list(attached),

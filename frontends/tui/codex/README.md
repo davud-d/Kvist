@@ -61,8 +61,8 @@ tmux). `KVIST_MASCOT=pictures` asks for it in another terminal, `off` hides it;
 tabs (All, Needs you, Working, Ready, Inactive), groups by project or by state (Ctrl+G), pinned ones on top. Under a
 session at work stands what it does, in the words Kvist gives with a command, or the file, or the skill; under one
 that waits, its question. The selected session is shown beside the list (from 100 columns), and Tab goes into it: write
-to it or answer its question without leaving the list. Enter opens it in this window, `n` starts a new one, `s`
-stops its work, `p` pins it.
+to it or answer its question without leaving the list. Enter opens it in this window, `n` starts a new one, `w` a
+new one in a git worktree of its own (`/worktree` takes its changes later), `s` stops its work, `p` pins it.
 
 The session one leaves works on, and so does one whose window is closed. Two terminals can show the same session:
 both see everything as it happens and either may write. This is the hub's doing ([UI_API.md](../../../docs/UI_API.md),

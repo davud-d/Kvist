@@ -217,10 +217,13 @@ class TerminalExecutor(
         mentioned: Callable[[], frozenset[Path]] = frozenset,
         git_review: Callable[[list[str], Path], GitReview | None] | None = None,
         rules_from: Path | None = None,
+        copy_of: Path | None = None,
     ) -> None:
         self._git_review = git_review
         # A best-of attempt's worktree holds no rules of its own: it reads the project's.
         self._rules_from = rules_from
+        # Where the person's rules are read and saved: the project, also for a session's own copy of it.
+        self._rules_home = Path(copy_of or workspace).resolve()
         # Paths the person named with @file:, bound into every run without a question.
         self._mentioned = mentioned
         self._approvals = approvals or TerminalApprovalGate()
@@ -1190,7 +1193,7 @@ class TerminalExecutor(
 
     def _load_rules(self) -> tuple[PermissionPolicy, str]:
         if self._rules_from is None:
-            return load_policy(self.workspace)
+            return load_policy(self._rules_home)
         # An attempt runs unattended: what the project refuses or asks about holds there,
         # what it lets through (allow, host) is not inherited.
         policy, note = load_policy(self._rules_from)
@@ -1224,7 +1227,7 @@ class TerminalExecutor(
         if not accepted:
             return
         try:
-            append_allow_rules(self.workspace, script_rules or (pattern,))
+            append_allow_rules(self._rules_home, script_rules or (pattern,))
         except (OSError, ValueError) as error:
             print(f"Failed to save allow rule: {error}", file=sys.stderr)
             return

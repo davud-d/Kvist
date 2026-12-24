@@ -47,6 +47,7 @@ from kernel.plugins.grants import GrantStore
 from kernel.plugins.paths import config_dir
 from kernel.plugins.sandbox import ETC_FILES, runner_python, runner_unavailable_reason
 from kernel.sandbox.sandbox import RUNTIME_MOUNT_ROOTS, resolve_bubblewrap_path
+from kernel.session.agent_logging import session_root
 
 PLUGINS_DIR = "plugins"
 ENTRY_FILE = "plugin.py"
@@ -173,7 +174,7 @@ def typed_command(goal: str, workspace: Path) -> tuple[PluginCommand, str] | Non
 
 def expand(agent: Any, command: PluginCommand, request: str) -> str:
     """The goal for the model: the request and what the plugin answered for it. Raises PluginError."""
-    workspace = Path(agent.executor.workspace)
+    workspace = Path(session_root(agent))
     language = choose_localized_text("ru", "en", request or agent._state.response_language)
     reason = runner_unavailable_reason()
     if reason:

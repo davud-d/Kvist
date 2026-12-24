@@ -44,6 +44,8 @@ pub(crate) struct Agent {
     pub(crate) updated: f64,
     pub(crate) unseen: bool,
     pub(crate) pinned: bool,
+    /// It works in its own copy of the project.
+    pub(crate) worktree: bool,
 }
 
 impl Agent {
@@ -64,6 +66,7 @@ impl Agent {
             updated: row.get("updated_at").and_then(Value::as_f64).unwrap_or(0.0),
             unseen: flag("unseen"),
             pinned: flag("pinned"),
+            worktree: flag("worktree"),
         })
     }
 }

@@ -140,6 +140,8 @@ enum Go {
     Back,
     /// This window goes to a session of this folder (`None`: a new one).
     Open(PathBuf, Option<String>),
+    /// This window goes to a new session in its own copy of the project.
+    OpenCopy,
 }
 
 impl App {
@@ -316,6 +318,11 @@ impl App {
         match go {
             Go::Stay => {}
             Go::Back => self.close_list(),
+            Go::OpenCopy => {
+                self.close_list();
+                self.move_to(self.session.workspace.clone().unwrap_or_default(), None, now);
+                self.copy_when_ready = true;
+            }
             Go::Open(folder, session) => {
                 self.close_list();
                 let here = self.here();
@@ -343,6 +350,8 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char('n') if ctrl => return Go::Open(self.session.workspace.clone().unwrap_or_default(), None),
+            // While writing it deletes a word, as everywhere.
+            KeyCode::Char('w') if ctrl && !screen.writing => return Go::OpenCopy,
             KeyCode::Char('p') if ctrl => {
                 screen.pin();
                 return Go::Stay;
@@ -608,7 +617,7 @@ impl App {
             return std::iter::once(s.key_to_list).chain(stop).collect();
         }
         let asks = screen.preview.as_ref().is_some_and(|preview| !preview.app.session.asks.is_empty());
-        let mut keys = vec![s.key_open, if asks { s.key_answer } else { s.key_write }, s.key_new];
+        let mut keys = vec![s.key_open, if asks { s.key_answer } else { s.key_write }, s.key_new, s.key_new_copy];
         if let Some(row) = screen.list.selected_row() {
             keys.push(if row.pinned { s.key_unpin } else { s.key_pin });
         }
@@ -683,6 +692,7 @@ impl App {
         // The label gives way to the title on a narrow list.
         let label = fit(label, room / 3, false);
         let title = if row.title.trim().is_empty() { strings().list_untitled.to_string() } else { one_line(&row.title) };
+        let title = if row.worktree { format!("{title} · worktree") } else { title };
         let title = fit(&title, room.saturating_sub(label.width() + 2), false);
         let gap = " ".repeat(room.saturating_sub(title.width() + label.width()));
         let ink = if row.state == State::Inactive { p.gray } else { p.white };

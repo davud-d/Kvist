@@ -373,10 +373,23 @@ pub fn create(workspace: &Path, session: &str) -> Result<bool> {
 }
 
 /// Remove a session with its journal and attachments; `false` when it did not exist.
+/// Nothing but the session names its copy of the project: without it the changes there would be lost from sight.
+fn refuse_with_worktree(workspace: &Path, name: &str) -> Result<()> {
+    let document = durable::read_json_object(&state_path(workspace, name)?, workspace, false)?;
+    if document.get("worktree").is_some_and(Value::is_truthy) {
+        return Err(OpError::Invalid(format!(
+            "Session {} has a worktree; take its changes or drop it first (/worktree).",
+            pytext::repr(name)
+        )));
+    }
+    Ok(())
+}
+
 pub fn delete(workspace: &Path, name: &str, current: &str) -> Result<bool> {
     if name == current {
         return Err(OpError::Invalid(format!("Cannot delete the active session {}", pytext::repr(name))));
     }
+    refuse_with_worktree(workspace, name)?;
     // First: an archive that cannot be removed is an error with the session still listed, so the
     // person can try again; once the document is gone nothing names the session any more.
     delete_compaction_archives(workspace, name)?;
@@ -408,6 +421,7 @@ pub fn reset(workspace: &Path, session: &str) -> Result<()> {
             pytext::repr(session)
         )));
     }
+    refuse_with_worktree(workspace, session)?;
     // The journal goes first: a crash in between must leave the conversation
     // without its display log, never a reset session that still shows its old feed.
     journal::delete_journal(&journal_path(workspace, session)?, workspace)?;
@@ -448,7 +462,7 @@ fn is_empty(workspace: &Path, session: &str) -> Result<bool> {
         Err(error) => return Err(error),
     };
     let holds = |key: &str| document.get(key).is_some_and(Value::is_truthy);
-    Ok(recorded == 0 && !(holds("session_history") || holds("chat_history") || holds("checkpoint")))
+    Ok(recorded == 0 && !(holds("session_history") || holds("chat_history") || holds("checkpoint") || holds("worktree")))
 }
 
 /// Drop an auto-created session that was left without any content.

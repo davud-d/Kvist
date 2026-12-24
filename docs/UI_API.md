@@ -1470,6 +1470,7 @@ changes, at most about twelve a second:
 | `question` | the title of the open question |
 | `unseen` | it finished with no window on it, and none has been opened since |
 | `windows` | how many windows show it |
+| `worktree` | it works in its own copy of the project (below) |
 | `more` | the folders that have older sessions than the ones listed |
 
 It takes one JSON object a line:
@@ -1486,3 +1487,17 @@ the hub are listed from their files, so their `state` is always `inactive`.
 
 **A session's own model.** The core keeps the provider, the models and the effort a session works with in its document
 (`model_choice`) and opens the session with them. The config stays the choice a new session starts with.
+
+**A session in a copy of its own (`/worktree`).** The command `worktree` (`stdio-multi`, with or without the hub) gives the
+session a git worktree and works there from then on; nobody but the person asks for one. `args`: none (makes it, or a
+`choice` of what to do with the one there is), `on`, `diff`, `take`, `drop`. `take` shows the files in a `confirm` and
+commits the changes to the person's current branch as one commit under the session's title; when a file changed in both
+places nothing is changed and `message` names it. `drop` asks too unless the copy has no changes.
+
+- `effects.worktree` is `{"path", "branch"}`, or `null` once the session works in the project again; `hello.worktree` is
+  the same and absent without a copy. `workspace` stays the project's folder: show that the session is in a copy, not
+  the copy's path. A successful `take` also carries `effects.commit`.
+- The copy is `<repository>/.kvist/worktrees/<session>/copy`, starts from the project as it stands, uncommitted files
+  included, and lacks what git ignores. Kvist's own knowledge (the session, memory, command rules, schedules) stays in the project.
+- A session with a copy cannot be deleted or reset (`--session-op` too) before `take` or `drop`. An interface that
+  opens its sessions in another way than `stdio-multi` refuses to run it rather than work on the project's files.

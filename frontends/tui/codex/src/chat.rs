@@ -165,6 +165,8 @@ pub(crate) struct Chat {
     model_label: String,
     session_name: String,
     session_title: String,
+    /// The session works in its own copy of the project.
+    in_worktree: bool,
     /// Other Kvist sessions in this workspace during a turn, in words.
     nearby: String,
     /// The lines of the person's page that can still be taken back, by their id.
@@ -213,7 +215,7 @@ impl Chat {
             disable_paste_burst: false,
             scrolls_in_place,
         });
-        bottom_pane.set_status_line(status_line("", &workspace, "", ""));
+        bottom_pane.set_status_line(status_line("", &workspace, "", "", ""));
         if pet.is_some() {
             bottom_pane.set_right_reserve(PET_RESERVE);
         }
@@ -238,6 +240,7 @@ impl Chat {
             model_label: String::new(),
             session_name: String::new(),
             session_title: String::new(),
+            in_worktree: false,
             nearby: String::new(),
             remembered: HashMap::new(),
             after_stream: Vec::new(),
@@ -259,7 +262,8 @@ impl Chat {
     }
 
     fn refresh_status_line(&mut self) {
-        let line = status_line(&self.model_label, &self.workspace, &self.session_title, &self.nearby);
+        let place = if self.in_worktree { strings().in_worktree } else { "" };
+        let line = status_line(&self.model_label, &self.workspace, place, &self.session_title, &self.nearby);
         self.bottom_pane.set_status_line(line);
     }
 
@@ -376,6 +380,11 @@ impl Chat {
 
     fn core_busy(&self) -> bool {
         self.turn_running || self.awaiting_command
+    }
+
+    /// Asks the core for a copy of the project; before it is up the pipe holds the request.
+    pub(crate) fn make_worktree(&mut self) {
+        self.submit(Pending::Command { name: "worktree".to_string(), args: vec!["on".to_string()] });
     }
 
     fn submit(&mut self, pending: Pending) {
@@ -569,6 +578,7 @@ impl Chat {
             Some(effort) => format!("{model} {effort}"),
             None => model.to_string(),
         };
+        self.in_worktree = event.get("worktree").is_some_and(Value::is_object);
         self.refresh_status_line();
     }
 
@@ -814,6 +824,10 @@ impl Chat {
 
     fn on_command_result(&mut self, event: &Value) {
         self.awaiting_command = false;
+        if let Some(worktree) = event.pointer("/effects/worktree") {
+            self.in_worktree = worktree.is_object();
+            self.refresh_status_line();
+        }
         if let Some(switch) = relaunch_switch(event) {
             // The program ends here; its words would only flash past.
             self.app_event_tx.send(AppEvent::Relaunch(switch.to_string()));
@@ -987,7 +1001,7 @@ impl Renderable for Chat {
 
 /// The latest Codex's default status line: the model with its effort, the
 /// folder, the session's title; what is not known yet is left out.
-fn status_line(model: &str, workspace: &std::path::Path, title: &str, nearby: &str) -> Option<ratatui::text::Line<'static>> {
+fn status_line(model: &str, workspace: &std::path::Path, place: &str, title: &str, nearby: &str) -> Option<ratatui::text::Line<'static>> {
     use crate::bottom_pane::status_line_style::{StatusLineAccent, status_line_from_segments};
     let folder = match crate::exec_command::relativize_to_home(workspace) {
         Some(rel) if rel.as_os_str().is_empty() => "~".to_string(),
@@ -997,6 +1011,7 @@ fn status_line(model: &str, workspace: &std::path::Path, title: &str, nearby: &s
     status_line_from_segments([
         (StatusLineAccent::Model, model.to_string()),
         (StatusLineAccent::Path, folder),
+        (StatusLineAccent::Path, place.to_string()),
         (StatusLineAccent::Thread, title.to_string()),
         (StatusLineAccent::Model, nearby.to_string()),
     ])
@@ -1048,7 +1063,7 @@ mod tests {
     #[test]
     fn the_status_line_ends_with_the_neighbors() {
         let text = |nearby: &str| -> String {
-            let line = status_line("m", std::path::Path::new("/w"), "title", nearby).unwrap();
+            let line = status_line("m", std::path::Path::new("/w"), "", "title", nearby).unwrap();
             line.spans.iter().map(|s| s.content.as_ref()).collect()
         };
         let nearby = crate::strings::nearby(3, 1);

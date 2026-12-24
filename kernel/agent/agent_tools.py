@@ -32,6 +32,7 @@ from kernel.memory.errors import MemoryForeignError, MemoryProviderError
 from kernel.memory.extractor import ModelAccess
 from kernel.memory.schema import KINDS
 from kernel.memory.store import take_foreign_notice
+from kernel.session.agent_logging import session_root
 
 AGENT_TOOL_ACTIONS = frozenset({"skills", "memory", "sessions", "helper", "ask_user", "wait", "schedule", "feedback", "tasks", "generate_image", "skill_call"})
 SKILL_OPS = ("list", "attach", "detach", "read", "status")
@@ -121,7 +122,7 @@ _MEMORY_NOTICE = ("Records say what was known when they were written; check a cl
 
 def memory_service(agent: Any) -> MemoryService:
     # How the person works is for the agent that talks to them: "discuss it first" would stop a helper halfway.
-    return MemoryService(agent.executor.workspace, with_user_scope=True, with_page=not agent.is_helper)
+    return MemoryService(session_root(agent), with_user_scope=True, with_page=not agent.is_helper)
 
 
 def _memory(agent: Any, args: dict[str, Any]) -> dict[str, Any]:

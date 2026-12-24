@@ -30,9 +30,9 @@ import pytest
 from kernel.config import user_config
 from kernel.sandbox import redaction, workspace_state
 from kernel.sandbox.redaction import redact_value, sanitize_display_text
-from kernel.session import native
+from kernel.session import agent_logging, native
 from kernel.session.durable_json import JsonStorageError
-from kernel.session.session_store import run_session_op
+from kernel.session.session_store import SessionStore, run_session_op
 
 ROOT = Path(__file__).parents[2]
 SessionOp = Callable[..., dict[str, Any]]
@@ -1134,6 +1134,24 @@ def test_sessions_with_a_history_sidecar_are_deleted_reset_and_created_identical
         assert not list(sessions.glob(".gone.history.*.json.lock"))
         reset = json.loads((sessions / "wiped.json").read_text(encoding="utf-8"))
         assert reset["session_history"] == [] and "history_file" not in reset
+
+
+def test_a_session_with_a_copy_of_the_project_is_kept_by_both(tmp_path, binary):
+    """Only the session names its worktree, so neither deletes, empties or tidies it away."""
+    def seed(workspace: Path) -> None:
+        store = SessionStore(workspace)
+        for name in ("work", "chat-20260101-000000"):
+            agent_logging.create_session(store, name, {"worktree": "/somewhere"})
+
+    def script(workspace: Path, op: SessionOp) -> list:
+        return [op(workspace, "delete", "work"), op(workspace, "switch", "work"), op(workspace, "reset"),
+                op(workspace, "switch", "chat-20260101-000000"), op(workspace, "launch"), op(workspace, "list")]
+
+    answers = run_both(tmp_path, binary, script, seed)
+
+    assert not answers[0]["ok"] and "worktree" in answers[0]["error"] and not answers[2]["ok"]
+    # The named one, the auto-named one the launch left behind, and the launch's own.
+    assert len(answers[-1]["sessions"]) == 3
 
 
 def test_a_session_python_wrote_with_a_sidecar_is_read_the_same_by_the_native_program(tmp_path, binary, agent_factory):

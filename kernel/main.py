@@ -876,7 +876,7 @@ from kernel.context.system_context import ensure_workspace_instructions
 from kernel.config.system_workspace import system_workspace_path
 from kernel.plugins.bundled import sync_bundled
 from kernel.plugins.registry import SkillRegistry
-from kernel.protocol import leave_signals
+from kernel.protocol import leave_signals, worktree_command
 from kernel.protocol.ui import AgentUI
 from bestof_turns import run_follow_up_turn, run_turn_goal
 from window_title import pop_window_title, push_window_title, set_window_title
@@ -2458,7 +2458,9 @@ def build_agent(
     )
     apply_api_settings(config)
     agent_console = Console()
-    perf_logger = PerfLogger(executor.workspace)
+    # A session's own copy holds only files; what Kvist keeps about the project stays with the project.
+    project = getattr(executor, "copy_of", None) or executor.workspace
+    perf_logger = PerfLogger(project)
     agent_ui = (
         provided_ui
         if provided_ui is not None
@@ -2478,6 +2480,7 @@ def build_agent(
         console=agent_console,
         perf_logger=perf_logger,
         session=session,
+        session_workspace=project,
     )
     warnings.extend(getattr(agent, "_storage_warnings", []))
     # The env switch lets a host that owns the config (the cloud runner) start in auto mode without saving it.
@@ -2490,7 +2493,7 @@ def build_agent(
     if in_container:
         return agent, config, warnings
     try:
-        ensure_workspace_instructions(executor.workspace)
+        ensure_workspace_instructions(project)
     except OSError as error:
         warnings.append(
             f"Could not prepare KVIST.md / KVIST-CHAT.md in the workspace: {error}"
@@ -4470,6 +4473,7 @@ def _stdio_session(ctx: CommandContext) -> CommandResult:
 
     agent = ctx.session.agent
     before = agent.current_session
+    agent.follows_worktrees = True
     try:
         if ctx.args:
             message = _stdio_session_op(agent, ctx.args)
@@ -4477,9 +4481,14 @@ def _stdio_session(ctx: CommandContext) -> CommandResult:
             return _command_cancelled()
         else:
             message = f"Active session: {agent.current_session}"
-    except (JsonStorageError, OSError, ValueError) as error:
+        worktree_command.follow(ctx)
+    except (JsonStorageError, OSError, RuntimeError, ValueError) as error:
         return CommandResult(False, sanitize_display_text(str(error).strip() or type(error).__name__))
+    finally:
+        agent.follows_worktrees = False
+    agent = ctx.session.agent
     effects = _session_effects(agent)
+    effects["worktree"] = worktree_command.facts(agent)
     effects["changed"] = agent.current_session != before
     if effects["changed"]:
         ctx.session.emit(_session_event(agent))
@@ -5368,6 +5377,7 @@ STDIO_COMMANDS: dict[str, CommandHandler] = {
     "doctor": _stdio_doctor,
     "update": _stdio_update,
     "restart": _stdio_restart,
+    "worktree": worktree_command.run,
     "permissions": _stdio_permissions,
 }
 

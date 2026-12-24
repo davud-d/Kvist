@@ -241,7 +241,7 @@ CHAT_INSTRUCTIONS_FILE = "KVIST-CHAT.md"
 _KVIST_OWN_ENTRIES = frozenset({".kvist", AGENT_INSTRUCTIONS_FILE, CHAT_INSTRUCTIONS_FILE})
 
 
-def current_workspace_context(workspace) -> str:
+def current_workspace_context(workspace, copy_of=None) -> str:
     """One line: the folder's name and whether the person has put anything in it.
 
     Lets a greeting be answered from what is actually there ("an empty folder,
@@ -252,6 +252,13 @@ def current_workspace_context(workspace) -> str:
     state = f"{len(entries)} top-level entries" if entries else "empty, nothing there yet"
     if is_system_workspace(root):
         return f"{root}, {state}. {_SYSTEM_WORKSPACE_FACT}"
+    if copy_of is not None:
+        return (
+            f"{Path(copy_of).name}, {state}. This is this session's own copy of the project (a git worktree), made because "
+            "the person asked for it: their folder stays untouched until they take your changes with /worktree, which "
+            "makes the commit, so leave committing to that. git does not work inside the copy, and files git ignores "
+            f"(installed dependencies, builds) are not in it. Relative paths are the project's; do not use paths under {copy_of}"
+        )
     return f"{root.name}, {state}"
 
 

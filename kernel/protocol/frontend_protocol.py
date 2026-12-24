@@ -54,6 +54,8 @@ class HelloEvent:
     # one question (an input_request with purpose "foreign_state") before it reads anything; the real session follows
     # as a ``session`` event. ``session`` is "" and ``has_checkpoint`` False in that hello.
     state_pending: bool | None = None
+    # The session works in its own copy of the project: ``{"branch": str, "path": str}``. Absent when it does not.
+    worktree: dict[str, str] | None = None
     type: ClassVar[str] = "hello"
 
     def to_dict(self) -> dict:
@@ -82,6 +84,8 @@ class HelloEvent:
             payload["kvist_version"] = self.kvist_version
         if self.workspace is not None:
             payload["workspace"] = self.workspace
+        if self.worktree is not None:
+            payload["worktree"] = self.worktree
         if self.auto_approval is not None:
             payload["auto_approval"] = self.auto_approval
         if self.edit_mode is not None:

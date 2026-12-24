@@ -64,6 +64,10 @@ for line in sys.stdin:
     if message["type"] == "command" and message["name"] == "effort":
         say(type="command_result", name="effort", ok=True, message="set", effects={"effort": message["args"][0]})
         continue
+    if message["type"] == "command" and message["name"] == "worktree":
+        copy = None if message["args"] == ["drop"] else {"path": "/copy", "branch": "b"}
+        say(type="command_result", name="worktree", ok=True, message="", effects={"worktree": copy})
+        continue
     if message["type"] == "command" and message["name"] == "restart":
         say(type="command_result", name="restart", ok=True, message="", effects={"restart": {"switch": "@restart"}})
         continue
@@ -292,6 +296,22 @@ def test_a_commands_dialog_is_its_windows_and_its_effect_everybodys(place):
     three.until("command_result")
     corrected = two.until("hello")
     assert corrected["effort"] == "high" and "command_result" not in [event["type"] for event in two.seen]
+
+
+def test_a_copy_of_the_project_is_told_to_every_window_and_the_list(place):
+    one = place.window()
+    session = one.until("hello")["session"]
+    two = place.window(session)
+    two.until("manifest")
+    agents = place.agents()
+    agents.until(row_of(session, worktree=False, used=False))
+    one.send(type="command", name="worktree", args=["on"])
+    assert two.until("hello")["worktree"]["path"] == "/copy"
+    # Nothing was said in it, but there is something to come back to.
+    agents.until(row_of(session, worktree=True, used=True))
+    one.send(type="command", name="worktree", args=["drop"])
+    assert two.until("hello")["worktree"] is None
+    agents.until(row_of(session, worktree=False))
 
 
 def test_moving_to_another_session_is_the_windows_own_business(place):

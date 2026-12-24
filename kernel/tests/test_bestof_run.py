@@ -648,7 +648,7 @@ def test_a_file_the_person_changed_after_the_start_stops_the_accept_and_changes_
     assert (repo / "a.txt").read_text(encoding="utf-8") == "my own edit\n"
     assert worktrees.load_run(repo, run_id).state == "pending"
     assert "The result of e1 was not taken: it conflicts with your changes." in result.final
-    assert "You changed these files after the run started" in result.final and "`a.txt`" in result.final
+    assert "These files changed in your folder since the copy was made" in result.final and "`a.txt`" in result.final
     assert "/best-of accept e1" in result.final
     # Putting the file back is what the final says to do; then the same command takes the result.
     git(repo, "checkout", "--", "a.txt")

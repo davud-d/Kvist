@@ -277,6 +277,8 @@ def _serializable_chat_history(self) -> list[dict[str, Any]]:
 
 
 MODEL_CHOICE_KEY = "model_choice"
+# The folder of the session's own copy of the project (kernel/session/session_worktree.py).
+WORKTREE_KEY = "worktree"
 
 
 def model_choice_fields(config: Any) -> dict[str, Any]:
@@ -310,6 +312,8 @@ def _session_document(
         **end_session.document_fields(self),
         **model_choice_fields(getattr(self, "config", None)),
     }
+    if getattr(self, "worktree", None):
+        document[WORKTREE_KEY] = self.worktree
     if history_file is None:
         document["session_history"] = []
         document["chat_history"] = []
@@ -551,7 +555,7 @@ def generate_session_name(self) -> str:
 
 
 def session_is_empty(self, session: str) -> bool:
-    """True when a session holds no history, no chat, and no checkpoint.
+    """True when a session holds no history, no chat, no checkpoint and no copy of the project.
 
     A damaged session counts as non-empty: it may still hold the user's work,
     and destroying what cannot be read is never the safe answer.
@@ -569,6 +573,7 @@ def session_is_empty(self, session: str) -> bool:
         document.get("session_history")
         or document.get("chat_history")
         or document.get("checkpoint")
+        or document.get(WORKTREE_KEY)
     )
 
 
@@ -753,10 +758,17 @@ def list_sessions(self) -> list[str]:
     return sorted(sessions)
 
 
+def _refuse_with_worktree(self, name: str) -> None:
+    """Nothing but the session names its copy: without it the changes there would be lost from sight."""
+    if _read_json_object(get_state_path(self, name), boundary=session_root(self)).get(WORKTREE_KEY):
+        raise ValueError(f"Session {name!r} has a worktree; take its changes or drop it first (/worktree).")
+
+
 def delete_session(self, name: str) -> bool:
     if name == getattr(self, "current_session", "default"):
         raise ValueError(f"Cannot delete the active session {name!r}")
     path = get_state_path(self, name)
+    _refuse_with_worktree(self, name)
     # First: an archive that cannot be removed is an error with the session still listed, so the
     # person can try again; once the document is gone nothing names the session any more.
     _delete_compaction_archives(self, name)
@@ -808,6 +820,7 @@ def reset_session(self) -> None:
     session = getattr(self, "current_session", "default")
     if read_session_document(self, session).get("closed") is True:
         raise ValueError(f"Session {session!r} is closed and cannot be reset; start a new one.")
+    _refuse_with_worktree(self, session)
     # The journal goes first: a crash in between must leave the conversation
     # without its display log, never a reset session that still shows its old feed.
     delete_journal(get_journal_path(self, session), session_root(self))
@@ -1024,6 +1037,8 @@ def restore_session_document(self, data: dict[str, Any]) -> bool:
     self._session_title = title if isinstance(title, str) and title.strip() else None
     self._title_manual = bool(data.get("title_manual")) if isinstance(data, dict) else False
     end_session.restore(self, data if isinstance(data, dict) else {})
+    worktree = data.get(WORKTREE_KEY) if isinstance(data, dict) else None
+    self.worktree = worktree if isinstance(worktree, str) and worktree else None
     # Before the empty-document exit too: a new session counts from zero.
     self._usage_totals = (
         UsageTotals.from_document(data.get("usage_totals")) if isinstance(data, dict) else None

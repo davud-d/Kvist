@@ -97,6 +97,8 @@ cd frontends/tui/space && cargo test && cargo clippy --all-targets && cargo buil
   `test_config_native.py` holds them together. A new op is added to both and to `config/native.NATIVE_CONFIG_OPS`.
 - Several cores run in one folder: never rely on the folder's *active* session inside a running core (another window moves
   that marker); use the agent's `current_session`. Raise `REVISION` in `session-rs/src/hub/link.rs` when the hub's wire form changes.
+- A session may work in its own copy (`/worktree`, `kernel/session/session_worktree.py`): `agent.executor.workspace` is where the files
+  are, `session_root(agent)` is the project. What outlives the copy (memory, rules, schedules, sessions) goes to the latter.
 - `--open-space` (`session-rs/src/launch.rs`) decides like `kernel/launcher.py::open_space_directly`; `test_launch_native.py`
   holds them together. A change to what makes a launch "plain" is a change to both.
 - The secret mask walk has two implementations: `sandbox/secret_paths.py` and `session-rs/src/secret_walk.rs`

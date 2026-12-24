@@ -41,7 +41,10 @@ from kernel.sandbox.terminal_git import git_config_keys
 _logger = logging.getLogger(__name__)
 
 RUN_FILE = "run.json"
-BRANCH_PREFIX = "kvist/bestof"
+# Which copies a run holds: best-of attempts, or a session's own (kernel/session/session_worktree.py). It names the
+# folder under .kvist and the branches, so neither ever takes the other's for its own.
+KIND_BESTOF = "bestof"
+BRANCH_ROOT = "kvist"
 DEFAULT_DIFF_LIMIT = 200_000
 GIT_TIMEOUT = 600
 _CHUNK = 400  # paths per git command line: far below any ARG_MAX, large enough to need few calls
@@ -139,16 +142,17 @@ class RunInfo:
     created: float
     executors: dict[str, ExecutorInfo] = field(default_factory=dict)
     accepted_commit: str | None = None
+    kind: str = KIND_BESTOF
 
     @property
     def run_dir(self) -> Path:
-        return self.repo_root / ".kvist" / "bestof" / self.run_id
+        return self.repo_root / ".kvist" / self.kind / self.run_id
 
     def worktree(self, executor_id: str) -> Path:
         return self.run_dir / executor_id
 
     def executor_branch(self, executor_id: str) -> str:
-        return f"{BRANCH_PREFIX}/{self.run_id}/{executor_id}"
+        return f"{BRANCH_ROOT}/{self.kind}/{self.run_id}/{executor_id}"
 
 
 @dataclass(slots=True)
@@ -358,20 +362,26 @@ def _repo_lock(repo_root: Path) -> threading.RLock:
 # ---------------------------------------------------------------- preflight
 
 _NO_GIT = _both(
-    "Best-of needs git, and it is not installed",
-    "best-of требует git, а он не установлен",
+    "This needs git, and it is not installed",
+    "Для этого нужен git, а он не установлен",
 )
 _NOT_REPO = _both(
-    "Best-of works only inside a git repository",
-    "best-of работает только в git-репозитории",
+    "This works only inside a git repository",
+    "Это работает только в git-репозитории",
 )
 _NO_COMMITS = _both(
-    "The repository has no commits yet; make the first commit before using best-of",
-    "В репозитории ещё нет ни одного коммита; сделай первый коммит перед best-of",
+    "The repository has no commits yet; make the first commit before using this",
+    "В репозитории ещё нет ни одного коммита; сначала сделай первый коммит",
 )
 _DETACHED = _both(
     "HEAD is detached; switch to a branch first",
     "HEAD откреплён; сначала перейди на ветку",
+)
+
+
+_ALREADY_A_COPY = _both(
+    "This session already works in a copy of the project; take its changes or drop it first (/worktree)",
+    "Эта сессия уже работает в копии проекта; сначала забери её изменения или выбрось её (/worktree)",
 )
 
 
@@ -409,6 +419,8 @@ def preflight(workspace: Path) -> Preflight:
     repo_root = _find_repo_root(workspace)
     if repo_root is None:
         raise BestOfRefused(_NOT_REPO)
+    if ".kvist" in repo_root.parts and (repo_root / ".git").is_file():
+        raise BestOfRefused(_ALREADY_A_COPY)
     try:
         workspace_rel = workspace.resolve().relative_to(repo_root)
     except ValueError as error:
@@ -525,6 +537,7 @@ def _read_run(run_file: Path, repo_root: Path) -> RunInfo:
             created=float(data["created"]),
             executors=executors,
             accepted_commit=data["accepted_commit"],
+            kind=run_file.parent.parent.name,
         )
         _check_run(run, run_file.parent.name)
         return run
@@ -551,12 +564,12 @@ def _check_run(run: RunInfo, folder_name: str) -> None:
         raise ValueError(f"workspace_rel {str(run.workspace_rel)!r} leads out of the repository")
 
 
-def load_run(workspace: Path, run_id: str) -> RunInfo:
+def load_run(workspace: Path, run_id: str, kind: str = KIND_BESTOF) -> RunInfo:
     repo_root = _find_repo_root(Path(workspace))
     if repo_root is None:
         raise BestOfRefused(_NOT_REPO)
     _check_id(run_id)
-    run_file = repo_root / ".kvist" / "bestof" / run_id / RUN_FILE
+    run_file = repo_root / ".kvist" / kind / run_id / RUN_FILE
     if not run_file.is_file():
         raise BestOfRefused(_both(f"No best-of run {run_id}", f"Нет прогона best-of {run_id}"))
     return _read_run(run_file, repo_root)
@@ -597,8 +610,8 @@ def _closed_test(repo_root: Path, workspace_rel: Path) -> Callable[[str], bool]:
         files, folders = enumerate_secret_targets(repo_root / workspace_rel)
     except UnsafeSecretPathError as error:
         raise BestOfRefused(_both(
-            f"Cannot tell which files are closed, so best-of is refused: {error}",
-            f"Не удаётся понять, какие файлы закрыты, поэтому best-of отклонён: {error}",
+            f"Cannot tell which files are closed, so no copy is made: {error}",
+            f"Не удаётся понять, какие файлы закрыты, поэтому копия не создана: {error}",
         )) from error
     masked = {fold_path(path.relative_to(repo_root).as_posix()) for path in (*files, *folders)
               if path.is_relative_to(repo_root)}
@@ -721,7 +734,7 @@ def _copy_ignore_list(workspace: Path, copy_in: Path) -> None:
         shutil.copyfile(source, copy_in / IGNORE_FILE_NAME)
 
 
-def create_run(workspace: Path, run_id: str, executor_ids: Sequence[str]) -> RunInfo:
+def create_run(workspace: Path, run_id: str, executor_ids: Sequence[str], kind: str = KIND_BESTOF) -> RunInfo:
     """Snapshot the user's work, give every executor a worktree and branch started from it, and write run.json."""
     _check_id(run_id)
     if not executor_ids or len(set(executor_ids)) != len(executor_ids):
@@ -734,7 +747,7 @@ def create_run(workspace: Path, run_id: str, executor_ids: Sequence[str]) -> Run
         run = RunInfo(
             run_id=run_id, repo_root=start.repo_root, workspace_rel=start.workspace_rel, branch=start.branch,
             head=start.head, snapshot="", state=STATE_RUNNING, owner_pid=pid,
-            owner_start=_process_start_time(pid), created=time.time(),
+            owner_start=_process_start_time(pid), created=time.time(), kind=kind,
         )
         if run.run_dir.exists():
             raise BestOfRefused(_both(f"Best-of run {run_id} already exists", f"Прогон best-of {run_id} уже существует"))
@@ -924,8 +937,8 @@ def _apply_to_head(repo_root: Path, head: str, snapshot: str, result: str, paths
             text = _message(done.stderr)
             named = [path for pattern in _PATCH_ERROR for path in pattern.findall(text)]
             raise _Conflict(sorted(set(named)) or paths, _both(
-                "The winner's changes do not apply on top of your current commit and uncommitted work. git says:",
-                "Правки победителя не ложатся на твой текущий коммит и незакоммиченную работу. Ответ git:",
+                "The changes do not apply on top of your current commit and uncommitted work. git says:",
+                "Правки не ложатся на твой текущий коммит и незакоммиченную работу. Ответ git:",
             ) + "\n" + text)
         return _out(repo_root, "write-tree", env=env)
 
@@ -951,13 +964,13 @@ def _accept_locked(run: RunInfo, result: str, message: str) -> tuple[str, list[s
     head = _out(root, "rev-parse", "HEAD")
     changes = _changes(root, run.snapshot, result)
     if not changes:
-        raise BestOfRefused(_both("The winner made no changes, there is nothing to accept",
-                                  "Победитель ничего не изменил, принимать нечего"))
+        raise BestOfRefused(_both("There are no changes to accept",
+                                  "Изменений нет, принимать нечего"))
     paths = [path for _, path in changes]
     moved = _paths_changed_since_snapshot(root, run.snapshot, changes)
     if moved:
         raise _Conflict(moved, _both(
-            "You changed these files after the run started: ", "Ты изменил эти файлы после старта прогона: ",
+            "These files changed in your folder since the copy was made: ", "Эти файлы изменились в твоей папке после создания копии: ",
         ) + ", ".join(moved))
     tree = _apply_to_head(root, head, run.snapshot, result, paths)
     signing = _message(_git(root, "config", "--type=bool", "--get", "commit.gpgsign", check=False).stdout) == "true"

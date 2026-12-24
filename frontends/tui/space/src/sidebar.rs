@@ -234,6 +234,9 @@ impl Panel<'_> {
             crate::model_icon::label(pen.buf, area, s, &model, "", Style::default().fg(p.gray));
             pen.y += 1;
         }
+        if s.in_worktree && pen.room() {
+            pen.text(strings().in_worktree, Style::default().fg(p.gray));
+        }
     }
 
     fn compact_header(&self, pen: &mut Pen) {

@@ -336,6 +336,7 @@ class SafeExecutor:
         protect_instruction_files: bool = False,
         mention_grants: MentionGrants | None = None,
         rules_from: Path | None = None,
+        copy_of: Path | None = None,
     ) -> None:
         """``workspace_inside_kvist``: the workspace is a throwaway folder that Kvist itself made under a
         ``.kvist`` directory (a best-of executor's git worktree). The ``.kvist`` rule then applies to
@@ -347,7 +348,14 @@ class SafeExecutor:
         accepted, and those notes must not ride along).
 
         ``rules_from``: the project whose ``deny`` and ``ask`` rules hold here, when the workspace is a
-        copy of it that has no rules of its own."""
+        copy of it that has no rules of its own.
+
+        ``copy_of``: the workspace is a person's session's own copy of that project (session_worktree.py). The
+        two flags above hold, and the project's rules hold in full: the person is there, and what they allowed
+        for the project they allowed for its copy."""
+        self.copy_of = Path(copy_of).resolve() if copy_of else None
+        workspace_inside_kvist = workspace_inside_kvist or copy_of is not None
+        protect_instruction_files = protect_instruction_files or copy_of is not None
         self._approvals = approvals or TerminalApprovalGate()
         self.protect_instruction_files = protect_instruction_files
         # Helpers are handed the main agent's scratchpad, so they all share one.
@@ -446,6 +454,7 @@ class SafeExecutor:
             "mentioned": lambda: self.mention_grants.paths(self._active_session),
             "git_review": self._review_git_write,
             "rules_from": rules_from,
+            "copy_of": self.copy_of,
         }
         self._terminal = TerminalExecutor(approvals=self._approvals, **self._terminal_args)
         # A TerminalExecutor keeps one run's state on itself and serializes its runs under a lock, so

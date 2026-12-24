@@ -37,7 +37,7 @@ const NOT_KEPT: [&str; 17] = [
     "hello", "manifest", "session", "session_title", "input_request", "input_closed", "command_result", "paths",
 ];
 /// Effects of a command that a later `hello` would carry under the same key.
-const HELLO_EFFECTS: [&str; 7] = ["provider", "models", "model_names", "effort", "role", "auto_approval", "person"];
+const HELLO_EFFECTS: [&str; 8] = ["provider", "models", "model_names", "effort", "role", "auto_approval", "person", "worktree"];
 
 /// Commands that run as a turn: what they ask is everybody's, as in any turn.
 const TURN_COMMANDS: [&str; 3] = ["resume", "council", "best-of"];
@@ -578,6 +578,8 @@ impl Live {
                     changed = true;
                 }
             }
+            // A copy of the project is something to come back to, even before a word was said.
+            state.used |= hello.get("worktree").is_some_and(Value::is_truthy);
             if let Some(mode) = effects.get("mode").filter(|mode| hello.get("edit_mode") != Some(*mode)) {
                 hello.set("edit_mode", mode.clone());
                 changed = true;
@@ -657,6 +659,7 @@ impl Live {
             ("unseen", state.unseen.into()),
             ("windows", windows.into()),
             ("used", state.used.into()),
+            ("worktree", hello("worktree").is_truthy().into()),
         ])
     }
 }

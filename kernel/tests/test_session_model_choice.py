@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from kernel.protocol.event_stdio import _build_in_session
+from kernel.sandbox.executor import SafeExecutor
 from kernel.session import agent_logging, model_choice
 from kernel.session.session_store import SessionStore
 
@@ -57,7 +58,7 @@ def test_a_session_is_opened_with_its_own_choice_over_the_launchers(store):
         asked.append(options)
         return "built"
 
-    built, note = _build_in_session(build, store.executor, "mine", provider_override="groq", models_override={"fast": "x", "smart": "y"})
+    built, note = _build_in_session(build, SafeExecutor(store.session_workspace), "mine", provider_override="groq", models_override={"fast": "x", "smart": "y"})
     assert (built, note) == ("built", "")
     assert asked == [{"session": "mine", "provider_override": "openai", "models_override": {"fast": "f", "smart": "s"}, "effort": "high"}]
 
@@ -70,10 +71,10 @@ def test_a_provider_that_is_gone_leaves_the_session_on_the_usual_model(store):
             raise RuntimeError("no key")
         return options["provider_override"]
 
-    built, note = _build_in_session(build, store.executor, "mine", provider_override="groq", models_override=None)
+    built, note = _build_in_session(build, SafeExecutor(store.session_workspace), "mine", provider_override="groq", models_override=None)
     assert built == "groq" and "no key" in note
 
 
 def test_an_unknown_session_is_refused(store):
     with pytest.raises(ValueError, match="nothere"):
-        _build_in_session(lambda *_a, **_k: "built", store.executor, "nothere")
+        _build_in_session(lambda *_a, **_k: "built", SafeExecutor(store.session_workspace), "nothere")

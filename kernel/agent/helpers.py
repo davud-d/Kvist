@@ -296,7 +296,7 @@ class HelperManager:
         config.max_steps = min(config.max_steps, HELPER_MAX_STEPS)
         main_gate = main.executor.approvals
         shared_gate = not read_only and getattr(main_gate, "answers_from_any_thread", False)
-        executor = SafeExecutor(main.executor.workspace, approvals=main_gate if shared_gate else DenyApprovalGate(),
+        executor = SafeExecutor(main.executor.workspace, copy_of=main.executor.copy_of, approvals=main_gate if shared_gate else DenyApprovalGate(),
                                 read_roots=main.executor.read_roots, scratchpad=main.executor.scratchpad,
                                 mention_grants=main.executor.mention_grants)
         ui = _HelperUI(lambda payload: self._activity(helper, payload), lambda usage: self._spent(helper, usage),

@@ -26,12 +26,12 @@ from typing import ClassVar
 from kernel.agent import model_switch, person_name
 from kernel.agent.agent_state import DEFAULT_MAX_STEPS
 from kernel.bestof.turns import TURN_COMMANDS, TurnResult, parse_turn_goal, run_turn, take_follow_up, turn_refusal
-from kernel.session import model_choice
+from kernel.session import model_choice, session_worktree
 from kernel.session.agent_logging import read_session_document
 from kernel.session.durable_json import JsonStorageError
 from kernel.session.session_store import SessionStore
 from kernel.session.session_titler import session_display_title
-from kernel.protocol import leave_signals
+from kernel.protocol import leave_signals, worktree_command
 from kernel.protocol.event_session import EventApprovalGate, EventSession
 from kernel.protocol.event_stream_ui import EventStreamUI
 from kernel.protocol.live_lane import LiveLane
@@ -159,7 +159,9 @@ def pump(
 
 
 def _workspace_of(agent) -> str | None:
-    workspace = getattr(getattr(agent, "executor", None), "workspace", None)
+    executor = getattr(agent, "executor", None)
+    # The project, also for a session that works in its own copy of it (``worktree`` says so).
+    workspace = getattr(executor, "copy_of", None) or getattr(executor, "workspace", None)
     return str(workspace) if workspace else None
 
 
@@ -202,6 +204,7 @@ def build_session_hello(
         auto_approval=getattr(agent, "auto_approval", None),
         edit_mode=_edit_mode_of(agent),
         person=person_name.current(),
+        worktree=worktree_command.facts(agent),
     )
 
 
@@ -1031,9 +1034,8 @@ def launch(
     with redirect_stdout(sys.stderr):
         channel = FrontendChannel()
         ui = EventStreamUI(channel)
-        executor = SafeExecutor(
-            workspace,
-            approvals=EventApprovalGate(channel, mode=approval_mode, workspace=workspace),
+        executor, _copy_gone = _executor_of(
+            workspace, EventApprovalGate(channel, mode=approval_mode, workspace=workspace), None
         )
         original_stdin = sys.stdin
         try:
@@ -1119,10 +1121,8 @@ def launch_multi(
     with redirect_stdout(sys.stderr):
         channel = FrontendChannel()
         ui = EventStreamUI(channel)
-        executor = SafeExecutor(
-            workspace,
-            approvals=EventApprovalGate(channel, mode=approval_mode, workspace=workspace),
-        )
+        approvals = EventApprovalGate(channel, mode=approval_mode, workspace=workspace)
+        executor, copy_gone = _executor_of(workspace, approvals, open_session)
         original_stdin = sys.stdin
         try:
             with open(os.devnull, encoding="utf-8") as null_input:
@@ -1147,10 +1147,19 @@ def launch_multi(
         session = EventSession(channel, agent)
         if lost_choice:
             session.emit(NoticeEvent(lost_choice, "warn"))
+        if copy_gone:
+            session_worktree.remember(agent, None)
+            session.emit(NoticeEvent(_COPY_GONE, "warn"))
         if os.getenv("KVIST_SPACE_CLIENT") == "1":
             ui.status_agent = lambda: session.agent
         if on_ready is not None:
             on_ready(session)
+
+        def executor_now() -> SafeExecutor:
+            agent = session.agent
+            if session_worktree.works_in_place(agent):
+                return agent.executor
+            return session_worktree.open_executor(Path(workspace), approvals, {"worktree": agent.worktree})[0]
 
         def rebuild(provider_override=None, models_override=None, interactive=False, persist_selection=False):
             current = session.agent.config
@@ -1166,7 +1175,7 @@ def launch_multi(
                 with open(os.devnull, encoding="utf-8") as null_input:
                     sys.stdin = null_input
                     return build_agent_fn(
-                        executor,
+                        executor_now(),
                         max_steps=current.max_steps,
                         persist_logs=current.persist_logs,
                         verbose=current.verbose,
@@ -1196,6 +1205,21 @@ def launch_multi(
         )
 
 
+_COPY_GONE = (
+    "The copy of the project this session worked in (/worktree) is no longer there; it goes on in your folder. / "
+    "Копии проекта, в которой работала эта сессия (/worktree), больше нет; она продолжает в твоей папке."
+)
+
+
+def _executor_of(workspace: str, approvals: EventApprovalGate, name: str | None) -> tuple[SafeExecutor, bool]:
+    """The executor of the session about to open: in its own copy of the project when it has one, else in the project.
+
+    ``name`` is None for the folder's active session. The flag says that the copy it had is gone."""
+    store = SessionStore(workspace)
+    document = read_session_document(store, name or store.current_session)
+    return session_worktree.open_executor(Path(workspace), approvals, document)
+
+
 def _build_in_session(build_agent_fn: Callable, executor: SafeExecutor, name: str | None, **options):
     """Build the agent in session ``name`` with the models and the effort it keeps; returns it and a note for the person.
 
@@ -1204,7 +1228,7 @@ def _build_in_session(build_agent_fn: Callable, executor: SafeExecutor, name: st
     """
     if not name:
         return build_agent_fn(executor, **options), ""
-    store = SessionStore(executor.workspace)
+    store = SessionStore(executor.copy_of or executor.workspace)
     document = read_session_document(store, name)
     if not document:
         raise ValueError(f"Unknown session: {name!r}")
