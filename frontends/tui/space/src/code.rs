@@ -321,7 +321,7 @@ impl CodeBlock {
         let style = Style::default().fg(palette.code).bg(palette.black);
         for line in text.lines() {
             let code = keep_indent(&line.replace('\t', "    "));
-            rows.extend(wrap(&[(code, style)], usize::from(width), &[bar.clone()], &[pad.clone()]));
+            rows.extend(wrap(&[(code, style)], usize::from(width), std::slice::from_ref(&bar), std::slice::from_ref(&pad)));
         }
     }
 }
@@ -535,7 +535,7 @@ mod tests {
         let later = now + Duration::from_millis(500);
         let lines = block.lines(60, later, &palette);
         assert_eq!(lines.len(), MAX_BODY + 2, "the ellipsis row, the header and the last rows");
-        assert!(plain(&lines[1]).contains(&glyphs().ellipsis));
+        assert!(plain(&lines[1]).contains(glyphs().ellipsis));
         assert!(plain(&lines[2]).contains("line_31") && plain(&lines[MAX_BODY + 1]).contains("line_40"));
         assert!(block.scroll(true));
         let back = block.lines(60, later, &palette);
@@ -640,7 +640,7 @@ mod tests {
         block.feed("content", 0, &code, false);
         let lines = block.lines(40, now + Duration::from_millis(500), &palette);
         assert_eq!(lines.len(), MAX_BODY + 2, "header, ellipsis and ten rows");
-        assert!(plain(&lines[1]).contains(&glyphs().ellipsis));
+        assert!(plain(&lines[1]).contains(glyphs().ellipsis));
         assert!(plain(&lines[2]).contains("line_6") && plain(&lines[MAX_BODY + 1]).contains("line_15"), "the last ten rows are shown");
         for line in &lines {
             assert_eq!(line.spans.iter().map(|span| span.content.width()).sum::<usize>(), 40, "{:?}", plain(line));

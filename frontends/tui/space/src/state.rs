@@ -284,6 +284,8 @@ pub struct Session {
     /// The early `hello` of a foreign `.kvist` had no session: the first `session` event only names it, and what the
     /// person typed while the question was open stays on the screen.
     state_pending: bool,
+    /// The fast model the last `hello` named: a repeated one that changes nothing keeps what answered since.
+    announced_model: String,
     /// Bumped on every change, so the drawing knows when to lay out again.
     pub revision: u64,
 }
@@ -297,6 +299,10 @@ pub enum Effect {
     Toast(String, bool),
     /// A command's report, too long for a notice: its title and text, for the viewer.
     View(String, String),
+    /// Behind the hub a session has one core: this window goes to another one (`None`: a new one).
+    Open(Option<String>),
+    /// Behind the hub: the list of sessions is wanted.
+    List,
 }
 
 /// What a notice can show: four lines of forty cells.
@@ -336,7 +342,7 @@ fn kind_of(tool: &Value) -> String {
 
 /// What a call shows: a command's own purpose, else its command, else the name and target
 /// (`skill · name target` for a skill's tool). Never built from anything but the `tool` object.
-fn view_label(tool: &Value, russian: bool) -> String {
+pub(crate) fn view_label(tool: &Value, russian: bool) -> String {
     let target = text_of(tool, "target");
     let purpose = text_of(tool, "purpose");
     if kind_of(tool) == "terminal" {
@@ -394,6 +400,8 @@ impl Session {
                 self.tasks.next_request();
                 self.start_turn(now);
             }
+            // A turn begun elsewhere that has no words of its own, or one already running when this window came.
+            "user" if event.get("live").and_then(Value::as_bool) == Some(true) => self.start_turn(now),
             // What the person wrote during the turn stands where the model got it.
             "steer" if text("state") == "taken" && !text("text").is_empty() => self.items.push(Item::User(text("text"))),
             "unsent" => {
@@ -556,8 +564,15 @@ impl Session {
         self.ready = true;
         self.provider = text_of(event, "provider");
         // A session starts on the fast model; each `usage` then names the model that really answered.
-        if let Some(fast) = fast_model_name(event) {
+        if let Some(fast) = fast_model_name(event)
+            && fast != self.announced_model
+        {
+            self.announced_model = fast.clone();
             self.model = fast;
+        }
+        // Behind the hub a window that joins, or one whose session was renamed elsewhere, is told here.
+        if !text_of(event, "title").is_empty() {
+            self.title = text_of(event, "title");
         }
         self.role = text_of(event, "role");
         self.effort = text_of(event, "effort");
@@ -1088,6 +1103,13 @@ impl Session {
         }
         if let Some(title) = effects.get("title").and_then(Value::as_str) {
             self.title = title.to_string();
+        }
+        // Behind the hub a command that would move this core is answered with where the window goes instead.
+        if let Some(open) = effects.get("open") {
+            return vec![Effect::Open(open.get("session").and_then(Value::as_str).map(str::to_string))];
+        }
+        if effects.get("agents").and_then(Value::as_bool) == Some(true) {
+            return vec![Effect::List];
         }
         let message = crate::core::localized(&text_of(event, "message"), russian).trim().to_string();
         // A compaction tells its own story as a block; the result line repeats it. A refusal is not repeated anywhere.

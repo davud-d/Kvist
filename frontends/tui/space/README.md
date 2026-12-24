@@ -175,6 +175,50 @@ when none of those is there; the Linux console has no clipboard. It stays until 
 key other than Esc, paging or a modified arrow; the footer then says `ctrl+c to
 copy`. Ctrl+Shift+C copies the selection, and Shift+Insert pastes.
 
+## Every session (`/agents`)
+
+← in an empty input, or `/agents`, shows the sessions of all windows and folders, live.
+← also works while a choice is being asked, and while the core is still starting.
+
+The list stands where ← leads, on the left, in the manner of the side panel. It is
+ordered by what you want to know first:
+
+- **Pinned**, when you pinned any;
+- **Waiting for you**: `?`, the title and the question under it;
+- **At work**: the turning arc, and under the title what it is doing (why a command
+  runs, when Kvist said why);
+- then the rest by folder, this window's folder first: ready ones before those not
+  running; `✓` marks a result you have not seen.
+
+At the right of a title: `this window`, the folder of one that waits or works elsewhere,
+or how long it has rested. A session nothing was said in is not listed.
+
+Beside the list is the selected session's conversation, the same as in its own window:
+you read it, write to it and answer its question from there. → or Tab turns to it (so
+does simply typing), and Esc, or ← and Tab in an empty input, turn back to the list.
+Esc never stops another session's work from here; Ctrl+X does. A waiting question is
+never answered by the key that turns to it. From 96 columns the two stand side by side;
+narrower, one is on screen at a time.
+
+| Key | In the list |
+|---|---|
+| ↑ ↓, Home, End, wheel | choose |
+| PgUp / PgDn | scroll the conversation beside the list |
+| → / Tab / typing | write to the chosen session |
+| Enter, a second click | open it in this window; the one you leave works on |
+| Ctrl+N | a new session |
+| Ctrl+X | stop the chosen session's work |
+| Ctrl+P | pin it on top of every list, or unpin |
+| Esc | back to this window's session |
+
+This needs the hub (`docs/UI_API.md` §8j): Linux or macOS, with the native
+`kvist-session` in front of the core, as the launcher sets it up. Then `/new` and
+Ctrl+N work during a turn too, two windows can be in one session, and closing a window
+does not stop its work (Space says so as it leaves). Without it, and with
+`KVIST_HUB=0`, Space works with a core of its own as before and `/agents` says why
+there is no list. A helper's session, `/btw` and `/tui` are for the session's own
+window: open it first.
+
 ## How sharp the squirrel is
 
 It is drawn as sharp as the terminal allows (`KVIST_MASCOT` picks by hand:
@@ -251,6 +295,7 @@ because the console's backgrounds are the 8 dark colours only.
 | Enter while Kvist works | the message reaches her at the next step of the same turn; after Esc it goes right away. One with pictures, `!` or `/command` waits for the turn's end |
 | ↑ in the empty input | takes the waiting messages back to edit |
 | ↓ at the end of the message | the helpers: ↑↓, Enter, Ctrl+D stop, Ctrl+A working / finished, Esc back |
+| ← in the empty input | every session (above) |
 | `/btw <question>` | ask how the work goes, during a turn or after it (below) |
 | Ctrl+C | copy the selection; else close what is open or empty the input; on an empty input a notice asks for a second press within five seconds, which quits |
 | PgUp / PgDn, wheel | scroll the conversation; Ctrl+End back to the newest |

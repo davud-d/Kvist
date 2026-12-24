@@ -390,7 +390,7 @@ fn join(call: &Cut, output: &Cut) -> Cut {
     let fate = if rank(output.fate) > rank(call.fate) { output.fate } else { call.fate };
     let note = match (call.note.trim(), output.note.trim()) {
         (a, b) if a.is_empty() || a == b => b.to_string(),
-        (a, b) if b.is_empty() => a.to_string(),
+        (a, "") => a.to_string(),
         (a, b) => format!("{a} {b}"),
     };
     Cut { kind: String::new(), label: call.label.clone(), fate, before: call.before + output.before, after: call.after + output.after, note }
@@ -744,7 +744,7 @@ mod tests {
 
     #[test]
     fn parallel_calls_match_by_label_and_doubtful_ones_stay_apart() {
-        let items = vec![
+        let items = [
             kinded("call", "dropped", "read_file a", 5, 0, "n"),
             kinded("call", "dropped", "read_file b", 5, 0, ""),
             kinded("output", "dropped", "read_file b", 200, 0, ""),

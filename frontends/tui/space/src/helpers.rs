@@ -109,6 +109,10 @@ impl App {
         if self.session.agents().next().is_none() {
             return;
         }
+        // A helper's journal is read by its session's own core, which the list's conversation has none of.
+        if self.beside.is_some() {
+            return self.toast(strings().list_open_first.to_string(), true, Instant::now());
+        }
         // With nobody at work the list would open empty, so it opens on those that are over.
         let active = self.session.agents().any(|agent| agent.state.active());
         self.helpers = Some(Helpers { selected: 0, active, child: None });
@@ -117,6 +121,9 @@ impl App {
 
     /// Shows a helper's own session in the conversation's place, the picker under it.
     pub fn open_helper(&mut self, name: &str, now: Instant) {
+        if self.beside.is_some() {
+            return self.toast(strings().list_open_first.to_string(), true, now);
+        }
         let Some(agent) = self.session.agent(name) else { return };
         let active = agent.state.active();
         let open = self.helpers.as_ref().and_then(|h| h.child.as_ref());

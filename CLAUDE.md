@@ -20,7 +20,7 @@ back, and repeats until done. Several frontends drive the same Python core.
   (Linux/macOS/BSD/Windows, optional; `kernel/session/native.py` and `kernel/config/native.py` hand requests to it, Python
   serves them when it is missing).
   Its `src/hub/` (`--hub`, Unix) owns the cores of all terminal windows that ask for it with `--agents`: several windows on one
-  session, work that outlives its window, the live list of sessions (`docs/UI_API.md` §8j; `test_hub_native.py`). Used by Codex CLI.
+  session, work that outlives its window, the live list of sessions (`docs/UI_API.md` §8j; `test_hub_native.py`). Used by Codex CLI and Space.
   It also answers `/btw` (`src/btw/`, docs/UI_API.md §7) beside the core, in the gateway or as `kvist-session --btw`; there is
   no Python twin, the core only writes `<session>.btw.json` (`kernel/agent/btw_card.py`). Never read an address or a key from it.
 - `kernel/recorder-rs/` — Rust crate `kvist-rec` (Linux): records the `app_screen` skill's virtual screen to MP4 with

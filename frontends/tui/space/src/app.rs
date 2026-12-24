@@ -1,8 +1,9 @@
 // The program's loop: start the core, apply its events, compose the terminal
 // at the current frame rate, and turn keys and mouse actions into messages.
 
+use std::collections::HashMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -21,6 +22,8 @@ use crate::helpers::{self, Helpers};
 use crate::input::{Input, SHELL_MARK};
 use crate::mascot;
 use crate::palette::Palette;
+use crate::sessions::Key;
+use crate::sessions_view::Screen;
 use crate::stars::Field;
 use crate::slash::{self, Enter};
 use crate::state::{Ask, AskKind, Choice, Effect, Item, Session, count, text_of};
@@ -142,7 +145,40 @@ impl Viewer {
     }
 }
 
+/// What a command asks of the program beyond its own session (behind the hub).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Wish {
+    /// Show the list of sessions.
+    List,
+    /// This window goes to another session (`None`: a new one).
+    Move(Option<String>),
+}
+
+/// Set on the conversation drawn beside the list of sessions: it has no core of its own.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Beside {
+    /// The keys go to it rather than to the list.
+    pub(crate) focused: bool,
+}
+
+/// What was written to a session and not sent, kept while another one is on screen.
+pub(crate) struct Draft {
+    pub(crate) text: String,
+    pub(crate) attachments: Vec<Attachment>,
+}
+
 pub struct App {
+    /// The command that starts a core.
+    pub(crate) argv: Vec<String>,
+    /// The core goes through the hub, which knows every session.
+    pub(crate) hub: bool,
+    /// The list of sessions, while it is on screen.
+    pub(crate) screen: Option<Box<Screen>>,
+    pub(crate) wish: Option<Wish>,
+    pub(crate) beside: Option<Beside>,
+    /// What this conversation has for its session, when the hub carries it (`beside`).
+    pub(crate) outbox: Vec<Value>,
+    pub(crate) drafts: HashMap<Key, Draft>,
     pub palette: Palette,
     pub session: Session,
     pub input: Input,
@@ -219,16 +255,16 @@ pub struct App {
     last_sent: Option<(String, Vec<Attachment>)>,
     /// Pictures pasted into the input; each is named by an `[Image #N]` marker in it.
     pub attachments: Vec<Attachment>,
-    next_image: u32,
+    pub(crate) next_image: u32,
     /// The terminal draws pictures (kitty, Ghostty): attachments show as picture tiles.
     pub pictures: bool,
     /// The window title the terminal was last given.
     title_sent: String,
-    quit: bool,
+    pub(crate) quit: bool,
     exit_code: u8,
     /// Everything sent to the core, for tests that have no core to receive it.
     #[cfg(test)]
-    sent: Vec<Value>,
+    pub(crate) sent: Vec<Value>,
 }
 
 impl App {
@@ -239,7 +275,25 @@ impl App {
             palette.gray = palette.grey(180);
             palette.faint = palette.grey(130);
         }
+        App::with_backdrop(palette, winter, now)
+    }
+
+    /// A conversation drawn inside another window's frame, on its backdrop and with its colours.
+    pub(crate) fn beside(palette: Palette, now: Instant) -> App {
+        let mut app = App::with_backdrop(palette, crate::winter::Winter::off(), now);
+        app.beside = Some(Beside { focused: false });
+        app
+    }
+
+    fn with_backdrop(palette: Palette, winter: crate::winter::Winter, now: Instant) -> App {
         App {
+            argv: Vec::new(),
+            hub: false,
+            screen: None,
+            wish: None,
+            beside: None,
+            outbox: Vec::new(),
+            drafts: HashMap::new(),
             palette,
             session: Session::new(),
             input: Input::default(),
@@ -365,6 +419,10 @@ impl App {
     pub(crate) fn send(&mut self, message: &Value, now: Instant) {
         #[cfg(test)]
         self.sent.push(message.clone());
+        if self.beside.is_some() {
+            self.outbox.push(message.clone());
+            return;
+        }
         let Some(core) = self.core.as_mut() else {
             self.notify(strings().core_gone.to_string(), now);
             return;
@@ -443,8 +501,12 @@ impl App {
         answered
     }
 
-    fn on_core(&mut self, event: &Value, now: Instant) {
+    pub(crate) fn on_core(&mut self, event: &Value, now: Instant) {
         let russian = strings().russian;
+        // Behind the hub the conversation so far comes as an event.
+        if event.get("type").and_then(Value::as_str) == Some("history") {
+            return self.join_history(event, now);
+        }
         // A side question is not the session's: its events and its result change nothing but its panel.
         if let Some(taken) = self.btw.take(event, russian) {
             if let Some(stop) = taken.send {
@@ -471,13 +533,18 @@ impl App {
                 }
                 Effect::Toast(text, error) => self.toast(text, error, now),
                 Effect::View(title, text) => self.viewer = Some(Viewer::new(title, text)),
+                Effect::Open(session) => self.wish = Some(Wish::Move(session)),
+                Effect::List => self.wish = Some(Wish::List),
             }
         }
         match event.get("type").and_then(Value::as_str) {
             Some("manifest") => {
                 self.mentions = crate::mentions::read(event);
                 self.paths.manifest(event);
-                take_manifest(event);
+                // The command list is the window's, so only its own session fills it.
+                if self.beside.is_none() {
+                    take_manifest(event, self.hub);
+                }
                 self.session.take_live_commands(event);
             }
             Some("turn_end") => {
@@ -502,14 +569,14 @@ impl App {
         if let Some(choice) = ["relaunch", "restart"]
             .iter()
             .find_map(|key| effects.and_then(|e| e.get(*key)).and_then(|r| r.get("switch")).and_then(Value::as_str))
-            .filter(|choice| !choice.is_empty())
+            .filter(|choice| !choice.is_empty() && self.beside.is_none())
         {
-            self.write_switch(format!("space\n\n{choice}"), now);
+            self.write_switch(format!("space\n{}\n{choice}", self.folder_to_name()), now);
         }
     }
 
     /// The next page of the open compaction text, once the person has scrolled near the end of what is here.
-    fn fetch_page(&mut self, now: Instant) {
+    pub(crate) fn fetch_page(&mut self, now: Instant) {
         let Some(viewer) = self.viewer.as_mut() else { return };
         let Some(offset) = viewer.wants_page() else { return };
         let Some(paging) = viewer.paging.as_mut() else { return };
@@ -528,6 +595,21 @@ impl App {
         let id = block.id.clone();
         self.viewer = Some(Viewer::of_compaction(&id));
         self.fetch_page(now);
+    }
+
+    /// The journal the hub sends a window that comes to a session. It stands before whatever this
+    /// window has written meanwhile.
+    fn join_history(&mut self, event: &Value, now: Instant) {
+        let events = event.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
+        let has_more = event.get("has_more").and_then(Value::as_bool) == Some(true);
+        let written = std::mem::take(&mut self.session.items);
+        let turn = (self.session.busy, self.session.busy_since);
+        self.replay(History { events, has_more }, now);
+        if !written.is_empty() {
+            self.session.items.extend(written);
+            (self.session.busy, self.session.busy_since) = turn;
+        }
+        self.scroll = 0;
     }
 
     /// Shows a session's journal: the events go through the same `apply` as live ones.
@@ -555,7 +637,10 @@ impl App {
 
     // ---- input ----
 
-    fn on_event(&mut self, event: Event, now: Instant) {
+    pub(crate) fn on_event(&mut self, event: Event, now: Instant) {
+        if self.screen.is_some() && !matches!(event, Event::FocusGained | Event::FocusLost | Event::Resize(..)) {
+            return self.list_input(event, now);
+        }
         self.apply_event(event, now);
         if let Some(request) = self.paths.wanted(&self.input.text) {
             self.send(&request, now);
@@ -709,7 +794,7 @@ impl App {
             && self.viewer.is_none()
             && self.helpers.is_none()
             && self.session.closed.is_none()
-            && !(!self.session.ready && self.core_error.is_some())
+            && (self.session.ready || self.core_error.is_none())
     }
 
     /// A right click on the input opens its menu at that point; anywhere else it closes it.
@@ -930,6 +1015,8 @@ impl App {
             }
             Hit::Stop => self.stop(now),
             Hit::Bottom => self.scroll = 0,
+            // Only the list of sessions draws these, and it takes its own clicks.
+            Hit::Session(_) | Hit::Back => {}
             Hit::Copy => {
                 self.context = None;
                 self.copy_any(now);
@@ -1013,6 +1100,10 @@ impl App {
         if ctrl && key.code == KeyCode::Char('c') {
             return self.interrupt(now);
         }
+        // There is nothing to the left of an empty input but the other sessions.
+        if self.hub && key.code == KeyCode::Left && key.modifiers.is_empty() && self.left_is_free() {
+            return self.show_list(now);
+        }
         if !self.session.ready {
             return self.starting_key(key, now);
         }
@@ -1038,7 +1129,7 @@ impl App {
             self.pick = 0;
             return;
         }
-        if !ctrl && !alt && (key.code == KeyCode::BackTab || (shift && key.code == KeyCode::Tab)) {
+        if self.beside.is_none() && !ctrl && !alt && (key.code == KeyCode::BackTab || (shift && key.code == KeyCode::Tab)) {
             return self.toggle_background(now);
         }
         if shift && !ctrl && !alt && matches!(key.code, KeyCode::Up | KeyCode::Down) {
@@ -1080,6 +1171,20 @@ impl App {
             // As in OpenCode: ↓ with nowhere to go in the message opens the helpers.
             KeyCode::Down if !(ctrl || alt) && self.input.at_end() => self.toggle_helpers(),
             _ => self.write_key(key, now),
+        }
+    }
+
+    /// Whether ← has nothing else to do here: an empty field, or a dialog with nothing to its left.
+    pub(crate) fn left_is_free(&self) -> bool {
+        if self.viewer.is_some() || self.context.is_some() {
+            return false;
+        }
+        match self.session.asks.front().map(|ask| ask.kind) {
+            Some(AskKind::Choice) => true,
+            // The buttons stand side by side: ← leaves from the first one.
+            Some(AskKind::Confirm) => self.dialog_selected == 0,
+            Some(AskKind::Text | AskKind::Secret) => self.answer.is_empty(),
+            None => self.btw.panel().is_none() && self.helpers.is_none() && self.input.is_empty() && !self.input.shell,
         }
     }
 
@@ -1147,6 +1252,8 @@ impl App {
     fn closed_key(&mut self, key: KeyEvent, now: Instant) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
+            // Beside the list the closed one may have no core to answer a command.
+            KeyCode::Enter if self.beside.is_some() => self.wish = Some(Wish::Move(None)),
             KeyCode::Enter => self.run_slash("new", Vec::new(), now),
             KeyCode::Char('n') if ctrl => self.run_slash("new", Vec::new(), now),
             KeyCode::Char('d') if ctrl => self.quit = true,
@@ -1188,6 +1295,9 @@ impl App {
     /// level shows at once, so quick presses add up; the core's answer confirms or corrects it.
     /// During a turn the request in flight keeps its level, and the next one goes with the new.
     fn step_effort(&mut self, up: bool, now: Instant) {
+        if self.beside.is_some() && !self.session.serves("effort") {
+            return self.toast(strings().list_open_first.to_string(), true, now);
+        }
         if !self.session.takes_now("effort") {
             return self.toast(strings().effort_busy.to_string(), true, now);
         }
@@ -1389,7 +1499,7 @@ impl App {
     }
 
     /// Opens the front question fresh when it changed: the cursor on its current value.
-    fn prepare_dialog(&mut self) {
+    pub(crate) fn prepare_dialog(&mut self) {
         let Some(ask) = self.session.asks.front() else {
             if !self.dialog_id.is_empty() { self.context = None; }
             self.dialog_id.clear();
@@ -1415,7 +1525,7 @@ impl App {
         if ask.id == INTERFACE_REQUEST {
             let chosen = take.then(|| ask.choices.get(self.dialog_selected).map(|c| c.value.clone())).flatten();
             if let Some(chosen) = chosen.filter(|c| c != "space") {
-                self.write_switch(format!("{chosen}\n"), now);
+                self.write_switch(format!("{chosen}\n{}", self.folder_to_name()), now);
             }
             return;
         }
@@ -1440,6 +1550,10 @@ impl App {
         }
         self.input.take();
         self.input.remember(&text);
+        if self.beside.is_some() && !self.sends_from_beside(&text) {
+            self.input.set(&text);
+            return self.toast(strings().list_open_first.to_string(), true, now);
+        }
         if let Some(core) = &self.core {
             core.remember_input(&text);
         }
@@ -1460,6 +1574,11 @@ impl App {
                 return;
             }
             let args: Vec<String> = words.map(str::to_string).collect();
+            // This window's own: the list is in the command list the way a plugin is.
+            if name == "agents" {
+                self.wish = Some(Wish::List);
+                return;
+            }
             // `council`, `best-of`, `/website` and the plugins are turns: their line goes as a request,
             // which shows it as asked.
             let goal = matches!(name.as_str(), "council" | "best-of") || slash::is_goal(&name);
@@ -1474,6 +1593,15 @@ impl App {
         }
         self.send_goal(text, now);
         self.drop_attachments();
+    }
+
+    /// Whether a line can go to a session from beside the list: a message, or a command its core
+    /// serves. What belongs to a window of its own (`/btw`, `/tui`) cannot.
+    fn sends_from_beside(&self, text: &str) -> bool {
+        let Some(command) = text.strip_prefix('/') else { return true };
+        let name = slash::canonical(command.split_whitespace().next().unwrap_or(""));
+        let own = matches!(name.as_str(), "help" | "copy" | "clear" | "quit" | "agents");
+        own || (name != "btw" && (self.session.serves(&name) || slash::is_goal(&name)))
     }
 
     /// A message written while Kvist works: offered to the running turn when the core takes such words.
@@ -1533,6 +1661,11 @@ impl App {
     /// Enter was pressed too early and Esc came in time: the message is in the input again, as if never sent.
     /// Whatever was written after it belongs behind it.
     fn take_message_back(&mut self, event: &Value) {
+        // Behind the hub the words go back to the window that stopped them; the others are told without them.
+        if event.get("text").and_then(Value::as_str) == Some("") {
+            self.last_sent = None;
+            return;
+        }
         let (text, pictures) = self.last_sent.take().unwrap_or_else(|| {
             (event.get("text").and_then(Value::as_str).unwrap_or("").to_string(), Vec::new())
         });
@@ -1557,7 +1690,7 @@ impl App {
         self.scroll = 0;
     }
 
-    fn send_goal(&mut self, text: String, now: Instant) {
+    pub(crate) fn send_goal(&mut self, text: String, now: Instant) {
         let goal = attach::pack(&text, &self.attached_in(&text));
         self.last_sent = Some((text.clone(), self.attached_in(&text).into_iter().cloned().collect()));
         self.session.items.push(Item::User(text));
@@ -1627,7 +1760,7 @@ impl App {
             }
             "tui" => {
                 match args.first() {
-                    Some(chosen) if chosen != "space" => self.write_switch(format!("{chosen}\n"), now),
+                    Some(chosen) if chosen != "space" => self.write_switch(format!("{chosen}\n{}", self.folder_to_name()), now),
                     Some(_) => {}
                     None => self.ask_interface(),
                 }
@@ -1690,6 +1823,122 @@ impl App {
         self.session.asks.push_front(ask);
     }
 
+    /// This window goes to another session, of this folder or another one. The one it leaves
+    /// works on: behind the hub a core is not a window's.
+    pub(crate) fn move_to(&mut self, workspace: PathBuf, session: Option<String>, now: Instant) {
+        self.hand_over_queued();
+        self.close_btw(now);
+        let left = self.here();
+        if !self.input.is_empty() {
+            let draft = Draft { text: std::mem::take(&mut self.input.text), attachments: std::mem::take(&mut self.attachments) };
+            self.drafts.insert(left, draft);
+        }
+        self.core = None;
+        self.reset_for(workspace);
+        if let Some(name) = &session {
+            self.restore_draft(&Key { workspace: self.here().workspace, session: name.clone() });
+        }
+        self.start_core(session);
+    }
+
+    pub(crate) fn restore_draft(&mut self, key: &Key) {
+        if let Some(draft) = self.drafts.remove(key) {
+            self.input.set(&draft.text);
+            self.attachments = draft.attachments;
+        }
+    }
+
+    /// Messages still waiting in this window go to the session being left, whose core holds them until
+    /// its turn ends; one asked back for editing stays with the draft.
+    fn hand_over_queued(&mut self) {
+        let mut going = Vec::new();
+        for waiting in std::mem::take(&mut self.queued) {
+            match waiting.state {
+                WaitState::Recalled => self.back_to_input(&waiting.text),
+                WaitState::Held => going.push(waiting.text),
+                // Nobody would be here to send it again should the turn end without taking it.
+                WaitState::Offered => {
+                    self.send(&json!({"type": "unsteer", "id": waiting.id}), Instant::now());
+                    going.push(waiting.text);
+                }
+            }
+        }
+        if going.is_empty() || self.session.closed.is_some() {
+            return;
+        }
+        let text = going.join("\n\n");
+        let goal = attach::pack(&text, &self.attached_in(&text));
+        self.release_attachments(&text);
+        self.send(&json!({"type": "goal", "text": goal}), Instant::now());
+    }
+
+    /// Forgets everything that belonged to the session on screen.
+    fn reset_for(&mut self, workspace: PathBuf) {
+        self.session = Session::new();
+        self.session.workspace = Some(workspace);
+        self.input = Input::default();
+        self.answer = Input::default();
+        self.core_error = None;
+        self.send_when_ready = false;
+        self.history = None;
+        self.input_history = None;
+        self.rows.clear();
+        self.layout_key = (u64::MAX, 0, 0, 0);
+        self.typewriter = Typewriter::default();
+        self.scroll = 0;
+        self.sidebar_scroll = Default::default();
+        self.dialog_selected = 0;
+        self.dialog_scroll = 0;
+        self.dialog_id.clear();
+        self.pick = 0;
+        self.mentions.clear();
+        self.paths = Default::default();
+        self.viewer = None;
+        self.btw = Btw::default();
+        self.helpers = None;
+        self.stop_at = None;
+        self.reading = false;
+        self.clear_at = None;
+        self.selection = None;
+        self.press = None;
+        self.context = None;
+        self.queued.clear();
+        self.last_sent = None;
+        self.attachments.clear();
+        self.was_busy = false;
+        self.sparks.clear();
+        self.winter.unshade();
+    }
+
+    /// Starts a core for this window's folder on a thread: the screen and the input are there before it is.
+    fn start_core(&mut self, session: Option<String>) {
+        let (sender, starting) = mpsc::channel();
+        let (argv, folder) = (self.argv.clone(), self.session.workspace.clone().unwrap_or_default());
+        std::thread::spawn(move || {
+            // The receiver is gone when the person has moved on again: the core then ends with its handle.
+            let _ = sender.send(Core::spawn(&argv, &folder, session.as_deref()).map_err(|error| error.to_string()));
+        });
+        self.starting = Some(starting);
+    }
+
+    fn serve_wish(&mut self, now: Instant) {
+        match self.wish.take() {
+            Some(Wish::List) => self.show_list(now),
+            Some(Wish::Move(session)) => {
+                let folder = self.session.workspace.clone().unwrap_or_default();
+                self.move_to(folder, session, now);
+            }
+            None => {}
+        }
+    }
+
+    /// The folder the next interface starts in, when the list of sessions can have led this window away from the
+    /// launcher's own; "" leaves that one.
+    fn folder_to_name(&self) -> String {
+        let folder = self.here().workspace;
+        if self.hub && !folder.contains('\n') { folder } else { String::new() }
+    }
+
     fn write_switch(&mut self, contents: String, now: Instant) {
         let Some(path) = std::env::var_os("KVIST_SWITCH_FILE") else {
             return self.notify(strings().needs_launcher.to_string(), now);
@@ -1742,11 +1991,15 @@ fn served_commands(manifest: &Value) -> Vec<(String, String)> {
 }
 
 /// The core names the commands it carries out (`via: "core"`) and the plugins; the list offers those.
-fn take_manifest(manifest: &Value) {
+fn take_manifest(manifest: &Value, lists_sessions: bool) {
     let list = |key: &str| manifest.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
     let field = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_str).unwrap_or("").to_string();
     slash::set_core(&served_commands(manifest));
-    let plugins: Vec<(String, String)> = list("plugin_commands").iter().map(|entry| (field(entry, "name"), field(entry, "description"))).collect();
+    let mut plugins: Vec<(String, String)> = list("plugin_commands").iter().map(|entry| (field(entry, "name"), field(entry, "description"))).collect();
+    // `/agents` is this window's own; the shared list takes it where it takes the plugins.
+    if lists_sessions {
+        plugins.push(("agents".to_string(), strings().list_menu.to_string()));
+    }
     slash::set_plugins(&plugins);
 }
 
@@ -1818,11 +2071,9 @@ pub fn run(workspace: &Path, resume: Option<String>) -> io::Result<u8> {
     let now = Instant::now();
     let mut app = App::new(Palette::from_env(), now);
     app.session.workspace = Some(workspace.to_path_buf());
-    let (sender, starting) = mpsc::channel();    let (core_argv, folder) = (argv.clone(), workspace.to_path_buf());
-    std::thread::spawn(move || {
-        let _ = sender.send(Core::spawn(&core_argv, &folder, resume.as_deref()).map_err(|error| error.to_string()));
-    });
-    app.starting = Some(starting);
+    app.hub = core::has_hub(&argv);
+    app.argv = argv.clone();
+    app.start_core(resume);
 
     term::enter()?;
     mascot::prepare_sixel();
@@ -1836,6 +2087,8 @@ pub fn run(workspace: &Path, resume: Option<String>) -> io::Result<u8> {
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     terminal.clear()?;
     let result = run_loop(&mut app, &mut terminal);
+    // Closing the windows of the hub's sessions; their work goes on there.
+    app.screen = None;
     drop(app.core.take());
     app.winter.forget(&mut out)?;
     if app.pictures { crate::model_icon::forget(&mut out)?; }
@@ -1845,9 +2098,29 @@ pub fn run(workspace: &Path, resume: Option<String>) -> io::Result<u8> {
     // Switching interfaces keeps the terminal busy; only a real exit says goodbye, as every Kvist
     // interface does: the wordmark, "Kvist agent stopped." and the session to come back to.
     if app.exit_code != SWITCH_FRONTEND {
-        crate::farewell::print(&core::session_command_for(&argv), workspace);
+        match app.hub {
+            true => app.say_farewell(),
+            false => crate::farewell::print(&core::session_command_for(&argv), workspace),
+        }
     }
     Ok(app.exit_code)
+}
+
+impl App {
+    /// Behind the hub the session to come back to is this window's, not the folder's last one,
+    /// and one still at work has not stopped.
+    fn say_farewell(&self) {
+        let used = !self.session.items.is_empty() && !self.session.name.is_empty();
+        let columns = crossterm::terminal::size().map(|(columns, _)| columns).unwrap_or(80);
+        let text = crate::farewell::text(used.then_some(self.session.name.as_str()), columns);
+        // The shared farewell says the agent stopped, which it has not when a turn goes on in the hub.
+        let goes_on = match (self.can_stop(), self.session.asks.is_empty()) {
+            (_, false) => "is waiting for you.",
+            (true, true) => "is still working.",
+            (false, true) => "stopped.",
+        };
+        print!("{}", text.replace("stopped.", goes_on));
+    }
 }
 
 /// Ratatui writes the changed cells of the composed frame. Hide the cursor while it
@@ -1870,7 +2143,8 @@ fn run_loop(app: &mut App, terminal: &mut Terminal<CrosstermBackend<io::Stdout>>
     while !app.quit {
         let now = Instant::now();
         app.session.tick(now);
-        let answered = app.poll_core(now);
+        let answered = app.poll_core(now) | app.poll_list(now);
+        app.serve_wish(now);
         app.prepare_dialog();
         if answered || now >= next_frame {
             draw_frame(terminal, app)?;
@@ -1891,6 +2165,7 @@ fn run_loop(app: &mut App, terminal: &mut Terminal<CrosstermBackend<io::Stdout>>
             loop {
                 let event = event::read()?;
                 app.on_event(event, Instant::now());
+                app.serve_wish(Instant::now());
                 app.prepare_dialog();
                 if !event::poll(Duration::ZERO)? {
                     break;
@@ -2942,7 +3217,7 @@ mod tests {
         let (rect, index) = app.block_hits.first().copied().expect("the block is on screen");
         assert_eq!(index, 0);
         app.wheel(rect.x + 2, rect.y, true);
-        let Some(Item::Tool(tool)) = app.session.items.get(0) else { panic!("the call row") };
+        let Some(Item::Tool(tool)) = app.session.items.first() else { panic!("the call row") };
         assert_eq!(tool.stream.as_ref().map(|b| b.up), Some(3));
         assert_eq!(app.scroll, 0, "the conversation did not move");
         app.wheel(0, 0, true);

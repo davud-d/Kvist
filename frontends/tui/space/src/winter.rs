@@ -292,6 +292,11 @@ impl Winter {
         Self::with_native(mode, look, native_supported())
     }
 
+    /// No backdrop of its own: a conversation drawn inside another window's frame.
+    pub fn off() -> Self {
+        Self::with_native(Mode::Off, Look::Basic, false)
+    }
+
     #[cfg(test)]
     fn new(mode: Mode, look: Look) -> Self {
         Self::with_native(mode, look, false)
@@ -482,6 +487,7 @@ impl Winter {
 
     /// Paints the whole backdrop for this frame: the landscape, the stars, or
     /// the switch between them fading through black. `t` is the star field's clock.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_backdrop(
         &mut self,
         buf: &mut Buffer,

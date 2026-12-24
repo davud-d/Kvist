@@ -62,6 +62,10 @@ pub enum Hit {
     Helper(usize),
     /// The footer's count of working helpers.
     Helpers,
+    /// A session in the list, by its place among the list's choices.
+    Session(usize),
+    /// From a conversation that stands alone back to the list.
+    Back,
     /// Out of a helper's session, or close the picker.
     Leave,
 }
@@ -150,8 +154,9 @@ fn home_rows(screen: Rect) -> u16 {
 /// Where everything goes. `home`: nothing was said yet, so there is no side panel and the
 /// input sits in the middle under the logo, as OpenCode's first screen has it. `boxed` is
 /// what the input (or the picker in its place) wants, its frame included.
-pub fn areas(screen: Rect, boxed: u16, home: bool, strip: u16) -> Areas {
-    let sidebar = (!home && screen.width >= 110 && screen.height >= 16)
+/// `panel`: whether the side panel may have a place (beside the list of sessions it has none).
+pub fn areas(screen: Rect, boxed: u16, home: bool, strip: u16, panel: bool) -> Areas {
+    let sidebar = (panel && !home && screen.width >= 110 && screen.height >= 16)
         .then(|| Rect::new(screen.right() - sidebar::WIDTH, screen.y, sidebar::WIDTH, screen.height));
     let main_width = screen.width - sidebar.map_or(0, |s| s.width);
     let main = Rect::new(screen.x, screen.y, main_width, screen.height);
@@ -290,8 +295,19 @@ fn tick(session: &Session, target: Option<usize>, line: &mut Line, now: Instant)
 
 impl App {
     pub fn draw(&mut self, frame: &mut Frame) {
-        let now = Instant::now();
+        if self.screen.is_some() {
+            return self.draw_list_screen(frame);
+        }
         let screen = frame.area();
+        if let Some(position) = self.draw_area(frame.buffer_mut(), screen, Instant::now()) {
+            frame.set_cursor_position(position);
+        }
+    }
+
+    /// The whole interface in `screen`, or, `beside` the list of sessions, a conversation without
+    /// the backdrop and the side panel. Returns where the cursor goes.
+    pub(crate) fn draw_area(&mut self, buf: &mut Buffer, screen: Rect, now: Instant) -> Option<Position> {
+        let beside = self.beside.is_some();
         self.hits.clear();
         self.block_hits.clear();
         self.dialog_area = None;
@@ -300,17 +316,17 @@ impl App {
             self.context = None;
         }
         let palette = self.palette;
-        let home = self.session.items.is_empty();
+        let home = self.session.items.is_empty() && !beside;
         let strip = if self.helpers.is_some() { 0 } else { self.strip_height() };
         // In shell mode the "!" takes the first two cells of the field.
-        let inner = areas(screen, 3, home, strip).input.width.saturating_sub(if self.input.shell { 6 } else { 4 });
+        let inner = areas(screen, 3, home, strip, !beside).input.width.saturating_sub(if self.input.shell { 6 } else { 4 });
         self.input.width = inner;
         let (input_rows, _) = self.input.rows(inner, false);
         let boxed = match &self.helpers {
             Some(picker) => helpers::height(picker.listed(&self.session).len()),
             None => (input_rows.len() as u16).clamp(1, 8) + 2,
         };
-        let mut areas = areas(screen, boxed, home, strip);
+        let mut areas = areas(screen, boxed, home, strip, !beside);
         // A dialog of the running turn comes before the `/btw` panel, which is back once it is answered.
         let aside = self
             .btw
@@ -330,21 +346,23 @@ impl App {
         }
         self.was_busy = self.session.busy;
         self.sparks.retain(|sparks| sparks.alive(now));
-        self.winter.draw_backdrop(frame.buffer_mut(), screen, now, &palette, &mut self.field, t, self.focused);
+        if !beside {
+            self.winter.draw_backdrop(buf, screen, now, &palette, &mut self.field, t, self.focused);
+        }
         if home {
             self.winter.unshade();
             self.chat_area = None;
-            self.welcome(frame.buffer_mut(), areas.chat, t);
+            self.welcome(buf, areas.chat, t);
         } else {
-            self.conversation(frame.buffer_mut(), areas.chat, areas.main, now);
+            self.conversation(buf, areas.chat, areas.main, now);
         }
         if let Some(child) = self.helpers.as_ref().and_then(|h| h.child.as_ref()) {
             let header = Rect::new(areas.chat.x, areas.main.y, areas.chat.width, 1.min(areas.main.height));
-            helpers::draw_header(frame.buffer_mut(), header, child, &self.session, &palette, &mut self.hits);
+            helpers::draw_header(buf, header, child, &self.session, &palette, &mut self.hits);
         }
         self.ring.advance(now);
-        self.status_line(frame.buffer_mut(), areas.status, areas.sidebar.is_none(), now);
-        self.attachment_strip(frame.buffer_mut(), areas.strip);
+        self.status_line(buf, areas.status, areas.sidebar.is_none(), now);
+        self.attachment_strip(buf, areas.strip);
         let cursor = match &self.helpers {
             _ if aside.is_some() => {
                 self.input_area = None;
@@ -352,17 +370,17 @@ impl App {
             }
             Some(picker) => {
                 self.input_area = None;
-                helpers::draw_panel(frame.buffer_mut(), areas.input, picker, &self.session, &palette, &mut self.hits);
+                helpers::draw_panel(buf, areas.input, picker, &self.session, &palette, &mut self.hits);
                 None
             }
             None => {
                 self.input_area = Some(areas.input);
-                self.input_box(frame.buffer_mut(), areas.input, now)
+                self.input_box(buf, areas.input, now)
             }
         };
         match &aside {
-            Some(text) => self.aside_panel(frame.buffer_mut(), areas.input, text),
-            None => self.footer(frame.buffer_mut(), areas.footer, now),
+            Some(text) => self.aside_panel(buf, areas.input, text),
+            None => self.footer(buf, areas.footer, now),
         }
         if let Some(area) = areas.sidebar {
             let panel = Panel {
@@ -372,7 +390,7 @@ impl App {
                 ring: &self.ring,
                 idle_for: now.saturating_duration_since(self.last_key),
             };
-            panel.draw(frame.buffer_mut(), area, &mut self.hits, &mut self.sidebar_scroll);
+            panel.draw(buf, area, &mut self.hits, &mut self.sidebar_scroll);
         } else {
             self.sidebar_scroll = sidebar::Scroll::default();
         }
@@ -382,27 +400,27 @@ impl App {
             self.hits.clear();
             self.block_hits.clear();
             self.input_area = None;
-            cursor = self.dialog(frame.buffer_mut(), areas.main);
+            cursor = self.dialog(buf, areas.main);
         } else if self.viewer.is_some() {
-            self.viewer_overlay(frame.buffer_mut(), areas.main);
+            self.viewer_overlay(buf, areas.main);
             cursor = None;
         } else if aside.is_none() {
-            self.slash_list(frame.buffer_mut(), areas.input, areas.main, areas.home);
+            self.slash_list(buf, areas.input, areas.main, areas.home);
         }
-        self.toasts(frame.buffer_mut(), areas.main, now);
-        self.context_menu(frame.buffer_mut(), screen);
-        self.hover(frame.buffer_mut());
+        self.toasts(buf, areas.main, now);
+        self.context_menu(buf, screen);
+        self.hover(buf);
         for sparks in &self.sparks {
-            sparks.draw(frame.buffer_mut(), now, &palette);
+            sparks.draw(buf, now, &palette);
         }
-        self.winter.show_through(frame.buffer_mut(), palette.black);
-        if let Some(position) = cursor {
-            frame.set_cursor_position(position);
+        if !beside {
+            self.winter.show_through(buf, palette.black);
         }
+        cursor
     }
 
     /// The grey under whatever the pointer is over.
-    fn hover(&self, buf: &mut Buffer) {
+    pub(crate) fn hover(&self, buf: &mut Buffer) {
         let Some((x, y)) = self.mouse else { return };
         // A selection is what the pointer made; the grey would hide it.
         if self.selection.is_some() && self.chat_area.is_some_and(|a| a.contains(Position { x, y })) {
@@ -643,7 +661,8 @@ impl App {
             }
             text.push_str(&format!("{} {}", self.queued.len(), s.queued_count));
         }
-        let hint = s.stop_hint;
+        // Beside the list Esc leads back to it, and stopping has its own key.
+        let hint = if self.beside.is_some() { s.list_stop_hint } else { s.stop_hint };
         let hint_width = hint.width() as u16 + 2;
         // Under an open `/btw` panel Esc closes the panel, so the way to stop is not offered.
         let show_hint = self.btw.panel().is_none() && !self.session.talking && hint_width < area.width && text.width() + usize::from(hint_width) <= usize::from(area.width);
@@ -987,9 +1006,16 @@ impl App {
             put_line(buf, x, y, line, inner as u16);
             y += 1;
         }
-        let keys = match ask.kind {
-            AskKind::Text | AskKind::Secret => s.text_keys,
-            _ => s.dialog_keys,
+        let text = matches!(ask.kind, AskKind::Text | AskKind::Secret);
+        let keys = match self.beside {
+            Some(beside) if !beside.focused => s.key_answer,
+            Some(_) if text => s.beside_text_keys,
+            Some(_) if ask.kind == AskKind::Choice => s.beside_choice_keys,
+            Some(_) => s.beside_confirm_keys,
+            None if text => s.text_keys,
+            // The choices stand under one another, so ← is free to lead to the sessions.
+            None if self.hub && ask.kind == AskKind::Choice => s.listed_choice_keys,
+            None => s.dialog_keys,
         };
         put(buf, x, area.bottom() - 2, keys, inner, Style::default().fg(p.faint));
         self.dialog_area = Some(area);
@@ -1037,7 +1063,7 @@ impl App {
     }
 
     /// The core's notices, top right of the conversation (left of the side panel), newest on top.
-    fn toasts(&mut self, buf: &mut Buffer, main: Rect, now: Instant) {
+    pub(crate) fn toasts(&mut self, buf: &mut Buffer, main: Rect, now: Instant) {
         let p = self.palette;
         let width = main.width.saturating_sub(4).min(44);
         if width < 12 {
@@ -1180,8 +1206,8 @@ mod tests {
 
     #[test]
     fn the_side_panel_appears_on_wide_screens_only() {
-        assert!(areas(Rect::new(0, 0, 160, 50), 3, false, 0).sidebar.is_some());
-        let narrow = areas(Rect::new(0, 0, 80, 25), 3, false, 0);
+        assert!(areas(Rect::new(0, 0, 160, 50), 3, false, 0, true).sidebar.is_some());
+        let narrow = areas(Rect::new(0, 0, 80, 25), 3, false, 0, true);
         assert!(narrow.sidebar.is_none());
         assert!(narrow.chat.bottom() <= narrow.status.y && narrow.status.y < narrow.input.y && narrow.input.bottom() <= narrow.footer.y);
     }
@@ -1198,7 +1224,7 @@ mod tests {
 
     #[test]
     fn the_first_screen_has_no_panel_and_the_input_in_the_middle() {
-        let home = areas(Rect::new(0, 0, 160, 50), 3, true, 0);
+        let home = areas(Rect::new(0, 0, 160, 50), 3, true, 0, true);
         assert!(home.sidebar.is_none());
         assert!(home.input.y > 15 && home.input.bottom() < 35, "{:?}", home.input);
         assert_eq!(home.footer.y, home.input.bottom());

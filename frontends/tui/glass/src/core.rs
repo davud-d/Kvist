@@ -6,10 +6,14 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use serde_json::Value;
+
+/// One log per core: a window that moves to another session starts the next core after leaving the last.
+static NEXT_LOG: AtomicU32 = AtomicU32::new(0);
 
 /// A checkout's interpreter and entry point, for running from the source tree.
 const CHECKOUT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
@@ -77,6 +81,22 @@ pub fn session_command_for(core: &[String]) -> Vec<String> {
     session_command(std::env::var("KVIST_SESSION_CMD").ok().as_deref(), core)
 }
 
+/// Whether this window joins the hub (docs/UI_API.md §8j), which only Space does: the launcher has put the native
+/// gateway in front of a core of this computer, and only it can keep a session in more than one window.
+pub fn has_hub(argv: &[String]) -> bool {
+    cfg!(unix)
+        && env!("CARGO_PKG_NAME") == "kvist-space"
+        && argv.get(1).is_some_and(|argument| argument == "--gateway")
+        && !argv.iter().any(|argument| argument == "--remote" || argument == "--machine")
+        && std::env::var_os("KVIST_HUB").is_none_or(|on| on != "0")
+}
+
+/// What every start of the core in these interfaces is told. `--wake`: they show turns the core starts by itself,
+/// so helpers and background jobs may outlive an answer.
+pub fn core_arguments(workspace: &Path) -> [String; 5] {
+    ["--workspace".into(), workspace.display().to_string(), "--frontend".into(), "stdio-multi".into(), "--wake".into()]
+}
+
 /// Each app launch owns a fresh session; earlier conversations remain in the store. A restart (`--session NAME`)
 /// keeps the person's session instead, and falls back to a fresh one when it is gone.
 fn prepare_session(argv: &[String], workspace: &Path, resume: Option<&str>) -> io::Result<Option<String>> {
@@ -110,17 +130,24 @@ fn check_launch(success: bool, stdout: &str) -> io::Result<()> {
 impl Core {
     pub fn spawn(argv: &[String], workspace: &Path, resume: Option<&str>) -> io::Result<Core> {
         let session_argv = session_command_for(argv);
-        let resumed = prepare_session(&session_argv, workspace, resume)?;
-        let log = std::env::temp_dir().join(format!("kvist-glass-core-{}.log", std::process::id()));
+        let hub = has_hub(argv);
+        // The hub makes or opens the session itself and sends its conversation, so two windows that start at once
+        // never share one by accident.
+        let resumed = if hub { None } else { prepare_session(&session_argv, workspace, resume)? };
+        let suffix = match NEXT_LOG.fetch_add(1, Ordering::Relaxed) {
+            0 => String::new(),
+            count => format!("-{count}"),
+        };
+        let log = std::env::temp_dir().join(format!("kvist-glass-core-{}{suffix}.log", std::process::id()));
         let mut command = Command::new(&argv[0]);
         if env!("CARGO_PKG_NAME") == "kvist-space" {
             command.env("KVIST_SPACE_CLIENT", "1");
         }
+        command.args(&argv[1..]).args(core_arguments(workspace));
+        if hub {
+            command.arg("--agents").args(resume.map(|name| ["--open-session", name]).into_iter().flatten());
+        }
         let mut child = command
-            .args(&argv[1..])
-            // `--wake`: this interface shows turns the core starts by itself, so
-            // helpers and background jobs may outlive an answer.
-            .args(["--workspace", &workspace.display().to_string(), "--frontend", "stdio-multi", "--wake"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(File::create(&log)?)
@@ -344,6 +371,17 @@ mod tests {
         assert!(command(Some("kvist-core")).is_err());
         let default = command(None).unwrap();
         assert!(default[0].ends_with(".venv/bin/python") && default[1].ends_with("kernel/__main__.py"));
+    }
+
+    #[test]
+    fn only_space_behind_the_native_gateway_joins_the_hub() {
+        let argv = |items: &[&str]| items.iter().map(|item| item.to_string()).collect::<Vec<_>>();
+        assert!(!has_hub(&argv(&["python", "kernel/__main__.py"])));
+        assert!(!has_hub(&argv(&["kvist-session", "--gateway", "--core-cmd", "[]", "--remote", "host"])));
+        if std::env::var_os("KVIST_HUB").is_none() {
+            let expected = cfg!(unix) && env!("CARGO_PKG_NAME") == "kvist-space";
+            assert_eq!(has_hub(&argv(&["kvist-session", "--gateway", "--core-cmd", "[]"])), expected);
+        }
     }
 
     #[test]
