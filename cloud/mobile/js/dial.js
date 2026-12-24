@@ -93,11 +93,8 @@ export function dial({ compact = false } = {}) {
     choose(Math.min(LAST, Math.max(0, index + step)), true);
   });
   show(index, level);
-  const words = {
-    off: t("effort off"), offLead: t("effort off lead"), offCosts: [t("effort off cost 1"), t("effort off cost 2"), t("effort off cost 3")],
-    turnOff: t("effort turn off"), turnOn: t("effort turn on"), back: t("effort back"), persistent: t("effort persistent name"),
-    on: t("effort persistent on"), note: t("effort persistent note"),
-  };
+  const words = { off: t("effort off"), offLead: t("effort off lead"), offCosts: t("effort off costs"), back: t("effort back"),
+    persistent: t("effort persistent name"), note: t("effort persistent note") };
   const line = compact ? h("div", { class: "dial-line" }, h("span", {}, t("effort")), word) : word;
   ends = effortEnds({ line, track, words, level, pick: (to) => {
     show(stopOf(to), to);

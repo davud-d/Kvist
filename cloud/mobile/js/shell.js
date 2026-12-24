@@ -160,7 +160,7 @@ export function startShell(root, { go, onAuth }) {
     return fill(chips, h("button", { class: "chip small", type: "button", "aria-haspopup": "dialog", onclick: openModelMenu,
       aria: { label: [`${t("model")}, ${pickedLabel()}`, key?.set ? `${t("effort")}, ${effortWord(effortOf())}` : ""].filter(Boolean).join("; ") } },
       key?.set ? providerMark(markOf(vendor ?? ""), pickedLabel(), 16) : null,
-      h("span", { class: "model-label" }, pickedLabel()), key?.set ? h("span", { class: "chip-level" }, effortWord(effortOf())) : null, icon("chevron-down", 14)));
+      h("span", { class: "model-label" }, pickedLabel()), key?.set ? h("span", { class: `chip-level level-${effortOf()}` }, effortWord(effortOf())) : null, icon("chevron-down", 14)));
   }
 
   function paintBanner() {

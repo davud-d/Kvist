@@ -87,7 +87,7 @@ export function runPicks(composer, menus) {
     shown = shape;
     pick.setAttribute("aria-label", [t("model"), pickedLabel(), level && `${t("effort")}: ${level}`].filter(Boolean).join(", "));
     fill(pick, key?.set ? providerMark(markOf(vendor), pickedLabel()) : icon("plus", 16), h("span", {}, pickedLabel()),
-      level ? h("span", { class: "pick-level" }, level) : null, icon("chev", 14));
+      level ? h("span", { class: `pick-level level-${effortNow()}` }, level) : null, icon("chev", 14));
   };
   redraw();
   return { button: pick, redraw, openModel: () => !menus.isOpen(pick) && open() };

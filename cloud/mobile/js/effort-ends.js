@@ -1,13 +1,14 @@
-// The two ends of the effort dial. Beside the thumb, at the lowest level, an arrow leads one step further left: "Turn off", with
-// what that costs. At the highest, an arrow leads right: Persistent Mode, whose button is a picture of somebody at a laptop
-// while evenings, nights, days and weeks go by behind the window; switched on, the sky lights up.
+// What hides past the two ends of the effort track. At Max a bracket appears to the right of the track: pressed, it slides the
+// track along and a small round button comes out from behind its end, somebody at a laptop while days and nights go by. That is
+// Persistent Mode; switched on, the button and the whole track light up. At Low the same bracket on the left brings out "Turn
+// off", which says what that costs. Nothing opens over anything: it is one strip, moved.
 //
 // Plain DOM, no imports: the same file is cloud/mobile/js/effort-ends.js and cloud/workspace/js/effort-ends.js, and its styles
 // css/effort-ends.css (a test keeps both equal).
 
 export const OFF = "false";
 export const PERSISTENT = "persistent";
-/** What the track itself has stops for; the ends live behind the arrows. */
+/** What the track itself has stops for; the ends live past it. */
 export const STOPS = ["low", "medium", "high", "xhigh", "max"];
 
 /** The stop the thumb stands at for any level: an end is shown at the edge nearest to it. */
@@ -17,81 +18,61 @@ function el(tag, className, ...children) {
   const node = document.createElement(tag);
   node.className = className;
   if (tag === "button") node.type = "button";
-  node.append(...children.filter((child) => child !== null));
+  node.append(...children);
   return node;
 }
 
-function arrow(className, label, onclick) {
-  const button = el("button", `ef-arrow ${className}`);
-  button.setAttribute("aria-label", label);
-  button.title = label;
-  button.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>';
-  button.addEventListener("click", onclick);
-  return button;
+function button(className, label, picture, onclick) {
+  const node = el("button", className);
+  node.setAttribute("aria-label", label);
+  node.title = label;
+  node.innerHTML = picture;
+  node.addEventListener("click", onclick);
+  return node;
 }
 
-const STARS = [[18, 16], [44, 30], [70, 12], [97, 26], [168, 14], [196, 32], [222, 12], [246, 27]];
-const WEEK = Array.from({ length: 7 }, (_, day) => `<circle class="pm-day" style="--day:${day}" cx="${112 + day * 8}" cy="9" r="1.7"/>`).join("");
+const BRACKET = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>';
+const POWER = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 3.5v8"/><path d="M7 6.6a7.5 7.5 0 1 0 10 0"/></svg>';
 
-/** The room at night, in the evening and by day: three skies over each other, the sun and the moon on one wheel. */
-function scene() {
-  const node = el("span", "pm-scene");
-  node.setAttribute("aria-hidden", "true");
-  node.innerHTML = `<i class="pm-sky night"></i><i class="pm-sky dusk"></i><i class="pm-sky day"></i><i class="pm-glow"></i>
-<svg viewBox="0 0 272 112" preserveAspectRatio="xMidYMax slice">
-  <g class="pm-stars">${STARS.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1"/>`).join("")}</g>
-  <g class="pm-wheel"><circle class="pm-sun" cx="136" cy="26" r="9"/><path class="pm-moon" d="M139 205a9 9 0 1 0 6 14 7.4 7.4 0 0 1-6-14z"/></g>
-  <g class="pm-week">${WEEK}</g>
+// Three skies over each other, the sun and the moon on one wheel, and somebody who goes on typing.
+const SCENE = `<i class="pm-sky night"></i><i class="pm-sky dusk"></i><i class="pm-sky day"></i><i class="pm-glow"></i>
+<svg viewBox="84 8 104 104" aria-hidden="true">
+  <g class="pm-stars"><circle cx="101" cy="38" r="1.8"/><circle cx="122" cy="22" r="1.5"/><circle cx="152" cy="30" r="1.8"/><circle cx="171" cy="46" r="1.5"/></g>
+  <g class="pm-wheel"><circle class="pm-sun" cx="136" cy="25" r="9"/><path class="pm-moon" d="M139 205a9 9 0 1 0 6 14 7.4 7.4 0 0 1-6-14z"/></g>
   <path class="pm-light" d="M172 62 124 46v34l44 10z"/>
   <g class="pm-room">
-    <path d="M0 97h272v15H0z"/>
-    <path d="M92 62c-3-1-6 1-6 4l3 33h6l-1-34z"/>
+    <path d="M80 97h112v20H80z"/>
     <path d="M98 98c-4-15-1-31 13-34 11-2 17 5 17 15l1 19z"/>
-    <circle cx="117" cy="51" r="9.5"/>
-    <path d="M107 50c-1-9 6-13 12-12 6 0 9 4 8 8-6-1-9 1-10 5-3-1-5 1-4 5-3 0-6-3-6-6z"/>
-    <path d="M143 93h32v4h-32z"/><path d="m172 94 9-33 4 1-8 32z"/>
-    <path class="pm-arm" d="M113 71l13 16 22 3" fill="none" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M206 97v-9h10v9z"/><path d="M216 90h2.5a2 2 0 0 1 0 5H216" fill="none" stroke-width="1.6"/>
+    <circle cx="117" cy="51" r="10.5"/>
+    <path d="M143 92h33v5h-33z"/><path d="m171 94 9-34 5 1-8 33z"/>
+    <path class="pm-arm" d="M113 71l13 16 22 3" fill="none" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>`;
-  return node;
-}
 
 /**
- * The dial with its ends. `words`: {off, offLead, offCosts: [..], turnOff, turnOn, back, on, note} plus `persistent`;
- * `pick(level)` saves a level. Returns {node, sync(level)}: `sync` shows the level the account has now.
+ * The dial with its ends. `words`: {off, offLead, offCosts, back, persistent, note}; `pick(level)` saves a level.
+ * Returns {node, sync(level)}: `sync` shows the level the track or the account has now.
  */
 export function effortEnds({ line, track, words, level, pick }) {
   let now = level;
-  // Always the track first: the models stand over it, and the arrow beside the thumb leads back to an end that is on.
-  let page = "main";
-  // Where turning an end off goes back to: the level before it, or the stop beside it.
+  // An end that is on is in sight from the start: it is what the track shows.
+  let side = level === OFF ? "left" : level === PERSISTENT ? "right" : "";
+  let held = false;
+  // Where pressing an end again goes back to.
   let before = STOPS.includes(level) ? level : level === OFF ? "low" : "max";
 
-  const left = arrow("left", words.off, () => turn("off"));
-  const right = arrow("right", words.persistent, () => turn("forever"));
-  const main = el("div", "ef-page", line, el("div", "ef-row", left, track, right));
+  const off = button("ef-end ef-off", words.off, POWER, () => choose(now === OFF ? before : OFF));
+  const persistent = button("ef-end pm", words.persistent, SCENE, () => choose(now === PERSISTENT ? before : PERSISTENT));
+  const left = button("ef-arrow left", "", BRACKET, () => slide(side === "right" ? "" : "left"));
+  const right = button("ef-arrow right", "", BRACKET, () => slide(side === "left" ? "" : "right"));
+  const note = el("p", "ef-note");
+  note.setAttribute("aria-live", "polite");
+  const node = el("div", "ef", line, el("div", "ef-row", left, el("div", "ef-view", el("div", "ef-strip", off, track, persistent)), right), note);
 
-  const press = el("button", "ef-switch");
-  const costs = el("ul", "ef-costs", ...words.offCosts.map((text) => el("li", "", text)));
-  const offBack = arrow("right there", words.back, () => turn("main"));
-  const off = el("div", "ef-page ef-off", el("div", "ef-head", el("strong", "", words.off), offBack), el("p", "ef-lead", words.offLead), costs, press);
-
-  const state = el("span", "pm-state");
-  const persistent = el("button", "pm", scene());
-  persistent.setAttribute("aria-label", words.persistent);
-  const foreverBack = arrow("left there", words.back, () => turn("main"));
-  const forever = el("div", "ef-page ef-forever", el("div", "ef-head", foreverBack, el("strong", "", words.persistent), state), persistent, el("p", "ef-lead", words.note));
-
-  const node = el("div", "ef", main, off, forever);
-
-  function turn(to) {
-    const from = page;
-    page = to;
+  function slide(to) {
+    side = to;
     paint();
-    const shown = to === "off" ? off : to === "forever" ? forever : main;
-    shown.dataset.from = to === "forever" || (to === "main" && from === "off") ? "right" : "left";
-    (to === "off" ? press : to === "forever" ? persistent : track).focus({ preventScroll: true });
+    (to === "left" ? off : to === "right" ? persistent : track).focus({ preventScroll: true });
   }
 
   function choose(next) {
@@ -100,26 +81,42 @@ export function effortEnds({ line, track, words, level, pick }) {
     paint();
     pick(next);
   }
-  press.addEventListener("click", () => choose(now === OFF ? before : OFF));
-  persistent.addEventListener("click", () => choose(now === PERSISTENT ? before : PERSISTENT));
+
+  function show(arrow, shown, label) {
+    arrow.classList.toggle("shown", shown);
+    arrow.inert = !shown;
+    arrow.title = label;
+    arrow.setAttribute("aria-label", label);
+  }
 
   function paint() {
-    node.dataset.page = page;
-    main.hidden = page !== "main";
-    off.hidden = page !== "off";
-    forever.hidden = page !== "forever";
-    left.classList.toggle("shown", stopOf(now) === 0);
-    right.classList.toggle("shown", stopOf(now) === STOPS.length - 1);
-    left.inert = stopOf(now) !== 0;
-    right.inert = stopOf(now) !== STOPS.length - 1;
-    off.classList.toggle("on", now === OFF);
-    press.textContent = now === OFF ? words.turnOn : words.turnOff;
+    node.dataset.side = side;
+    node.dataset.on = now === OFF ? "off" : now === PERSISTENT ? "persistent" : "";
+    // A bracket stands where there is something further on: past the end, or back on the track.
+    show(left, side === "right" || (!side && stopOf(now) === 0), side ? words.back : words.off);
+    show(right, side === "left" || (!side && stopOf(now) === STOPS.length - 1), side ? words.back : words.persistent);
+    off.inert = side !== "left";
+    persistent.inert = side !== "right";
+    off.setAttribute("aria-pressed", String(now === OFF));
     persistent.setAttribute("aria-pressed", String(now === PERSISTENT));
-    state.textContent = now === PERSISTENT ? words.on : "";
+    note.hidden = !side;
+    const text = side === "left" ? [words.off, now === OFF ? words.offCosts : words.offLead] : [words.persistent, words.note];
+    if (side) note.replaceChildren(el("b", "", `${text[0]}. `), text[1]);
   }
+  track.addEventListener("pointerdown", () => (held = true), true);
+  for (const end of ["pointerup", "pointercancel"]) track.addEventListener(end, () => {
+    held = false;
+    if (!STOPS.includes(now)) return;
+    side = "";
+    paint();
+  });
   paint();
   return { node, sync: (next) => {
-    if (STOPS.includes(next)) before = next;
+    if (STOPS.includes(next)) {
+      before = next;
+      // The track was used: it comes back to its place, but never from under the finger that is on it.
+      if (!held) side = "";
+    }
     now = next;
     paint();
   } };

@@ -104,11 +104,8 @@ export function effortDial({ compact = false } = {}) {
   });
 
   show(index, false, level);
-  const words = {
-    off: t("effort off"), offLead: t("effort off lead"), offCosts: [t("effort off cost 1"), t("effort off cost 2"), t("effort off cost 3")],
-    turnOff: t("effort turn off"), turnOn: t("effort turn on"), back: t("effort back"), persistent: t("effort persistent name"),
-    on: t("effort persistent on"), note: t("effort persistent note"),
-  };
+  const words = { off: t("effort off"), offLead: t("effort off lead"), offCosts: t("effort off costs"), back: t("effort back"),
+    persistent: t("effort persistent name"), note: t("effort persistent note") };
   const head = compact ? h("div", { class: "effort-line", title: t("effort note") }, h("span", {}, t("effort")), word)
     : h("div", { class: "effort-head" }, h("span", { class: "effort-gauge" }, icon("gauge", 16)), word, reset);
   ends = effortEnds({ line: head, track, words, level, pick: (to) => {
