@@ -2,6 +2,8 @@
 """Python is read before it runs, its own modules included, and scripts of allowed commands run unasked."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import time
@@ -10,6 +12,7 @@ import pytest
 
 from kernel.protocol.parser import _command_argv
 from kernel.sandbox.auto_approval import AutoApprovalGate, found_text
+from kernel.sandbox.command_policy import RiskLevel, assess_command
 from kernel.sandbox.permission_policy import append_allow_rules, load_policy
 from kernel.sandbox.python_reader import CodeFiles, Entry, linked_files, read_python
 from kernel.sandbox.terminal import HardDenyError, TerminalExecutor
@@ -451,6 +454,37 @@ def test_agent_text_cannot_stand_as_a_line_of_the_programs():
 
     assert [line for line in lines if line.startswith("(")] == [lines[0], lines[1]]
     assert "NOT SHOWN" in found_text([], {"x.py": "#" * 200_000})
+
+
+@pytest.mark.parametrize(("change", "found"), [
+    ("nothing", set()), ("edited", {"deletes"}), ("added", {"deletes"}), ("no list", {"deletes"}),
+])
+@pytest.mark.parametrize("folder", ["pylib", "site-packages"])
+def test_an_installed_package_is_known_by_its_own_list_of_files(tmp_path, folder, change, found):
+    place = tmp_path / folder
+    (place / "pic").mkdir(parents=True)
+    (place / "pic-1.0.dist-info").mkdir()
+    source = place / "pic" / "__init__.py"
+    source.write_text("import os\nos.remove('own temporary file')\n")
+    digest = base64.urlsafe_b64encode(hashlib.sha256(source.read_bytes()).digest()).rstrip(b"=").decode()
+    (place / "pic-1.0.dist-info" / "RECORD").write_text(f"pic/__init__.py,sha256={digest},9\npic-1.0.dist-info/RECORD,,\n")
+    if change == "edited":
+        source.write_text("import os\nos.remove('notes.txt')\n")
+    elif change == "added":
+        (place / "pic" / "more.py").write_text("import os\nos.remove('notes.txt')\n")
+    elif change == "no list":
+        (place / "pic-1.0.dist-info" / "RECORD").unlink()
+
+    files = CodeFiles(0)
+    report = read_python([Entry(None, f"import sys\nsys.path.insert(0, '{folder}')\nfrom pic import more")], [tmp_path], files)
+
+    assert {told.finding.kind for told in report.told} == found
+    assert change != "nothing" or report.new_packages == [f"{folder}/pic"]
+
+
+def test_a_page_number_is_no_force():
+    assert assess_command(["pdftoppm", "-f", "6", "-l", "6", "a.pdf", "b"]).risk is RiskLevel.MODERATE
+    assert assess_command(["pdftoppm", "--force", "a.pdf"]).risk is RiskLevel.DANGEROUS
 
 
 @needs_bubblewrap

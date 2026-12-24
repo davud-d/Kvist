@@ -230,6 +230,11 @@ _DANGEROUS_FLAGS: frozenset[str] = frozenset({
     "--recursive", "-rf", "-fr",
 })
 
+# Programs whose "-f" is a page, a field or a file, never --force.
+_F_IS_NOT_FORCE: frozenset[str] = frozenset({
+    "pdftoppm", "pdftocairo", "pdftotext", "pdftohtml", "pdfimages", "pdfinfo", "pdffonts", "pdfseparate", "cut",
+})
+
 # ── DevOps: risk downgrades for specific commands ──────────────
 
 _DEVOPS_DOWNGRADES: dict[str, dict[str, RiskLevel]] = {
@@ -587,7 +592,9 @@ def assess_command(command: list[str], role: str = "coder") -> CommandAssessment
         risk = RiskLevel.DANGEROUS
 
     # Check for dangerous flags (raises risk)
-    has_dangerous_flag = any(arg in _DANGEROUS_FLAGS for arg in command[1:])
+    has_dangerous_flag = any(
+        arg in _DANGEROUS_FLAGS and not (arg == "-f" and executable in _F_IS_NOT_FORCE) for arg in command[1:]
+    )
     if has_dangerous_flag and risk != RiskLevel.DANGEROUS:
         risk = RiskLevel.DANGEROUS
 

@@ -11,8 +11,11 @@ over. This is advice for the question, not a boundary: installed packages are no
 from __future__ import annotations
 
 import ast
+import base64
 import builtins
+import csv
 import functools
+import hashlib
 import os
 import re
 import stat
@@ -29,6 +32,11 @@ MOVES = "moves"
 STARTS = "starts"
 HIDDEN = "hidden"
 WRITES = "writes"
+# How a hidden finding begins when any new file may be what the program loads.
+UNNAMED_CODE = (
+    "an import", "sys.path", "exec", "eval", "compile", "runpy", "importlib", "sys.meta_path", "sys.path_hooks",
+    "it imports from",
+)
 
 # How many files are read in full, and how many are only looked through for their imports.
 MAX_FILES = 100
@@ -123,7 +131,8 @@ _MAX_TEXT = 20_000
 _MAX_ROOTS = 50
 _MAX_NAME_STEPS = 6
 # Installed software: the sandbox confines it, and nobody can judge all of it before each run.
-_INSTALLED = frozenset({"site-packages", "dist-packages", "node_modules"})
+_PACKAGE_FOLDERS = frozenset({"site-packages", "dist-packages"})
+_MAX_PACKAGE_DEPTH = 12
 _SYSTEM = ("/usr/", "/lib/", "/lib64/", "/opt/")
 
 
@@ -138,6 +147,10 @@ class CodeFiles:
         self._fresh: dict[Path, bool] = {}
         # For each __pycache__, its files by the module they were compiled from.
         self._compiled: dict[Path, dict[str, list[str]]] = {}
+        # For each folder, the files its installed packages list, with the hash each had when it was installed.
+        self._listed: dict[Path, dict[str, str]] = {}
+        # Packages installed in this session that a program uses: nobody here has read them.
+        self.new_packages: set[str] = set()
 
     def names(self, folder: Path) -> frozenset[str]:
         if folder not in self._names:
@@ -145,7 +158,7 @@ class CodeFiles:
         return self._names[folder]
 
     def _list(self, folder: Path) -> Iterator[str]:
-        if f"{folder}/".startswith(_SYSTEM) or _INSTALLED.intersection(folder.parts):
+        if f"{folder}/".startswith(_SYSTEM) or "node_modules" in folder.parts:
             return
         for path in self._written:
             if path.is_relative_to(folder) and path != folder:
@@ -154,6 +167,42 @@ class CodeFiles:
             yield from os.listdir(folder)
         except (OSError, ValueError):
             return  # no such folder, or no name for one: nothing is imported from it
+
+    def is_installed(self, path: Path) -> bool:
+        """A file of an installed package, as it was installed: ``pip install --target lib`` puts them in any folder.
+
+        The folder's name proves nothing, so a new file has to be in a package's own list with the same content.
+        """
+        if path in self._written or self.has_planted_bytecode(path):
+            return False
+        if _PACKAGE_FOLDERS.intersection(path.parts) and not self.is_changed(path):
+            return True
+        for folder in list(path.parents)[:_MAX_PACKAGE_DEPTH]:
+            listed = self._packages(folder).get(path.relative_to(folder).as_posix())
+            if listed is None:
+                continue
+            try:
+                digest = base64.urlsafe_b64encode(hashlib.sha256(path.read_bytes()).digest()).rstrip(b"=").decode()
+            except OSError:
+                return False
+            if digest == listed and self.is_changed(path):
+                self.new_packages.add(f"{folder.name}/{path.relative_to(folder).parts[0]}")
+            return digest == listed
+        return False
+
+    def _packages(self, folder: Path) -> dict[str, str]:
+        if folder not in self._listed:
+            self._listed[folder] = found = {}
+            for name in self.names(folder):
+                if not name.endswith(".dist-info"):
+                    continue
+                try:
+                    with open(folder / name / "RECORD", encoding="utf-8", newline="") as file:
+                        rows = [row for row in csv.reader(file) if len(row) > 1 and row[1].startswith("sha256=")]
+                except (OSError, ValueError, csv.Error):
+                    continue
+                found.update({row[0]: row[1].removeprefix("sha256=") for row in rows})
+        return self._listed[folder]
 
     def texts(self, path: Path) -> tuple[str, ...] | None:
         """Every text the file may hold when it is read; None when that cannot be told."""
@@ -272,6 +321,7 @@ class PythonReport:
     texts: dict[Path, str] = field(default_factory=dict)
     # New files an older program names in its text and may start.
     named: list[Path] = field(default_factory=list)
+    new_packages: list[str] = field(default_factory=list)
     # Fresh files are always read; True when some older ones were left out.
     partly: bool = False
 
@@ -349,7 +399,8 @@ def _files_of(
         return []
     places = [importer.parents[min(dots, len(importer.parents)) - 1]] if dots and importer is not None else roots
     parts = [part for part in module.split(".") if part]
-    return next((found for place in places if (found := _walk_package(place, parts, names, files))), [])
+    found = next((found for place in places if (found := _walk_package(place, parts, names, files))), [])
+    return [file for file in found if not files.is_installed(file)]
 
 
 def _walk_package(place: Path, parts: list[str], names: tuple[str, ...], files: CodeFiles) -> list[Path]:
@@ -419,6 +470,7 @@ class _Program:
                 break
             follow(self._take(Entry((fresh or older).pop(0)), is_entry=False))
         self._report.files = sorted(seen)
+        self._report.new_packages = sorted(self._files.new_packages)
         self._reach()
         return self._report
 

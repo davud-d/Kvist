@@ -21,6 +21,7 @@ from kernel.sandbox.python_reader import (
     HIDDEN,
     MOVES,
     STARTS,
+    UNNAMED_CODE,
     WRITES,
     CodeFiles,
     Entry,
@@ -54,7 +55,7 @@ _LOADING = re.compile(
     r"|SourceFileLoader)\s{0,20}\(|\bsys\.path\b"
 )
 _MAX_SHOWN = 120
-_MAX_NAMED = 5
+_MAX_NAMED = 3
 _MAX_LOOKED_AT = 5000
 _SKIPPED_FOLDERS = frozenset({"node_modules", "__pycache__", "site-packages", "venv", "env", "build", "dist", "target"})
 
@@ -102,10 +103,11 @@ class PythonEffectsMixin:
                     # What it consists of is still bound to the answer, and a new file it names may be one it starts.
                     yield item, folder, self._older_program(linked, folder, files), False
                     continue
-                if not any(entry.path is None for entry in entries) and _loads_unnamed(linked, files):
-                    entries += self._fresh_code(folder, files)
             try:
                 report = read_python(entries, roots, files, everything_runs=tests, folder=folder)
+                if not tests and any(entry.path for entry in entries) and _hides_what_it_loads(report):
+                    more = [*entries, *self._fresh_code(folder, files)]
+                    report = read_python(more, roots, files, folder=folder)
             except (OSError, RecursionError, ValueError) as error:
                 report = PythonReport(told=[Told(Finding(HIDDEN, f"the code cannot be read ({error})", 0), None, True)])
             report.told += hidden
@@ -164,7 +166,7 @@ class PythonEffectsMixin:
                     continue
                 looked_at += 1
                 path = Path(place, name)
-                if files.is_changed(path):
+                if files.is_changed(path) and not files.is_installed(path):
                     found.append(Entry(path))
             if looked_at > _MAX_LOOKED_AT:
                 break
@@ -217,6 +219,12 @@ class PythonEffectsMixin:
             if older:
                 named = ", ".join(sorted(older)[:_MAX_NAMED])
                 notes.append(f"older code it uses can delete files: {named} / старый код, который он использует, умеет удалять файлы: {named}")
+            if report.new_packages:
+                named = ", ".join(report.new_packages)
+                notes.append(
+                    f"it uses packages installed in this session, their code was not read: {named} / "
+                    f"использует пакеты, установленные в этой сессии, их код не прочитан: {named}"
+                )
             if report.partly:
                 notes.append("only a part of the older code was read / старый код прочитан не весь")
         return effects
@@ -269,6 +277,11 @@ def _handed_on(module: str, rest: list[str], folder: Path, files: CodeFiles) -> 
 def _loads_unnamed(linked: list[Path], files: CodeFiles) -> bool:
     """Whether a program loads code its import lines do not name, so any new file may be part of it."""
     return any(_LOADING.search(text) for path in linked for text in files.texts(path) or ())
+
+
+def _hides_what_it_loads(report: PythonReport) -> bool:
+    """Whether a file it runs or a folder it imports from is known only at run time."""
+    return any(told.finding.kind == HIDDEN and told.finding.what.startswith(UNNAMED_CODE) for told in report.told)
 
 
 def _import_folders(plan: ScriptPlan, folder: Path) -> list[Path] | None:
