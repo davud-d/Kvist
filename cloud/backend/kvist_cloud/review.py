@@ -75,7 +75,7 @@ def review_login(request: Request, background: BackgroundTasks, t: str = "",
     billing.admin_grant_plan(db, user.id, REVIEW_PLAN, REVIEW_PLAN_DAYS, utcnow())
     db.commit()
     background.add_task(machines.ensure_machine_for, request.app, user.id)
-    response = RedirectResponse("/dashboard", status_code=302)
+    response = RedirectResponse("/workspace/", status_code=302)
     set_session(response, settings, user)
     return response
 

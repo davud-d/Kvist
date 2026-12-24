@@ -10,8 +10,8 @@ const locale = (name) => JSON.parse(readFileSync(new URL(`../src/i18n/${name}.js
 test("the pricing header has a way back into the account in both locales", () => {
   for (const [name, label] of [["ru", "Войти"], ["en", "Sign in"]]) {
     const html = renderPricing(locale(name), { plans: [] }, "");
-    assert.ok(html.includes(`<a class="chip" href="/auth/choose?next=/dashboard">${label}</a>`));
-    assert.ok(html.includes('<a class="chip" href="/dashboard">'));
+    assert.ok(html.includes(`<a class="chip" href="/auth/choose?next=/workspace/">${label}</a>`));
+    assert.ok(html.includes('<a class="chip" href="/workspace/">'));
   }
 });
 

@@ -67,7 +67,7 @@ export async function taskScreen(root, { params, navigate }) {
 
   replace(root,
     h("div.taskbar", {}, h("div.stack", {},
-      h("div.spread", {}, h("a.small", { href: "/dashboard", "data-link": "" }, `← ${t("task.back")}`), pill),
+      h("div.spread", {}, h("a.small", { href: "/workspace/" }, `← ${t("accountNav.back")}`), pill),
       meter, controls)),
     h("section.stack", { style: "margin-top:16px" },
       h("div", {}, h("p.section-title", {}, t("task.goal")), goal,

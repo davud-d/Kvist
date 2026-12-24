@@ -18,7 +18,7 @@ def test_link_signs_into_a_test_account_on_the_start_plan(client_factory):
     client = client_factory()
     link = review.make_link(client.app.state.settings, 2)
     response = client.get(path_of(link), follow_redirects=False)
-    assert response.status_code == 302 and response.headers["location"] == "/dashboard"
+    assert response.status_code == 302 and response.headers["location"] == "/workspace/"
     me = client.get("/api/me").json()
     assert (me["login"], me["terms_accepted"], me["is_admin"]) == (review.REVIEW_LOGIN, False, False)
     # Like any new account: the two boxes first, then the plan is there.

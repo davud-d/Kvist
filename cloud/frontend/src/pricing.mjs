@@ -83,7 +83,7 @@ export function renderPricing(t, catalog, styles) {
 <input class="cur-box" type="checkbox" id="cur"${t.lang === "ru" ? " checked" : ""} aria-label="${esc(p.curSwitch)}">
 <header class="top"><div class="wrap top-row">
 <a class="mark" href="/"><span class="dot" aria-hidden="true"></span>${esc(t.common.brand)}<span class="sub">${esc(t.common.cloud)}</span></a>
-<nav class="nav"><!--guest--><a class="chip" href="/auth/choose?next=/dashboard">${esc(p.signIn)}</a><!--/guest--><!--member--><a class="chip" href="/dashboard">${esc(p.signedIn)}</a><!--/member--><label class="chip cur-switch" for="cur" title="${esc(p.curSwitch)}"><span class="usd">$</span><span class="rub">₽</span> ⇄</label> <a class="chip" href="/?lang=${other}" hreflang="${other}" lang="${other}" aria-label="${esc(t.common.otherLangName)}">${esc(t.common.otherLang)}</a></nav>
+<nav class="nav"><!--guest--><a class="chip" href="/auth/choose?next=/workspace/">${esc(p.signIn)}</a><!--/guest--><!--member--><a class="chip" href="/workspace/">${esc(p.signedIn)}</a><!--/member--><label class="chip cur-switch" for="cur" title="${esc(p.curSwitch)}"><span class="usd">$</span><span class="rub">₽</span> ⇄</label> <a class="chip" href="/?lang=${other}" hreflang="${other}" lang="${other}" aria-label="${esc(t.common.otherLangName)}">${esc(t.common.otherLang)}</a></nav>
 </div></header>
 <main class="wrap" id="main">
 <section class="hero">

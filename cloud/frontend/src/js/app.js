@@ -31,12 +31,13 @@ export function navigate(path, { replace: swap = false } = {}) {
 function header(active, funnel) {
   // Inside the funnel there is one way forward; the app's navigation would only be a way out.
   const items = state.me && !funnel
-    ? [["/dashboard", "nav.dashboard"], ["/workspace/", "nav.pixel"], ["/settings", "nav.settings"],
+    ? [["/workspace/", "nav.pixel"], ["/dashboard", "nav.dashboard"], ["/settings", "nav.settings"],
        ...(state.me.is_admin ? [["/admin", "nav.admin"]] : [])]
     : [];
   return h("header.top", {},
     h("div.wrap.top-row", {},
-      h("a.mark", { href: state.me ? "/dashboard" : "/", "data-link": "" },
+      // The way home is the workspace, its own page: a full load.
+      h("a.mark", { href: state.me ? "/workspace/" : "/" },
         h("span.dot", { "aria-hidden": "true" }), t("common.brand"), h("span.sub", { text: t("common.cloud") })),
       items.length && !state.me.ban ? accountNav(state.me) : null,
       h("nav.nav", { "aria-label": "main" },

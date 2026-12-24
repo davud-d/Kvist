@@ -236,7 +236,7 @@
       "If the time runs out mid-task, the task pauses and carries on after you pay. Nothing is deleted."
     ],
     "signIn": "Sign in",
-    "signedIn": "Plan and billing"
+    "signedIn": "Open Kvist"
   },
   "manual": {
     "title": "Online payment is temporarily unavailable",
@@ -290,7 +290,6 @@
     "checkKey": "Check the key"
   },
   "task": {
-    "back": "Plan and billing",
     "thisTask": "This task",
     "left": "Left",
     "meterRunning": "The meter is running",
