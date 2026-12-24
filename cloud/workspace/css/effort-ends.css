@@ -1,20 +1,27 @@
 /* The ends of the effort dial (js/effort-ends.js). The same file is cloud/mobile/css/effort-ends.css and
    cloud/workspace/css/effort-ends.css (a test keeps them equal). Only opacity and transform move. */
-.ef { --ef-dim: color-mix(in srgb, currentColor 62%, transparent); overflow: hidden; }
+.ef { --ef-dim: color-mix(in srgb, currentColor 62%, transparent); overflow: clip; overflow-clip-margin: 16px; }
 .ef-page[hidden] { display: none; }
 .ef-page[data-from="left"] { animation: ef-from-left .22s cubic-bezier(.23, 1, .32, 1); }
 .ef-page[data-from="right"] { animation: ef-from-right .22s cubic-bezier(.23, 1, .32, 1); }
 @keyframes ef-from-left { from { opacity: 0; transform: translateX(-28px); } }
 @keyframes ef-from-right { from { opacity: 0; transform: translateX(28px); } }
-.ef-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px; align-items: center; margin: 8px -4px 0; }
+/* The track keeps the width of the words over it; a bare bracket hangs right beside it, in the margin. */
+.ef-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) 14px; align-items: center; margin: 8px -14px 0; }
 .ef-row > :nth-child(2) { margin-top: 0; }
-.ef-arrow { display: grid; place-items: center; width: 24px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; cursor: pointer; opacity: 0; transition: opacity .16s; }
+.ef-arrow { display: grid; outline-offset: -2px; place-items: center; width: 24px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; cursor: pointer; opacity: 0; transition: opacity .16s; }
+.ef-row > .ef-arrow { position: relative; width: 14px; }
+.ef-row > .ef-arrow svg { width: 14px; height: 14px; }
+/* The finger gets more than the bracket: outwards, never over the track. */
+.ef-row > .ef-arrow::before { content: ""; position: absolute; inset: -10px 0; }
+.ef-row > .ef-arrow.left::before { left: -14px; }
+.ef-row > .ef-arrow.right::before { right: -14px; }
 .ef-arrow.left svg { transform: scaleX(-1); }
 .ef-arrow.shown, .ef-arrow.there { opacity: 1; }
 .ef-arrow.shown svg { animation: ef-more 1.8s ease-in-out infinite; }
 .ef-arrow.left.shown svg { animation-name: ef-less; }
-@keyframes ef-more { 0%, 60%, 100% { transform: none; } 30% { transform: translateX(3px); } }
-@keyframes ef-less { 0%, 60%, 100% { transform: scaleX(-1); } 30% { transform: translateX(-3px) scaleX(-1); } }
+@keyframes ef-more { 0%, 60%, 100% { transform: none; } 30% { transform: translateX(2px); } }
+@keyframes ef-less { 0%, 60%, 100% { transform: scaleX(-1); } 30% { transform: translateX(-2px) scaleX(-1); } }
 .ef-head { display: flex; align-items: center; gap: 4px; min-height: 28px; }
 .ef-head strong { flex: 1; font-weight: 600; }
 .ef-lead { margin: 4px 0 0; color: var(--ef-dim); font-size: 13px; line-height: 1.4; }
