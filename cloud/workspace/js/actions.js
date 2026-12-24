@@ -288,7 +288,7 @@ export async function sendGoal(agent, text, files = []) {
 }
 
 // Kvist's scale of how hard the model thinks; the server keeps the person's choice and starts every core with it.
-export const EFFORT_LEVELS = ["false", "low", "medium", "high", "xhigh", "max"];
+export const EFFORT_LEVELS = ["false", "low", "medium", "high", "xhigh", "max", "persistent"];
 export const effortNow = () => account.key?.effort || "medium";
 
 /** `quiet` is for the dial: it already shows the level, so only a failure is worth a toast. */

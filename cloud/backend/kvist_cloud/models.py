@@ -118,7 +118,7 @@ class User(Base):
     # "Other" only: ask the gateway to stream its answers, which is what shows a file being written live.
     model_stream: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     # How hard the model thinks (Kvist's /effort scale); empty means the core's own default.
-    effort: Mapped[str] = mapped_column(String(8), default="", server_default="")
+    effort: Mapped[str] = mapped_column(String(16), default="", server_default="")
     # The built-in model was given by the service, not picked by the person: the interface keeps the choice away.
     builtin_default: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     locale: Mapped[str] = mapped_column(String(5), default="en")

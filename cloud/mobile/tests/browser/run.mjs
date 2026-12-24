@@ -567,9 +567,36 @@ scenario("the box shows the saved reasoning level, and its slider stands under t
   assert.equal(await page.locator(".dial-word").innerText(), "Max");
   await page.waitForFunction(async () => (await (await fetch("/api/model-key")).json()).effort === "max");
   await page.locator(".chips .chip", { hasText: "Max" }).waitFor();
-  await page.mouse.click(box.x + 18 + (box.width - 36) * 0.4, box.y + box.height / 2);
+  await page.mouse.click(box.x + 18 + (box.width - 36) * 0.25, box.y + box.height / 2);
   assert.equal(await page.locator(".dial-word").innerText(), "Medium");
   await page.waitForFunction(async () => (await (await fetch("/api/model-key")).json()).effort === "medium");
+  assert.deepEqual(page.problems, []);
+});
+
+scenario("past the ends of the effort track: reasoning off with its costs, and Persistent Mode", async (page) => {
+  await signIn(page);
+  await startTrial(page);
+  await addKeyAndProject(page);
+  const saved = (level) => page.waitForFunction(async (want) => (await (await fetch("/api/model-key")).json()).effort === want, level);
+  await page.locator(".chips .chip").click();
+  const track = page.locator(".dial-track");
+  await track.press("ArrowLeft");
+  await page.locator(".ef-arrow.left.shown").click();
+  assert.match(await page.locator(".ef-off").innerText(), /mix up its tool calls/);
+  await page.locator(".ef-switch").click();
+  await saved("false");
+  assert.equal(await page.locator(".ef-switch").innerText(), "Turn back on");
+  await page.locator(".ef-switch").click();
+  await saved("low");
+  await page.locator(".ef-off .ef-arrow").click();
+  for (let i = 0; i < 4; i += 1) await track.press("ArrowRight");
+  await page.locator(".ef-arrow.right.shown").click();
+  await shot(page, "persistent-off");
+  await page.locator(".pm").click();
+  await saved("persistent");
+  await shot(page, "persistent-on");
+  await page.locator(".pm").click();
+  await saved("max");
   assert.deepEqual(page.problems, []);
 });
 

@@ -434,7 +434,6 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 10px; z
 .pick-check { flex: none; display: grid; place-items: center; width: 18px; }
 .chip-level { flex: none; color: var(--text3); }
 .dial-word { text-align: center; font-size: 22px; font-weight: 600; }
-.dial-ends { display: flex; justify-content: space-between; font-size: 13px; color: var(--text2); }
 .dial-reset { text-align: center; min-height: 44px; border-radius: 14px; background: var(--s2); font-size: 15px; }
 .dial-reset:disabled { color: var(--text3); }
 .dial-model { display: inline-flex; align-items: center; justify-content: center; gap: 6px; justify-self: center; font-size: 13px; color: var(--text2); max-width: 100%; }

@@ -11,7 +11,7 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 
-from kvist_cloud import outbound
+from kvist_cloud import keys, outbound
 from kvist_cloud import secrets as vaultmod
 from kvist_cloud.keys import PROVIDERS, check_key, clean_headers, endpoint_problem, kvist_environment
 from kvist_cloud.models import User
@@ -383,6 +383,9 @@ def test_effort_is_kept_per_account_and_handed_to_kvist(client_factory, engine):
     with make_session_factory(engine)() as session:
         user = session.scalars(select(User)).one()
         assert kvist_environment(user, KEY)["KVIST_REASONING_EFFORT"] == "high"
+    assert client.put("/api/effort", json={"level": "persistent"}).json()["effort"] == "persistent"
+    assert User.__table__.c.effort.type.length >= max(map(len, keys.EFFORT_LEVELS)), "PostgreSQL enforces the length"
+    client.put("/api/effort", json={"level": "high"})
     assert client.put("/api/effort", json={"level": "extreme"}).status_code == 400
     assert client.get("/api/model-key").json()["effort"] == "high"
     assert client.put("/api/effort", json={"level": ""}).json()["effort"] == ""

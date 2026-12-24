@@ -126,11 +126,11 @@ class KeyIn(InputModel):
 
 
 class EffortIn(InputModel):
-    level: str = Field(max_length=8)
+    level: str = Field(max_length=16)
 
 
 # Kvist's own scale (kernel/llm/reasoning_effort.py); "" puts it back to the core's default.
-EFFORT_LEVELS = ("false", "low", "medium", "high", "xhigh", "max")
+EFFORT_LEVELS = ("false", "low", "medium", "high", "xhigh", "max", "persistent")
 MAX_HEADERS = 8
 HEADER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
 # What the request or the key itself decides: setting these would only break the call or smuggle a second login.

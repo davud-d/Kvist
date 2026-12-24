@@ -92,6 +92,9 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 12px; z
 .pick .provider-mark, .pick-plus, .model-pick .provider-mark { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; background: none; box-shadow: none; }
 .pick .provider-mark svg { width: 17px; height: 17px; }
 .pick-own { flex: none; }
+/* An end of the effort dial is a place of its own: the models come back with the track. */
+.pick:has(.ef:not([data-page="main"])) > :is(.pick-list, .pick-own) { display: none; }
+.pick:has(.ef:not([data-page="main"])) > .effort-dial { margin-top: 0; border-top: 0; }
 .pick-plus { color: var(--dim); }
 .composer .pick-menu { left: auto; right: 12px; width: min(300px, calc(100% - 24px)); min-width: 0; padding: 6px; display: flex; flex-direction: column; overflow: hidden; }
 .pick-menu > .pick { min-height: 0; }

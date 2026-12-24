@@ -4,15 +4,16 @@
 
 import { account, refresh } from "./account.js";
 import { api } from "./api.js";
-import { h, icon } from "./dom.js";
+import { h } from "./dom.js";
+import { effortEnds, OFF, PERSISTENT, STOPS, stopOf } from "./effort-ends.js";
 import { t } from "./i18n.js";
 import { providerMark } from "./mark.js";
 import { pickedLabel } from "./modelmenu.js";
 import { openSheet, toast } from "./sheet.js";
 
-export const LEVELS = ["false", "low", "medium", "high", "xhigh", "max"];
+export const LEVELS = [OFF, ...STOPS, PERSISTENT];
 const DEFAULT = "medium";
-const LAST = LEVELS.length - 1;
+const LAST = STOPS.length - 1;
 const INSET = 18;
 
 export const effortOf = () => (LEVELS.includes(account.key?.effort) ? account.key.effort : DEFAULT);
@@ -22,36 +23,40 @@ const stopAt = (i) => `calc(${INSET}px + (100% - ${2 * INSET}px) * ${i / LAST})`
 
 /** The dial; `compact` under the model list: one line of words over the track. */
 export function dial({ compact = false } = {}) {
-  let index = LEVELS.indexOf(effortOf());
-  let saved = LEVELS[index];
+  let level = effortOf();
+  let index = stopOf(level);
+  let saved = level;
+  let ends = null;
   const word = h("div", { class: "dial-word", "aria-live": "polite" });
-  const reset = h("button", { class: "dial-reset", type: "button", aria: { label: t("effort reset") }, onclick: () => choose(LEVELS.indexOf(DEFAULT), true) }, t("effort reset"));
+  const reset = h("button", { class: "dial-reset", type: "button", aria: { label: t("effort reset") }, onclick: () => choose(STOPS.indexOf(DEFAULT), true) }, t("effort reset"));
   const fill = h("div", { class: "dial-fill" });
   const thumb = h("div", { class: "dial-thumb" });
-  const stops = LEVELS.map((_, i) => h("i", { class: "dial-stop", style: { left: stopAt(i) } }));
+  const stops = STOPS.map((_, i) => h("i", { class: "dial-stop", style: { left: stopAt(i) } }));
   const track = h("div", { class: "dial-track", role: "slider", tabindex: "0", aria: { label: t("effort"), valuemin: 0, valuemax: LAST } }, fill, stops, thumb);
 
-  function show(i) {
+  function show(i, to = STOPS[i]) {
     index = i;
-    word.textContent = effortWord(LEVELS[i]);
+    level = to;
+    word.textContent = effortWord(level);
     fill.style.width = stopAt(i);
     thumb.style.left = stopAt(i);
     stops.forEach((stop, n) => stop.classList.toggle("passed", n < i));
     track.setAttribute("aria-valuetext", word.textContent);
     track.setAttribute("aria-valuenow", String(i));
-    reset.disabled = LEVELS[i] === DEFAULT;
+    reset.disabled = level === DEFAULT;
+    ends?.sync(level);
   }
   async function save() {
-    const level = LEVELS[index];
-    if (level === saved) return;
-    saved = level;
+    const asked = level;
+    if (asked === saved) return;
+    saved = asked;
     try {
-      await api("/api/effort", { method: "PUT", body: { level } });
+      await api("/api/effort", { method: "PUT", body: { level: asked } });
       await refresh("key");
     } catch (error) {
-      if (saved === level) {
+      if (saved === asked) {
         saved = effortOf();
-        show(LEVELS.indexOf(saved));
+        show(stopOf(saved), saved);
       }
       toast(error.localized, "error");
     }
@@ -79,7 +84,7 @@ export function dial({ compact = false } = {}) {
   });
   track.addEventListener("pointercancel", () => {
     track.classList.remove("dragging");
-    show(LEVELS.indexOf(saved));
+    show(stopOf(saved), saved);
   });
   track.addEventListener("keydown", (event) => {
     const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
@@ -87,14 +92,23 @@ export function dial({ compact = false } = {}) {
     event.preventDefault();
     choose(Math.min(LAST, Math.max(0, index + step)), true);
   });
-  show(index);
+  show(index, level);
+  const words = {
+    off: t("effort off"), offLead: t("effort off lead"), offCosts: [t("effort off cost 1"), t("effort off cost 2"), t("effort off cost 3")],
+    turnOff: t("effort turn off"), turnOn: t("effort turn on"), back: t("effort back"), persistent: t("effort persistent name"),
+    on: t("effort persistent on"), note: t("effort persistent note"),
+  };
+  const line = compact ? h("div", { class: "dial-line" }, h("span", {}, t("effort")), word) : word;
+  ends = effortEnds({ line, track, words, level, pick: (to) => {
+    show(stopOf(to), to);
+    save();
+  } });
 
-  if (compact) return h("div", { class: "dial compact" }, h("div", { class: "dial-line" }, h("span", {}, t("effort")), word), track);
+  if (compact) return h("div", { class: "dial compact" }, ends.node);
   const key = account.key;
   return h("div", { class: "dial" },
     h("div", { class: "dial-model" }, providerMark(key.provider, key.label, 16), h("span", {}, pickedLabel())),
-    word, track,
-    h("div", { class: "dial-ends" }, h("span", {}, effortWord(LEVELS[0])), h("span", {}, effortWord(LEVELS[LAST]))),
+    ends.node,
     reset);
 }
 

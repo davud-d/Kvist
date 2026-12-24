@@ -2,40 +2,45 @@
 // level. Dragging shows each level as it passes; the choice is saved once, when the finger or mouse lets go
 // (every save is a request and a toast). The keyboard moves it one stop at a time.
 
-import { EFFORT_LEVELS, effortNow, setEffort } from "../actions.js";
+import { effortNow, setEffort } from "../actions.js";
 import { h, icon } from "../dom.js";
+import { effortEnds, STOPS, stopOf } from "../effort-ends.js";
 import { t } from "../i18n.js";
 import { animate } from "../motion.js";
 import { pickedLabel } from "./model-picker.js";
 
 const DEFAULT = "medium";
 const SAVE_AFTER_MS = 400;
-const LAST = EFFORT_LEVELS.length - 1;
+const LAST = STOPS.length - 1;
 
 export const effortWord = (level) => t(`effort ${level}`);
 
 /** The dial. `compact`: under the model list, one line of words over the track; else it also names the model and can be reset. */
 export function effortDial({ compact = false } = {}) {
-  let index = Math.max(0, EFFORT_LEVELS.indexOf(effortNow()));
+  let level = effortNow();
+  let index = stopOf(level);
+  let ends = null;
   const word = h("div", { class: "effort-word", "aria-live": "polite" });
-  const reset = h("button", { class: "effort-reset", type: "button", title: t("effort reset"), "aria-label": t("effort reset"), onclick: () => choose(EFFORT_LEVELS.indexOf(DEFAULT)) }, icon("reset", 16));
+  const reset = h("button", { class: "effort-reset", type: "button", title: t("effort reset"), "aria-label": t("effort reset"), onclick: () => choose(STOPS.indexOf(DEFAULT)) }, icon("reset", 16));
   const fillBar = h("div", { class: "effort-fill" });
   const thumb = h("div", { class: "effort-thumb" });
-  const stops = EFFORT_LEVELS.map((_, i) => h("i", { class: "effort-stop", style: `left:${stopAt(i)}` }));
+  const stops = STOPS.map((_, i) => h("i", { class: "effort-stop", style: `left:${stopAt(i)}` }));
   const track = h("div", { class: "effort-track", role: "slider", tabindex: "0", "aria-label": t("effort"), "aria-valuemin": "0", "aria-valuemax": String(LAST) }, fillBar, ...stops, thumb);
 
-  function show(i, glide = true) {
+  function show(i, glide = true, to = STOPS[i]) {
     // Where the thumb is right now, mid-glide included, so a second step carries on from there.
     const from = { left: parseFloat(getComputedStyle(thumb).left), width: parseFloat(getComputedStyle(fillBar).width) };
     index = i;
-    word.textContent = effortWord(EFFORT_LEVELS[i]);
+    level = to;
+    word.textContent = effortWord(level);
     fillBar.style.width = stopAt(i);
     thumb.style.left = stopAt(i);
     stops.forEach((stop, n) => stop.classList.toggle("passed", n < i));
     track.classList.toggle("max", i === LAST);
     track.setAttribute("aria-valuenow", String(i));
-    track.setAttribute("aria-valuetext", effortWord(EFFORT_LEVELS[i]));
-    reset.disabled = EFFORT_LEVELS[i] === DEFAULT;
+    track.setAttribute("aria-valuetext", effortWord(level));
+    reset.disabled = level === DEFAULT;
+    ends?.sync(level);
     if (glide && track.isConnected) travel(from);
   }
 
@@ -59,7 +64,6 @@ export function effortDial({ compact = false } = {}) {
   function save(wait) {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      const level = EFFORT_LEVELS[index];
       if (level === saved) return;
       saved = level;
       setEffort(level, { quiet: true });
@@ -99,10 +103,21 @@ export function effortDial({ compact = false } = {}) {
     choose(to);
   });
 
-  show(index, false);
-  if (compact) return h("div", { class: "effort-dial compact", title: t("effort note") }, h("div", { class: "effort-line" }, h("span", {}, t("effort")), word), track);
+  show(index, false, level);
+  const words = {
+    off: t("effort off"), offLead: t("effort off lead"), offCosts: [t("effort off cost 1"), t("effort off cost 2"), t("effort off cost 3")],
+    turnOff: t("effort turn off"), turnOn: t("effort turn on"), back: t("effort back"), persistent: t("effort persistent name"),
+    on: t("effort persistent on"), note: t("effort persistent note"),
+  };
+  const head = compact ? h("div", { class: "effort-line", title: t("effort note") }, h("span", {}, t("effort")), word)
+    : h("div", { class: "effort-head" }, h("span", { class: "effort-gauge" }, icon("gauge", 16)), word, reset);
+  ends = effortEnds({ line: head, track, words, level, pick: (to) => {
+    show(stopOf(to), false, to);
+    save(0);
+  } });
+  if (compact) return h("div", { class: "effort-dial compact" }, ends.node);
   const model = h("div", { class: "effort-model" }, h("span", {}, pickedLabel()));
-  return h("div", { class: "effort-dial" }, h("div", { class: "effort-head" }, h("span", { class: "effort-gauge" }, icon("gauge", 16)), word, reset), model, track);
+  return h("div", { class: "effort-dial" }, model, ends.node);
 }
 
 // The first and last stops sit inside the track's rounded ends, so the thumb never hangs over its edge.

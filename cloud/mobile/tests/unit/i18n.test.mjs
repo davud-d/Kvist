@@ -24,7 +24,7 @@ test("both say the same placeholders", () => {
 });
 
 test("no phrase is empty and no Russian phrase is a leftover English one", () => {
-  const SAME_OK = new Set(["plan start", "plan pro", "plan max", "plan remote", "method sber", "ok"]);
+  const SAME_OK = new Set(["plan start", "plan pro", "plan max", "plan remote", "method sber", "ok", "effort persistent", "effort persistent name"]);
   for (const [key, text] of Object.entries(ru)) {
     assert.ok(text.trim(), key);
     if (!SAME_OK.has(key) && /^[\x00-\x7f]+$/.test(text) && !/^\{/.test(text)) assert.notEqual(text, en[key], `${key} is not translated`);
