@@ -113,6 +113,30 @@ fn page(entries: Vec<Entry>, has_more: bool, total: usize, skipped: usize, bytes
     ])
 }
 
+/// The number of the journal's last turn, 0 for an empty or missing one; read from the end, for the file can be megabytes.
+#[cfg(unix)]
+pub fn last_turn(path: &Path) -> i64 {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let Ok(mut file) = fs::File::open(path) else { return 0 };
+    let Ok(size) = file.metadata().map(|info| info.len()) else { return 0 };
+    let mut window = 64 * 1024;
+    loop {
+        let start = size.saturating_sub(window);
+        let mut tail = Vec::new();
+        if file.seek(SeekFrom::Start(start)).is_err() || file.read_to_end(&mut tail).is_err() {
+            return 0;
+        }
+        // The first line of the window may be the end of a longer one: it does not parse, and only costs itself.
+        let last = tail.rsplit(|&byte| byte == b'\n').find_map(parse_entry);
+        match last {
+            Some(entry) => return entry.turn,
+            None if start == 0 => return 0,
+            None => window *= 8,
+        }
+    }
+}
+
 pub fn journal_size(path: &Path) -> Result<u64> {
     match fs::symlink_metadata(path) {
         Ok(info) => Ok(info.len()),
@@ -140,6 +164,17 @@ pub fn delete_native_conversation(path: &Path, workspace: &Path) -> Result<bool>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_last_turn_is_found_behind_a_long_torn_line() {
+        let path = std::env::temp_dir().join(format!("kvist-last-turn-{}", std::process::id()));
+        let long = "x".repeat(200 * 1024);
+        fs::write(&path, format!("{{\"seq\":1,\"turn\":7,\"event\":{{}}}}\n{{\"seq\":2,\"torn\":\"{long}")).unwrap();
+        assert_eq!(last_turn(&path), 7);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(last_turn(&path), 0);
+    }
 
     #[test]
     fn damaged_lines_cost_only_themselves() {

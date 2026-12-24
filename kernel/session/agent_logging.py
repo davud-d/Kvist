@@ -276,6 +276,18 @@ def _serializable_chat_history(self) -> list[dict[str, Any]]:
     ]
 
 
+MODEL_CHOICE_KEY = "model_choice"
+
+
+def model_choice_fields(config: Any) -> dict[str, Any]:
+    """What the session runs with, for its document (kernel/session/model_choice.py); nothing without an agent's config."""
+    names = {"provider": "provider", "fast": "fast_model", "smart": "smart_model", "effort": "reasoning_effort"}
+    values = {key: getattr(config, name, None) for key, name in names.items()}
+    if not all(isinstance(value, str) and value for value in values.values()):
+        return {}
+    return {MODEL_CHOICE_KEY: values}
+
+
 def _session_document(
     self,
     checkpoint: dict[str, Any] | None = None,
@@ -296,6 +308,7 @@ def _session_document(
         "title": getattr(self, "_session_title", None),
         "title_manual": bool(getattr(self, "_title_manual", False)),
         **end_session.document_fields(self),
+        **model_choice_fields(getattr(self, "config", None)),
     }
     if history_file is None:
         document["session_history"] = []

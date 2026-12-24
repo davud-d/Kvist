@@ -24,6 +24,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 
 use crate::json::{self, Object, Value};
+use crate::start::Start;
 
 /// How long a busy zygote is waited for before the core is started the ordinary way.
 const CONNECT_MILLISECONDS: u64 = 200;
@@ -37,6 +38,8 @@ const ZYGOTE_ENV: [&str; 9] = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_AL
 pub struct Remote {
     pub stdin: File,
     pub stdout: File,
+    /// Only when it was asked for; else the core writes to this process's stderr.
+    pub stderr: Option<File>,
     pub ended: Ended,
 }
 
@@ -62,18 +65,19 @@ impl Ended {
 
 /// Whether the zygote is used for this core: always asked for with `KVIST_ZYGOTE=1`, never with `0`,
 /// and by default for an unpacked release build (a checkout would keep running the code it imported).
-fn enabled(core: &[String]) -> bool {
-    match std::env::var("KVIST_ZYGOTE").as_deref() {
-        Ok("0") => false,
-        Ok("1") => true,
-        _ => Path::new(&core[0]).parent().is_some_and(|folder| folder.join("_internal").is_dir()),
+fn enabled(request: &Start) -> bool {
+    match request.var("KVIST_ZYGOTE").as_deref() {
+        Some("0") => false,
+        Some("1") => true,
+        _ => Path::new(&request.core[0]).parent().is_some_and(|folder| folder.join("_internal").is_dir()),
     }
 }
 
 /// `$KVIST_ZYGOTE_SOCKET`, or `<private folder>/zygote-<build>.sock`. The build is the program (its real path, size
 /// and time of change) and, for a checkout, the script after it, so a new build never meets an old zygote.
-fn socket_path(core: &[String]) -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("KVIST_ZYGOTE_SOCKET") {
+fn socket_path(request: &Start) -> Option<PathBuf> {
+    let core = &request.core;
+    if let Some(path) = request.var("KVIST_ZYGOTE_SOCKET") {
         return Some(PathBuf::from(path));
     }
     let program = std::fs::canonicalize(&core[0]).ok()?;
@@ -198,11 +202,21 @@ fn send_with_descriptors(stream: &UnixStream, data: &[u8], fds: &[RawFd]) -> io:
 }
 
 /// The one JSON line a start is: the command, the whole environment, the folder and the umask.
-fn request_line(argv: &[String]) -> Option<String> {
+fn request_line(request: &Start) -> Option<String> {
     let mut environment = Vec::new();
-    for (name, value) in std::env::vars_os() {
-        environment.push((name.into_string().ok()?, Value::from(value.into_string().ok()?)));
+    match &request.env {
+        Some(env) => environment.extend(env.iter().map(|(name, value)| (name.clone(), Value::from(value.as_str())))),
+        None => {
+            for (name, value) in std::env::vars_os() {
+                environment.push((name.into_string().ok()?, Value::from(value.into_string().ok()?)));
+            }
+        }
     }
+    let cwd = match &request.cwd {
+        Some(cwd) => cwd.clone(),
+        None => std::env::current_dir().ok()?,
+    };
+    let argv = request.core.iter().chain(&request.rest);
     // This program shows tool calls in the person's words (tool_view.rs); the core leaves it to it.
     environment.retain(|(name, _)| name != "KVIST_TOOL_VIEW");
     environment.push(("KVIST_TOOL_VIEW".to_string(), Value::from("native")));
@@ -212,20 +226,21 @@ fn request_line(argv: &[String]) -> Option<String> {
         old
     };
     let request = Object::from_pairs(vec![
-        ("argv".to_string(), Value::from(argv.iter().map(|item| Value::from(item.as_str())).collect::<Vec<_>>())),
+        ("argv".to_string(), Value::from(argv.map(|item| Value::from(item.as_str())).collect::<Vec<_>>())),
         ("env".to_string(), Value::Object(Object::from_pairs(environment))),
-        ("cwd".to_string(), Value::from(std::env::current_dir().ok()?.to_str()?)),
+        ("cwd".to_string(), Value::from(cwd.to_str()?)),
         ("umask".to_string(), Value::from(u64::from(umask))),
     ]);
     Some(Value::Object(request).to_compact() + "\n")
 }
 
 /// The core started from the zygote of this build; `None` when the caller has to start it itself.
-pub fn start(core: &[String], rest: &[String]) -> Option<Remote> {
-    if !enabled(core) {
+pub fn start(request: &Start, capture_errors: bool) -> Option<Remote> {
+    if !enabled(request) {
         return None;
     }
-    let path = socket_path(core)?;
+    let core = &request.core;
+    let path = socket_path(request)?;
     let folder = path.parent()?;
     if !private_folder(folder) {
         // Not there yet: the zygote makes the folder, and the next start finds it. A folder that is
@@ -252,23 +267,24 @@ pub fn start(core: &[String], rest: &[String]) -> Option<Remote> {
     if !peer_is_this_user(&stream) {
         return None;
     }
-    let argv: Vec<String> = core.iter().chain(rest).cloned().collect();
-    hand_over(stream, &request_line(&argv)?)
+    hand_over(stream, &request_line(request)?, capture_errors)
 }
 
-fn hand_over(stream: UnixStream, line: &str) -> Option<Remote> {
+fn hand_over(stream: UnixStream, line: &str, capture_errors: bool) -> Option<Remote> {
     let (stdin_read, stdin_write) = pipe().ok()?;
     let (stdout_read, stdout_write) = pipe().ok()?;
-    send_with_descriptors(&stream, line.as_bytes(), &[stdin_read.as_raw_fd(), stdout_write.as_raw_fd(), libc::STDERR_FILENO]).ok()?;
+    let (stderr_read, stderr_write) = if capture_errors { pipe().ok().map(|(read, write)| (Some(read), Some(write)))? } else { (None, None) };
+    let errors = stderr_write.as_ref().map_or(libc::STDERR_FILENO, AsRawFd::as_raw_fd);
+    send_with_descriptors(&stream, line.as_bytes(), &[stdin_read.as_raw_fd(), stdout_write.as_raw_fd(), errors]).ok()?;
     // The core owns these ends now; holding them here would keep its pipes open after it ends.
-    drop((stdin_read, stdout_write));
+    drop((stdin_read, stdout_write, stderr_write));
     stream.set_read_timeout(Some(Duration::from_secs(ANSWER_SECONDS))).ok()?;
     let mut answer = String::new();
     BufReader::new(&stream).read_line(&mut answer).ok()?;
     let answer = json::parse(&answer)?;
     answer.as_object()?.get("pid")?.as_int()?;
     stream.set_read_timeout(None).ok()?;
-    Some(Remote { stdin: File::from(stdin_write), stdout: File::from(stdout_read), ended: Ended(stream) })
+    Some(Remote { stdin: File::from(stdin_write), stdout: File::from(stdout_read), stderr: stderr_read.map(File::from), ended: Ended(stream) })
 }
 
 /// Starts the zygote of this build, detached, for the next start to find; this start does not wait for it.
@@ -300,9 +316,13 @@ fn spawn_zygote(core: &[String], socket: &Path) {
 mod tests {
     use super::*;
 
+    fn plain(core: &[&str]) -> Start {
+        Start { core: core.iter().map(|item| item.to_string()).collect(), rest: Vec::new(), env: None, cwd: None }
+    }
+
     #[test]
     fn the_socket_name_follows_the_program() {
-        let args = |program: &str, script: &str| vec![program.to_string(), script.to_string()];
+        let args = |program: &str, script: &str| plain(&[program, script]);
         let one = socket_path(&args("/bin/sh", "a.py")).unwrap();
         let other_script = socket_path(&args("/bin/sh", "b.py")).unwrap();
         let other_program = socket_path(&args("/bin/cat", "a.py")).unwrap();
@@ -313,7 +333,7 @@ mod tests {
 
     #[test]
     fn a_missing_program_has_no_socket() {
-        assert!(socket_path(&["/nonexistent-kvist-core".to_string()]).is_none());
+        assert!(socket_path(&plain(&["/nonexistent-kvist-core"])).is_none());
     }
 
     #[test]
@@ -353,7 +373,7 @@ mod tests {
     fn a_checkout_core_is_off_unless_asked_for() {
         // Without KVIST_ZYGOTE a plain program (no `_internal` folder beside it) is not served from a zygote.
         if std::env::var_os("KVIST_ZYGOTE").is_none() {
-            assert!(!enabled(&["/bin/sh".to_string()]));
+            assert!(!enabled(&plain(&["/bin/sh"])));
         }
     }
 }

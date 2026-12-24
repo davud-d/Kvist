@@ -26,6 +26,8 @@
 //! (`gateway.rs`): it answers a start at once with the `hello` and `manifest` the core sent last
 //! time in that folder and passes everything else through.
 //!
+//! `--hub <socket>` owns the cores of the terminal windows (`hub/mod.rs`, Unix); `--agents` prints its list of sessions, live.
+//!
 //! `--btw` answers one `/btw` question about a session (`btw/mod.rs`), for a core without the gateway in front of it.
 //!
 //! `--tool-view` reads the core's events, one per line on stdin, and prints each as a frontend gets it
@@ -42,6 +44,8 @@ mod error;
 mod find_files;
 mod gateway;
 mod http;
+#[cfg(unix)]
+mod hub;
 mod input_history;
 mod journal;
 mod json;
@@ -55,6 +59,7 @@ mod redaction;
 #[cfg(unix)]
 mod secret_walk;
 mod sessions;
+mod start;
 mod store;
 mod sys;
 mod tool_view;
@@ -201,6 +206,24 @@ fn main() -> ExitCode {
             }
         }
         return ExitCode::SUCCESS;
+    }
+    #[cfg(unix)]
+    if let [flag, socket] = arguments.as_slice()
+        && flag == "--hub"
+    {
+        return hub::run(std::path::Path::new(socket));
+    }
+    #[cfg(unix)]
+    if let Some((flag, rest)) = arguments.split_first()
+        && flag == "--agents"
+    {
+        return match gateway::parse(rest) {
+            Some(request) => gateway::run_agents(&request),
+            None => {
+                eprintln!("usage: kvist-session --agents --core-cmd '<JSON argv>' <core arguments>");
+                ExitCode::from(2)
+            }
+        };
     }
     if let Some((flag, rest)) = arguments.split_first()
         && flag == "--gateway"

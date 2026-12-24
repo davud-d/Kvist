@@ -15,6 +15,9 @@
 //! On Linux the core is forked from the fork server when it has a warm one for this build (`zygote.rs`,
 //! `kernel/zygote.py`), which saves the interpreter and the imports; otherwise it is started as a process.
 //!
+//! With `--agents` (Unix) the core belongs to the hub (`hub/mod.rs`) and this program is one window of it: `linked`.
+//! `--open-session NAME` beside it opens that session, else a new one. When no hub can be reached it runs the core itself.
+//!
 //! Only a plain local start is answered early: no `--resume`, no remote core, and a `.kvist` this
 //! computer made (otherwise the core first asks about the folder). Anything else is a plain pipe.
 //! Only the local `stdio-multi` interfaces the launcher starts are put behind it (`launcher.gateway_core_command`):
@@ -23,7 +26,7 @@
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
@@ -33,10 +36,11 @@ use crate::btw::{Btw, Outlet};
 use crate::config;
 use crate::json::{self, Object, Value};
 use crate::owner;
+#[cfg(unix)]
+use crate::hub::{link, live};
 use crate::sessions;
+use crate::start::{self, Start};
 use crate::tool_view;
-#[cfg(target_os = "linux")]
-use crate::zygote;
 
 /// Bump when the cached form or what the key covers changes.
 const CACHE_VERSION: &str = "gateway-v3";
@@ -53,6 +57,9 @@ const WORKSPACE_FILES: [&str; 4] = ["KVIST.md", "KVIST-CHAT.md", ".kvist/permiss
 pub struct Request {
     core: Vec<String>,
     rest: Vec<String>,
+    agents: bool,
+    /// With `--agents`: the session to open.
+    session: Option<String>,
 }
 
 /// Reads the arguments after `--gateway`; `None` for anything this program does not know.
@@ -66,7 +73,18 @@ pub fn parse(arguments: &[String]) -> Option<Request> {
         .iter()
         .map(|item| item.as_str().map(str::to_string))
         .collect::<Option<_>>()?;
-    (!core.is_empty()).then_some(Request { core, rest: rest.to_vec() })
+    if core.is_empty() {
+        return None;
+    }
+    let mut rest = rest.to_vec();
+    let agents = rest.iter().any(|argument| argument == "--agents");
+    rest.retain(|argument| argument != "--agents");
+    let mut session = None;
+    if agents && let Some(at) = rest.iter().position(|argument| argument == "--open-session") {
+        session = rest.get(at + 1).cloned();
+        rest.drain(at..rest.len().min(at + 2));
+    }
+    Some(Request { core, rest, agents, session })
 }
 
 fn option<'a>(rest: &'a [String], flag: &str) -> Option<&'a str> {
@@ -168,35 +186,23 @@ fn read_cache(path: &Path, key: &str) -> Option<Cached> {
 
 /// Writes the cache through a private temporary file and a rename; a failure only costs the next early answer.
 fn write_cache(path: &Path, key: &str, hello: &Value, manifest: &Value) {
-    let Some(folder) = path.parent() else { return };
-    if fs::create_dir_all(folder).is_err() {
-        return;
-    }
     let document = Value::Object(Object::from_pairs(vec![
         ("key".to_string(), Value::from(key)),
         ("hello".to_string(), hello.clone()),
         ("manifest".to_string(), manifest.clone()),
     ]));
-    let temporary = folder.join(format!(".{}.{}.tmp", path.file_name().and_then(|n| n.to_str()).unwrap_or("cache"), std::process::id()));
-    let written = crate::sys::private_options()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&temporary)
-        .and_then(|mut file| file.write_all(document.to_compact().as_bytes()));
-    if written.is_err() || fs::rename(&temporary, path).is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
+    let _ = crate::sys::write_private(path, &document.to_compact());
 }
 
-/// The cached `hello` with what changes between launches read now: the active session and its checkpoint.
-fn early_hello(mut hello: Object, workspace: &Path) -> Option<Value> {
+fn active_session(workspace: &Path) -> Option<String> {
     let mut warnings = Vec::new();
     let session = sessions::load_active(workspace, &mut warnings).ok()?;
-    if !warnings.is_empty() {
-        return None;
-    }
-    let checkpoint = sessions::peek_checkpoint(workspace, &session).ok()?;
+    warnings.is_empty().then_some(session)
+}
+
+/// The cached `hello` with what changes between launches read now: the session and its checkpoint.
+fn early_hello(mut hello: Object, workspace: &Path, session: &str) -> Option<Value> {
+    let checkpoint = sessions::peek_checkpoint(workspace, session).ok()?;
     hello.set("session", Value::from(session));
     hello.set("has_checkpoint", Value::from(checkpoint != Value::Null));
     Some(Value::Object(hello))
@@ -209,6 +215,7 @@ fn event_type(line: &str) -> Option<(String, Value)> {
 }
 
 /// What happens to the core's own `hello` and `manifest`.
+#[derive(Default)]
 struct Opening {
     sent_hello: Option<Value>,
     sent_manifest: Option<Value>,
@@ -237,56 +244,6 @@ impl Opening {
             _ => true,
         }
     }
-}
-
-/// How the core runs: a process of this program, or a copy the fork server made.
-enum Waiter {
-    Process(std::process::Child),
-    #[cfg(target_os = "linux")]
-    Forked(zygote::Ended),
-}
-
-impl Waiter {
-    fn wait(self) -> ExitCode {
-        match self {
-            Waiter::Process(mut child) => match child.wait() {
-                Ok(status) => ExitCode::from(status.code().map_or(1, |code| code.clamp(0, 255) as u8)),
-                Err(_) => ExitCode::from(1),
-            },
-            #[cfg(target_os = "linux")]
-            Waiter::Forked(ended) => ExitCode::from(ended.wait().clamp(0, 255) as u8),
-        }
-    }
-}
-
-type CoreIo = (Box<dyn Write + Send>, Box<dyn Read>, Waiter);
-
-/// The core's pipes and what waits for it: from the fork server when it has a warm one, else a new process.
-fn start_core(request: &Request) -> Result<CoreIo, ExitCode> {
-    #[cfg(target_os = "linux")]
-    if let Some(remote) = zygote::start(&request.core, &request.rest) {
-        return Ok((Box::new(remote.stdin), Box::new(remote.stdout), Waiter::Forked(remote.ended)));
-    }
-    let mut child = match Command::new(&request.core[0])
-        .args(&request.core[1..])
-        .args(&request.rest)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        // This program shows tool calls in the person's words (tool_view.rs); the core leaves that to it.
-        .env("KVIST_TOOL_VIEW", "native")
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(error) => {
-            eprintln!("kvist gateway: cannot start the core: {error}");
-            return Err(ExitCode::from(1));
-        }
-    };
-    let (Some(core_in), Some(core_out)) = (child.stdin.take(), child.stdout.take()) else {
-        return Err(ExitCode::from(1));
-    };
-    Ok((Box::new(core_in), Box::new(core_out), Waiter::Process(child)))
 }
 
 /// The two ends that more than one thread writes to, a whole line at a time.
@@ -351,42 +308,103 @@ fn pass_input(ends: &Ends, btw: Option<Arc<Btw>>) {
     ends.close_core();
 }
 
+/// The cached answer of this folder's core: where it is kept, and under which key.
+struct Early {
+    workspace: PathBuf,
+    config_dir: PathBuf,
+    key: String,
+    kept: bool,
+}
+
+impl Early {
+    fn of(request: &Request) -> Option<Early> {
+        let workspace = early_workspace(&request.rest)?;
+        let (config_file, _) = config::config_path_and_boundary().ok()?;
+        let config_dir = config_file.parent()?.to_path_buf();
+        let key = cache_key(request, &workspace, &config_dir);
+        Some(Early { workspace, config_dir, key, kept: false })
+    }
+
+    /// Says what the core said last time, before it can.
+    fn answer(&self, session: &str, ends: &Ends, btw: Option<&Arc<Btw>>, opening: &mut Opening) -> Option<()> {
+        let cached = read_cache(&cache_path(&self.config_dir, &self.workspace), &self.key)?;
+        let hello = early_hello(cached.hello, &self.workspace, session)?;
+        let hello_line = hello.to_compact();
+        if let Some(btw) = btw {
+            btw.watch(&hello_line);
+        }
+        ends.to_frontend(&format!("{hello_line}\n{}", cached.manifest.to_compact())).ok()?;
+        opening.sent_hello = Some(hello);
+        opening.sent_manifest = Some(cached.manifest);
+        Some(())
+    }
+
+    /// Keeps the core's own answer for the next launch, once it is there and differs.
+    fn keep(&mut self, opening: &Opening) {
+        let (Some(hello), Some(manifest)) = (&opening.hello, &opening.manifest) else { return };
+        if self.kept {
+            return;
+        }
+        self.kept = true;
+        // A hello waiting on a decision about the folder is not one to repeat.
+        let pending = hello.as_object().and_then(|h| h.get("state_pending")).is_some_and(Value::is_true);
+        if !pending && (opening.sent_hello.as_ref() != Some(hello) || opening.sent_manifest.as_ref() != Some(manifest)) {
+            // The title is the session's, and the next launch has another.
+            let hello = hello.as_object().map_or(Value::Null, |hello| {
+                Value::Object(Object::from_pairs(hello.iter().filter(|(key, _)| key != "title").cloned().collect()))
+            });
+            write_cache(&cache_path(&self.config_dir, &self.workspace), &self.key, &hello, manifest);
+        }
+    }
+}
+
 pub fn run(request: &Request) -> ExitCode {
-    let (core_in, core_out, waiter) = match start_core(request) {
-        Ok(started) => started,
-        Err(code) => return code,
+    #[cfg(unix)]
+    if request.agents
+        && let Some(code) = linked(request)
+    {
+        return code;
+    }
+    direct(request)
+}
+
+fn direct(request: &Request) -> ExitCode {
+    let mut rest = request.rest.clone();
+    if let Some(session) = &request.session {
+        rest.extend(["--open-session".to_string(), session.clone()]);
+    }
+    let request = Request { core: request.core.clone(), rest, agents: false, session: request.session.clone() };
+    let start = Start { core: request.core.clone(), rest: request.rest.clone(), env: None, cwd: None };
+    let core = match start::start(&start, false) {
+        Ok(core) => core,
+        Err(error) => {
+            eprintln!("kvist gateway: cannot start the core: {error}");
+            return ExitCode::from(1);
+        }
     };
-    let ends = Ends { core: Arc::new(Mutex::new(Some(core_in))) };
+    let ends = Ends { core: Arc::new(Mutex::new(Some(core.stdin))) };
     let btw = side_answers(&request.rest, &ends);
     {
         let (ends, btw) = (ends.clone(), btw.clone());
         thread::spawn(move || pass_input(&ends, btw));
     }
-
-    let early = early_workspace(&request.rest).and_then(|workspace| {
-        let (config_file, _) = config::config_path_and_boundary().ok()?;
-        let config_dir = config_file.parent()?.to_path_buf();
-        let key = cache_key(request, &workspace, &config_dir);
-        Some((workspace, config_dir, key))
-    });
-    let mut opening = Opening { sent_hello: None, sent_manifest: None, hello: None, manifest: None };
-    if let Some((workspace, config_dir, key)) = &early
-        && let Some(cached) = read_cache(&cache_path(config_dir, workspace), key)
-        && let Some(hello) = early_hello(cached.hello, workspace)
+    #[cfg(unix)]
+    if let Some(session) = &request.session
+        && let Some(workspace) = option(&request.rest, "--workspace").and_then(|raw| fs::canonicalize(raw).ok())
+        && let Some(history) = live::history_line(&workspace, session, live::JOIN_EVENTS, None)
     {
-        let hello_line = hello.to_compact();
-        if let Some(btw) = &btw {
-            btw.watch(&hello_line);
-        }
-        let sent = ends.to_frontend(&format!("{hello_line}\n{}", cached.manifest.to_compact()));
-        if sent.is_ok() {
-            opening.sent_hello = Some(hello);
-            opening.sent_manifest = Some(cached.manifest);
-        }
+        let _ = ends.to_frontend(&history);
     }
 
-    let mut cached_now = false;
-    let mut reader = BufReader::new(core_out);
+    let mut early = Early::of(&request);
+    let mut opening = Opening::default();
+    if let Some(early) = &early
+        && let Some(session) = active_session(&early.workspace)
+    {
+        early.answer(&session, &ends, btw.as_ref(), &mut opening);
+    }
+
+    let mut reader = BufReader::new(core.stdout);
     let mut line = String::new();
     loop {
         line.clear();
@@ -401,21 +419,162 @@ pub fn run(request: &Request) -> ExitCode {
         if opening.passes(&shown) && ends.to_frontend(&shown).is_err() {
             break;
         }
-        if !cached_now
-            && let (Some((workspace, config_dir, key)), Some(hello), Some(manifest)) = (&early, &opening.hello, &opening.manifest)
-        {
-            cached_now = true;
-            // A hello waiting on a decision about the folder is not one to repeat.
-            let pending = hello.as_object().and_then(|h| h.get("state_pending")).is_some_and(Value::is_true);
-            if !pending && (opening.sent_hello.as_ref() != Some(hello) || opening.sent_manifest.as_ref() != Some(manifest)) {
-                write_cache(&cache_path(config_dir, workspace), key, hello, manifest);
-            }
+        if let Some(early) = &mut early {
+            early.keep(&opening);
         }
     }
     // The rest of the core's output, if the frontend went away first, is not waited for.
     let mut rest = Vec::new();
     let _ = reader.read_to_end(&mut rest);
-    waiter.wait()
+    ExitCode::from(core.waiter.wait())
+}
+
+/// This program as one window of the hub's session; `None` when there is no hub to speak to.
+#[cfg(unix)]
+fn linked(request: &Request) -> Option<ExitCode> {
+    let away = ["--remote", "--machine", "--resume"];
+    if request.rest.iter().any(|argument| away.contains(&argument.as_str()) || argument.starts_with("--resume=")) {
+        return None;
+    }
+    let workspace = option(&request.rest, "--workspace")?;
+    let mut session = request.session.clone();
+    let mut history = true;
+    let mut early = Early::of(request);
+    let ends = Ends { core: Arc::new(Mutex::new(None)) };
+    let btw = side_answers(&request.rest, &ends);
+    let mut listening = false;
+    let mut lost = false;
+    loop {
+        let asking =
+            link::Asking { op: "open", core: &request.core, rest: &request.rest, workspace, session: session.as_deref(), history };
+        let stream = match link::ask(&asking).and_then(|stream| Ok((stream.try_clone()?, stream))) {
+            Ok((writing, stream)) => {
+                *ends.core.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(writing));
+                stream
+            }
+            Err(error) => {
+                eprintln!("kvist gateway: no hub: {error}");
+                return listening.then_some(ExitCode::from(1));
+            }
+        };
+        if !listening {
+            listening = true;
+            let (ends, btw) = (ends.clone(), btw.clone());
+            thread::spawn(move || pass_input_to_hub(&ends, btw.as_ref()));
+        }
+        match follow(stream, &mut session, &ends, btw.as_ref(), early.as_mut()) {
+            Followed::Ended(code) => return Some(ExitCode::from(code)),
+            Followed::Again => history = false,
+            Followed::Refused(reason) if session.is_some() => {
+                let event = [("type", "error".into()), ("message", reason.into())];
+                let _ = ends.to_frontend(&live::event_line(event));
+                session = None;
+            }
+            // The hub was just leaving when this window came: the next one is asked, once.
+            Followed::Lost(false) if !lost => lost = true,
+            Followed::Refused(reason) => {
+                eprintln!("kvist gateway: {reason}");
+                return Some(ExitCode::from(1));
+            }
+            Followed::Lost(_) => return Some(ExitCode::from(1)),
+        }
+    }
+}
+
+#[cfg(unix)]
+enum Followed {
+    Ended(u8),
+    /// Another window restarted the session's core.
+    Again,
+    Refused(String),
+    /// The connection ended without a word; whether anything had come through it.
+    Lost(bool),
+}
+
+#[cfg(unix)]
+fn follow(
+    stream: std::os::unix::net::UnixStream,
+    session: &mut Option<String>,
+    ends: &Ends,
+    btw: Option<&Arc<Btw>>,
+    mut early: Option<&mut Early>,
+) -> Followed {
+    let mut opening = Opening::default();
+    let mut heard = false;
+    for line in BufReader::new(stream).lines().map_while(Result::ok) {
+        heard = true;
+        if let Some(control) = line.strip_prefix(live::CONTROL) {
+            let (word, rest) = control.split_once(' ').unwrap_or((control, ""));
+            match word {
+                "session" => {
+                    *session = Some(rest.to_string());
+                    if let Some(early) = &early {
+                        early.answer(rest, ends, btw, &mut opening);
+                    }
+                }
+                "err" => eprintln!("{rest}"),
+                "again" => return Followed::Again,
+                "refused" => return Followed::Refused(rest.to_string()),
+                "exit" => return Followed::Ended(rest.parse().unwrap_or(1)),
+                _ => {}
+            }
+            continue;
+        }
+        if let Some(btw) = btw {
+            btw.watch(&line);
+        }
+        if opening.passes(&line) && ends.to_frontend(&line).is_err() {
+            return Followed::Ended(0);
+        }
+        if let Some(early) = &mut early {
+            early.keep(&opening);
+        }
+    }
+    Followed::Lost(heard)
+}
+
+/// The window's lines to the hub. The end of them is the end of this window only: the session goes on without it.
+#[cfg(unix)]
+fn pass_input_to_hub(ends: &Ends, btw: Option<&Arc<Btw>>) {
+    for line in BufReader::new(io::stdin()).split(b'\n').map_while(Result::ok) {
+        if btw.is_some_and(|btw| std::str::from_utf8(&line).is_ok_and(|text| btw.take(text))) {
+            continue;
+        }
+        let line = [line.as_slice(), b"\n"].concat();
+        // While the core is started again there is nobody to write to for a moment.
+        while !ends.to_core(&line) {
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    std::process::exit(0);
+}
+
+/// `--agents --core-cmd <JSON argv> <core arguments>`: the list of agents, from the hub to stdout and back.
+#[cfg(unix)]
+pub fn run_agents(request: &Request) -> ExitCode {
+    let Some(workspace) = option(&request.rest, "--workspace") else { return ExitCode::from(2) };
+    let asking = link::Asking { op: "agents", core: &request.core, rest: &request.rest, workspace, session: None, history: false };
+    let stream = match link::ask(&asking).and_then(|stream| Ok((stream.try_clone()?, stream))) {
+        Ok((writing, stream)) => {
+            thread::spawn(move || {
+                let mut writing = writing;
+                let _ = io::copy(&mut io::stdin().lock(), &mut writing);
+                std::process::exit(0);
+            });
+            stream
+        }
+        Err(error) => {
+            eprintln!("kvist agents: no hub: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    let ends = Ends { core: Arc::new(Mutex::new(None)) };
+    for line in BufReader::new(stream).lines().map_while(Result::ok) {
+        if ends.to_frontend(&line).is_err() {
+            break;
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
@@ -423,12 +582,7 @@ mod tests {
     use super::*;
 
     fn opening(hello: Option<&str>, manifest: Option<&str>) -> Opening {
-        Opening {
-            sent_hello: hello.and_then(json::parse),
-            sent_manifest: manifest.and_then(json::parse),
-            hello: None,
-            manifest: None,
-        }
+        Opening { sent_hello: hello.and_then(json::parse), sent_manifest: manifest.and_then(json::parse), ..Opening::default() }
     }
 
     #[test]

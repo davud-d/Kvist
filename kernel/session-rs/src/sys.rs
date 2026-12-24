@@ -22,8 +22,28 @@ pub fn private_options() -> OpenOptions {
     options
 }
 
+/// Replaces a private file through a temporary one and a rename, making its folder when it is missing.
+pub fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let folder = path.parent().ok_or_else(|| std::io::Error::other("a file needs a folder"))?;
+    std::fs::create_dir_all(folder)?;
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("file");
+    let temporary = folder.join(format!(".{name}.{}.tmp", std::process::id()));
+    let written = private_options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
 /// The file's last-change time, as nanoseconds since the epoch.
-#[cfg(windows)]
 pub fn modified_ns(info: &std::fs::Metadata) -> i128 {
     info.modified()
         .ok()

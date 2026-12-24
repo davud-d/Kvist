@@ -26,7 +26,10 @@ from typing import ClassVar
 from kernel.agent import model_switch, person_name
 from kernel.agent.agent_state import DEFAULT_MAX_STEPS
 from kernel.bestof.turns import TURN_COMMANDS, TurnResult, parse_turn_goal, run_turn, take_follow_up, turn_refusal
+from kernel.session import model_choice
+from kernel.session.agent_logging import read_session_document
 from kernel.session.durable_json import JsonStorageError
+from kernel.session.session_store import SessionStore
 from kernel.session.session_titler import session_display_title
 from kernel.protocol import leave_signals
 from kernel.protocol.event_session import EventApprovalGate, EventSession
@@ -44,6 +47,7 @@ from kernel.protocol.frontend_protocol import (
     HelloEvent,
     InputRequestEvent,
     InputResponse,
+    NoticeEvent,
     SessionEvent,
     SteerEvent,
     WakeEvent,
@@ -55,7 +59,7 @@ from kernel.protocol.frontend_protocol import (
     is_undo_remembered_message,
     is_unsteer_message,
 )
-from kernel.sandbox.redaction import redact_text, redact_value
+from kernel.sandbox.redaction import redact_text, redact_value, sanitize_display_text
 from kernel.config.user_config import get_saved_provider_or_none
 from kernel.config.version import kvist_version
 from kernel.llm.llm_clients import preload_sdks_in_background
@@ -1075,6 +1079,7 @@ def launch_multi(
     resume: bool | str = False,
     wake: bool = False,
     on_ready: Callable[[EventSession], None] | None = None,
+    open_session: str | None = None,
 ) -> None:
     """Run the real Kvist core behind the multi-turn stdio frontend boundary.
 
@@ -1083,7 +1088,8 @@ def launch_multi(
     goals read from stdin instead of a single goal. ``commands`` are the
     in-process slash-command handlers (see ``CommandContext``). ``on_ready``
     receives the session before it starts serving (the remote daemon asks it
-    which dialogs are still open).
+    which dialogs are still open). ``open_session`` names the session to work in;
+    without it that is the folder's active one, which another window may move.
     """
     source = in_stream if in_stream is not None else sys.stdin
     # The person reads tool calls in their words, never the core's action names (docs/TOOL_VIEW.md).
@@ -1122,8 +1128,10 @@ def launch_multi(
             with open(os.devnull, encoding="utf-8") as null_input:
                 sys.stdin = null_input
                 # A provider given at launch is not a new pick: it must not replace the saved one.
-                agent, _config, _warnings = build_agent_fn(
+                (agent, _config, _warnings), lost_choice = _build_in_session(
+                    build_agent_fn,
                     executor,
+                    open_session,
                     max_steps=DEFAULT_MAX_STEPS,
                     persist_logs=False,
                     verbose=False,
@@ -1137,6 +1145,8 @@ def launch_multi(
             sys.stdin = original_stdin
         agent.config.interactive = True
         session = EventSession(channel, agent)
+        if lost_choice:
+            session.emit(NoticeEvent(lost_choice, "warn"))
         if os.getenv("KVIST_SPACE_CLIENT") == "1":
             ui.status_agent = lambda: session.agent
         if on_ready is not None:
@@ -1144,6 +1154,8 @@ def launch_multi(
 
         def rebuild(provider_override=None, models_override=None, interactive=False, persist_selection=False):
             current = session.agent.config
+            # Not the folder's active session: a window beside this one may have moved that marker.
+            stay = {"session": session.agent.current_session, "effort": current.reasoning_effort}
             # Same stdin guard as the launch build: a credential prompt must
             # not consume the protocol lines the reader thread is waiting on.
             # ``interactive`` instead routes those prompts through the event
@@ -1163,6 +1175,7 @@ def launch_multi(
                         ui=ui,
                         end_session=True,
                         persist_selection=persist_selection,
+                        **stay,
                         **({"interactive_ui": ui} if interactive else {}),
                     )
             finally:
@@ -1181,6 +1194,33 @@ def launch_multi(
             wake=wake,
             state_announced=state_announced,
         )
+
+
+def _build_in_session(build_agent_fn: Callable, executor: SafeExecutor, name: str | None, **options):
+    """Build the agent in session ``name`` with the models and the effort it keeps; returns it and a note for the person.
+
+    What the session keeps wins over the launcher's choice, which is only the default for new sessions. When its
+    provider cannot be used any more (the key or the provider is gone), the session opens with that default.
+    """
+    if not name:
+        return build_agent_fn(executor, **options), ""
+    store = SessionStore(executor.workspace)
+    document = read_session_document(store, name)
+    if not document:
+        raise ValueError(f"Unknown session: {name!r}")
+    choice = model_choice.read(document)
+    if choice is None:
+        return build_agent_fn(executor, session=name, **options), ""
+    own = {"provider_override": choice.provider, "models_override": choice.models, "effort": choice.effort}
+    try:
+        return build_agent_fn(executor, session=name, **{**options, **own}), ""
+    except (RuntimeError, ValueError) as error:
+        reason = sanitize_display_text(str(error))
+    note = (
+        f"This session worked with {choice.provider}, which cannot be used now ({reason}); it goes on with the usual model. / "
+        f"Эта сессия работала с {choice.provider}, сейчас это недоступно ({reason}); она продолжает на обычной модели."
+    )
+    return build_agent_fn(executor, session=name, **options), note
 
 
 def _settle_workspace_state(

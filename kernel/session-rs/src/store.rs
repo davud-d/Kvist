@@ -53,7 +53,7 @@ fn unknown_session(name: &str) -> OpError {
     OpError::Invalid(format!("Unknown session: {}", pytext::repr(name)))
 }
 
-fn resolve_workspace(raw: &str) -> Result<PathBuf> {
+pub fn resolve_workspace(raw: &str) -> Result<PathBuf> {
     let expanded = config::expand_user(Path::new(raw));
     // Python refuses a missing folder itself, before the OS is asked, so it says Errno 2 on Windows too.
     if !expanded.is_dir() {
@@ -65,7 +65,7 @@ fn resolve_workspace(raw: &str) -> Result<PathBuf> {
 
 // --- Titles and notices -------------------------------------------------------
 
-fn text_of<'a>(fields: &'a Object, key: &str) -> Option<&'a str> {
+pub fn text_of<'a>(fields: &'a Object, key: &str) -> Option<&'a str> {
     fields.get(key)?.as_str().filter(|text| !pytext::strip(text).is_empty())
 }
 
@@ -75,6 +75,24 @@ fn display_title(document: &Object) -> String {
         Some(title) => pytext::strip(title).to_string(),
         None => UNNAMED_SESSION_TITLE.to_string(),
     }
+}
+
+/// The title a session was given, "" while it has none.
+#[cfg(unix)]
+pub fn stored_title(workspace: &Path, session: &str) -> String {
+    sessions::read_document(workspace, session).ok().as_ref().and_then(|document| text_of(document, "title")).unwrap_or_default().to_string()
+}
+
+/// Creates and activates a session as `launch` does, without the list of all the others in the answer. The session
+/// that was active stays: another window may be in it.
+#[cfg(unix)]
+pub fn fresh(workspace: &Path) -> Result<String> {
+    let name = sessions::generate_name(workspace)?;
+    if !sessions::create(workspace, &name)? {
+        return Err(OpError::Invalid(format!("Session {} already exists", pytext::repr(&name))));
+    }
+    sessions::save_active(workspace, &name)?;
+    Ok(name)
 }
 
 /// `closed`/`closed_notice` for a session end_session closed, or nothing.

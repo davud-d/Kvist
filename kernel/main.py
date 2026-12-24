@@ -173,7 +173,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--open-session",
         metavar="NAME",
-        help="With --remote or --machine: continue this session of that machine once connected.",
+        help="Work in this session. With --remote or --machine: that machine's, once connected.",
     )
     parser.add_argument(
         "--remote-op",
@@ -2188,6 +2188,8 @@ def build_agent(
     interactive_ui: AgentUI | None = None,
     end_session: bool = False,
     persist_selection: bool = True,
+    session: str | None = None,
+    effort: str | None = None,
 ) -> tuple[LocalAgent, AgentConfig, list[str]]:
     # ``persist_selection`` is False when the provider is not a new pick by the
     # person: a rebuild of the current provider. A provider from AGENT_LLM_PROVIDER
@@ -2197,6 +2199,7 @@ def build_agent(
     # TTY and without it, those questions fail instead of hanging.
     # ``end_session`` offers that tool; only a frontend with a person reading
     # the conversation passes it.
+    # ``session`` opens that session instead of the folder's active one, with the models and the effort it keeps.
     can_ask = interactive_ui is not None or sys.stdin.isatty()
     # Captured before the missing-models wizard may rebind the local ``ui``.
     provided_ui = ui
@@ -2442,7 +2445,7 @@ def build_agent(
         persist_logs=persist_logs,
         stream=provider_supports_streaming(provider),
         verbose=verbose,
-        reasoning_effort=resolve_reasoning_effort(),
+        reasoning_effort=normalize_effort(effort) if effort else resolve_reasoning_effort(),
         title_model=get_saved_title_model() or "",
         compact_model=get_saved_compact_model() or "",
         end_session_enabled=end_session and not lite,
@@ -2474,6 +2477,7 @@ def build_agent(
         ui=agent_ui,
         console=agent_console,
         perf_logger=perf_logger,
+        session=session,
     )
     warnings.extend(getattr(agent, "_storage_warnings", []))
     # The env switch lets a host that owns the config (the cloud runner) start in auto mode without saving it.
@@ -4298,6 +4302,18 @@ def _stdio_role(ctx: CommandContext) -> CommandResult:
     )
 
 
+def _remember_choice(agent, config: AgentConfig) -> str:
+    """Keep the model and the effort with the session too; returns a note when that failed."""
+    from kernel.session import model_choice
+    from kernel.session.durable_json import JsonStorageError
+
+    try:
+        model_choice.remember(agent, config)
+    except (JsonStorageError, OSError) as error:
+        return "\n" + _bi("Not kept for this session", "Для этой сессии не сохранено") + f": {_failure_detail(error)}"
+    return ""
+
+
 def _stdio_effort(ctx: CommandContext) -> CommandResult:
     agent = ctx.session.agent
     if ctx.args:
@@ -4323,6 +4339,7 @@ def _stdio_effort(ctx: CommandContext) -> CommandResult:
         save_reasoning_effort(selected)
     except RuntimeError as error:
         note = _save_failure_note(error)
+    note += _remember_choice(agent, agent.config)
     advisory = effort_advisories(
         agent.config.provider, selected, (agent.config.smart_model, agent.config.fast_model)
     )
@@ -4595,6 +4612,7 @@ def _stdio_models(ctx: CommandContext) -> CommandResult:
             save_models_for_provider(new_config.provider, selected)
     except RuntimeError as error:
         note = _save_failure_note(error)
+    note += _remember_choice(ctx.session.agent, new_config)
     return CommandResult(
         True,
         ("The next model request goes to the new model." if ctx.live else "Models updated.") + note,
@@ -4922,7 +4940,7 @@ def _stdio_provider(ctx: CommandContext) -> CommandResult:
         return CommandResult(False, _failure_detail(error))
     return CommandResult(
         True,
-        f"Provider changed to {provider_label(config.provider)}.",
+        f"Provider changed to {provider_label(config.provider)}." + _remember_choice(ctx.session.agent, config),
         {**_provider_effects(config, warnings), "changed": True},
     )
 
@@ -5700,6 +5718,7 @@ def main() -> None:
                 commands=served_commands(args.commands_off),
                 wake=args.wake,
                 **({"resume": args.resume} if args.resume else {}),
+                **({"open_session": args.open_session} if args.open_session else {}),
             )
         except (RuntimeError, ValueError) as error:
             print(sanitize_display_text(str(error)), file=sys.stderr)
