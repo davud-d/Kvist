@@ -285,7 +285,7 @@ def test_a_block_whose_text_changed_on_disk_is_left_out_and_the_rest_continues(t
 
     assert _assistant(request)["content"][0]["type"] == "text"
     assert SIGNATURE not in json.dumps(request)
-    assert "thinking" not in request  # a tool turn without its block: this step runs without thinking
+    assert request["thinking"]["type"] == "adaptive"  # a tool turn may lack its block; thinking itself goes on
     assert [message["role"] for message in agent._state.native_messages][:4] == ["system", "user", "assistant", "tool"]
 
 

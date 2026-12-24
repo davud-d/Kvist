@@ -665,7 +665,6 @@ def test_json_mode_rejection_keeps_the_rest_of_the_request_and_warns():
     agent = SimpleNamespace(
         config=SimpleNamespace(
             provider="deepseek",
-            model_temperature=0.0,
             api_timeout=30,
             reasoning_effort="medium",
         ),
@@ -692,15 +691,13 @@ def test_json_mode_rejection_keeps_the_rest_of_the_request_and_warns():
     assert warnings, "dropping JSON mode must be surfaced, not silent"
 
 
-def test_cached_json_mode_rejection_still_falls_through_to_a_temperature_error():
+def test_cached_json_mode_rejection_still_falls_through_to_the_bare_request():
     """A step that skips the known-rejected response_format attempt must still
     reach the bare fallback tier when a *different* kwarg is refused next.
 
     Regression: the cache-hit path once returned straight from the narrowed
-    retry, bypassing the tier that strips ``temperature`` for models (o1/o3
-    and similar) that fix it to 1 and error on any other value — so a model
-    that failed both checks crashed every step after the first instead of
-    recovering on the bare fallback like a fresh rejection does.
+    retry, so a model that failed both checks crashed every step after the
+    first instead of recovering on the bare fallback like a fresh rejection does.
     """
     from kernel.agent import agent_model
     provider = "openai"
@@ -712,17 +709,13 @@ def test_cached_json_mode_rejection_still_falls_through_to_a_temperature_error()
     class Completions:
         def create(self, **kwargs):
             attempts.append(kwargs)
-            if "temperature" in kwargs:
-                raise RuntimeError(
-                    "Unsupported value: 'temperature' does not support 0.1 "
-                    "with this model. Only the default (1) value is supported."
-                )
+            if "stream_options" in kwargs:
+                raise RuntimeError("Unknown parameter: 'stream_options'.")
             return "ok"
 
     agent = SimpleNamespace(
         config=SimpleNamespace(
             provider=provider,
-            model_temperature=0.1,
             api_timeout=30,
             reasoning_effort="medium",
         ),
@@ -735,13 +728,12 @@ def test_cached_json_mode_rejection_still_falls_through_to_a_temperature_error()
     )
 
     result = agent_model._create_json_completion(
-        agent, model, [{"role": "user", "content": "hi"}]
+        agent, model, [{"role": "user", "content": "hi"}], stream=True
     )
 
     assert result == "ok"
     assert all("response_format" not in call for call in attempts)
-    assert "temperature" not in attempts[-1]
-    assert (provider, model) in agent_model._TEMPERATURE_UNSUPPORTED
+    assert "stream_options" in attempts[0] and "stream_options" not in attempts[-1]
 
 
 def test_json_mode_warning_prints_once_per_run_not_once_per_step():
@@ -765,7 +757,6 @@ def test_json_mode_warning_prints_once_per_run_not_once_per_step():
     agent = SimpleNamespace(
         config=SimpleNamespace(
             provider=provider,
-            model_temperature=0.1,
             api_timeout=30,
             reasoning_effort="medium",
         ),

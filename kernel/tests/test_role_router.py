@@ -24,7 +24,7 @@ from kernel.agent.role_router import (
 class FakeClient:
     """Fake OpenAI-compatible client for testing the router.
 
-    Tracks calls, stores messages/model/temperature/max_tokens.
+    Tracks calls, stores messages/model/max_tokens.
     Can be configured to return a specific role, raise, or count calls.
     """
 
@@ -556,18 +556,17 @@ class TestLLMMessagesIncludeRouterPromptAndUserGoal:
         assert messages[1]["role"] == "user"
         assert "абракадабра diagnostic" in messages[1]["content"]
 
-    def test_temperature_and_max_tokens(self, monkeypatch):
+    def test_the_request_has_a_token_limit_and_no_temperature(self, monkeypatch):
         monkeypatch.setattr(role_router, "_load_router_prompt", lambda: "route")
         client = _make_client(role="chat")
         route_role_decision_with_llm(
             "абракадабра diagnostic",
             client=client,
             model="my-model",
-            temperature=0.0,
         )
         kwargs = client.last_kwargs
         assert kwargs["model"] == "my-model"
-        assert kwargs["temperature"] == 0.0
+        assert "temperature" not in kwargs
         assert kwargs["max_tokens"] == role_router._ROUTER_MAX_TOKENS
 
 

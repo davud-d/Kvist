@@ -44,6 +44,7 @@ from kernel.llm.llm_clients import (
     side_session_id,
     takes_request_headers,
     AnthropicCompatibleClient,
+    ModelRefused,
     fallback_candidates_for_model,
     FREEFLOW_PROVIDER,
     is_custom_provider,
@@ -77,6 +78,7 @@ from kernel.agent.native_tools import (
     ToolCallRequest,
     assistant_message,
     compact_history,
+    drop_thinking_blocks,
     text_protocol_messages,
     tool_message,
     decode_arguments,
@@ -90,6 +92,7 @@ from kernel.llm.reasoning_effort import (
     PERSISTENT,
     THINKING_STYLE_KEY,
     is_reasoning_error,
+    is_thinking_history_error,
     merge_reasoning_kwargs,
     normalize_effort,
     other_thinking_style,
@@ -644,7 +647,8 @@ def _probe_tool_result(self, request: dict[str, Any], message: Any, call: Any) -
 
 def _failed_probe_verdict(self, error: Exception) -> tuple[bool | None, str]:
     self._ui.debug_print(f"[native tools] probe request failed: {redact_text(str(error))}")
-    return (None, "probe_failed") if _is_transient_error(error) else (False, "provider_rejected")
+    unanswered = _is_transient_error(error) or isinstance(error, ModelRefused)
+    return (None, "probe_failed") if unanswered else (False, "provider_rejected")
 
 
 def _transient_error_types() -> tuple[type[BaseException], ...]:
@@ -715,10 +719,9 @@ def call_native_action_model(
             _note_rate_limit(self, error)
             if wait_out_usage_limit(self, error):
                 continue
-            if "temperature" in str(error).casefold() and _sends_temperature(self, model):
-                # A reasoning model the id pattern does not know yet: learned
-                # once, and the same turn is asked again without it.
-                _TEMPERATURE_UNSUPPORTED.add((self.config.provider, model))
+            if is_thinking_history_error(error) and drop_thinking_blocks(messages):
+                # Something before a signed thought changed. The thoughts go once, the work and thinking itself go on.
+                self._ui.debug_print(f"[thinking] earlier thoughts refused, asking without them: {redact_text(str(error))}")
                 continue
             if self._state.carried_to_model and refuses_wire(error):
                 # Most likely the history of the model before this one; the run opens a new conversation first.
@@ -830,8 +833,6 @@ def _send_native_turn(
         "tools": tools,
         "timeout": self.config.api_timeout,
     }
-    if _sends_temperature(self, model):
-        request["temperature"] = self.config.model_temperature
     # Persistent turns run for hours: only a streamed one can be stopped on the provider's side.
     merge_reasoning_kwargs(
         request, self.config.provider, self.config.reasoning_effort, long_run=self.config.stream
@@ -868,23 +869,6 @@ def _request_whole_turn(self, request: dict[str, Any]) -> NativeTurn:
     turn.last_call_open = getattr(choice, "last_call_open", False) is True
     self._last_reasoning_seconds = _thinking_seconds(time.monotonic() - started, bool(turn.reasoning))
     return turn
-
-
-# Reasoning models fix temperature at its default and refuse any other value
-# ("Unsupported value: 'temperature' does not support 0.1"), and the native
-# path had no way back from that refusal: every turn of the run failed.
-_REASONING_MODEL_RE = re.compile(r"^(?:o\d+(?:-|$)|gpt-5|gpt-6|deepseek-reasoner)")
-
-
-def is_reasoning_model(model: str) -> bool:
-    """A model id from a family that reasons before answering (vendor prefix ignored)."""
-    return bool(_REASONING_MODEL_RE.match(model.rsplit("/", 1)[-1].strip().casefold()))
-
-
-def _sends_temperature(self, model: str) -> bool:
-    if is_reasoning_model(model):
-        return False
-    return (self.config.provider, model) not in _TEMPERATURE_UNSUPPORTED
 
 
 def _usage_token_count(usage: Any, key: str) -> int | None:
@@ -1974,6 +1958,14 @@ def _request_session_id(self, request_kwargs: dict[str, Any]) -> str:
     return side_session_id(self.llm_session_id, kind)
 
 
+def _asking_part(self, request_kwargs: dict[str, Any]) -> str:
+    """Which part of Kvist makes the request, as its headers name it."""
+    kind = request_kwargs.get(USAGE_KIND_KEY) or getattr(self, "usage_kind", None)
+    if kind is not None and kind not in OWN_USAGE_KINDS:
+        return kind
+    return "helper" if getattr(self, "is_helper", False) is True else "main"
+
+
 def _retry_with_demanded_header(self, request_kwargs: dict[str, Any], error: Exception):
     """Resend once with the conversation-id header a gateway says is missing, and remember it for this provider.
 
@@ -2015,7 +2007,9 @@ def _create_completion_with_reasoning_fallback(self, request_kwargs: dict[str, A
     guessed from the model name and a new model is a guess that can be wrong.
     Effort is only dropped when the fallbacks are refused too.
     """
-    headers = request_session_headers(self.config.provider, _request_session_id(self, request_kwargs))
+    headers = request_session_headers(
+        self.config.provider, _request_session_id(self, request_kwargs), _asking_part(self, request_kwargs)
+    )
     if headers and "extra_headers" not in request_kwargs:
         request_kwargs = {**request_kwargs, "extra_headers": headers}
     stripped = strip_reasoning_kwargs(request_kwargs)
@@ -2080,12 +2074,6 @@ def _warn_json_mode_dropped(self, error: Exception | None, key: tuple[str, str])
 # `_warn_json_mode_dropped`) and resets every run.
 _JSON_MODE_UNSUPPORTED: set[tuple[str, str]] = set()
 
-# (provider, model) -> the provider has already rejected a non-default
-# temperature once this process (reasoning-tier models like o1/o3 fix it to 1
-# and error on anything else). Silent, unlike the two caches above: losing
-# temperature control changes nothing the model formats or the user parses,
-# so there is nothing here worth nagging about every step.
-_TEMPERATURE_UNSUPPORTED: set[tuple[str, str]] = set()
 # (provider, endpoint, model) -> the API its requests go to.
 _PROTOCOLS: dict[tuple[str, str, str], str] = {}
 # (provider, model) pairs that refused a tool added mid-conversation.
@@ -2102,14 +2090,11 @@ def _create_json_completion(
 ):
     safe_messages = redact_value(messages)
     assert isinstance(safe_messages, list)
-    temperature_key = (self.config.provider, model)
     request_kwargs: dict[str, Any] = {
         "model": model,
         "messages": safe_messages,
         "timeout": self.config.api_timeout,
     }
-    if temperature_key not in _TEMPERATURE_UNSUPPORTED:
-        request_kwargs["temperature"] = self.config.model_temperature
     json_mode_key = (self.config.provider, model)
     wants_json_mode = json_mode and provider_supports_json_mode(self.config.provider)
     known_unsupported = wants_json_mode and json_mode_key in _JSON_MODE_UNSUPPORTED
@@ -2136,7 +2121,7 @@ def _create_json_completion(
     # only the parameter that was refused before giving up the rest. A known
     # rejection from an earlier step skips straight here without repeating it
     # — but still falls through to the fallback tier below on a further
-    # failure (e.g. a fixed-temperature model), same as a fresh rejection.
+    # failure, same as a fresh rejection.
     if known_unsupported or "response_format" in request_kwargs:
         _JSON_MODE_UNSUPPORTED.add(json_mode_key)
         narrowed = {k: v for k, v in request_kwargs.items() if k != "response_format"}
@@ -2146,19 +2131,11 @@ def _create_json_completion(
         except Exception as error:
             if not _supports_plain_json_fallback(error):
                 raise
-            first_error = error
 
     fallback_kwargs: dict[str, Any] = {
         "model": model,
         "messages": safe_messages,
     }
-    # Omit temperature when the first error was temperature-related so that the
-    # fallback request does not repeat the same failure, and remember it so the
-    # next step does not send temperature at all.
-    if first_error is not None and "temperature" in str(first_error).casefold():
-        _TEMPERATURE_UNSUPPORTED.add(temperature_key)
-    elif temperature_key not in _TEMPERATURE_UNSUPPORTED:
-        fallback_kwargs["temperature"] = self.config.model_temperature
     if stream:
         fallback_kwargs["stream"] = True
     return _send_completion(self, fallback_kwargs)
@@ -2612,6 +2589,8 @@ def wait_out_usage_limit(self, error: Exception) -> bool:
 
 
 def _should_retry_model_error(error: Exception) -> bool:
+    if isinstance(error, ModelRefused):
+        return False
     message = str(error).casefold()
 
     # Never retry these errors

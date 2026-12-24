@@ -1808,7 +1808,7 @@ class LocalAgent:
                 client=self.client,
                 model=self.config.fast_model,
                 extra_headers=request_session_headers(
-                    self.config.provider, side_session_id(self.llm_session_id, "router")
+                    self.config.provider, side_session_id(self.llm_session_id, "router"), "router"
                 ),
                 context=context,
                 on_reply=self._count_router_call,

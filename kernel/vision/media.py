@@ -256,7 +256,7 @@ def _extra_headers_kwargs(agent: Any) -> dict[str, Any]:
     from kernel.llm.llm_clients import request_session_headers
 
     media_session = str(uuid.uuid5(uuid.UUID(agent.llm_session_id), "media"))
-    headers = request_session_headers(agent.config.provider, media_session)
+    headers = request_session_headers(agent.config.provider, media_session, "media")
     return {"extra_headers": headers} if headers else {}
 
 

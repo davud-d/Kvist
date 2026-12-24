@@ -623,7 +623,6 @@ def _run_role_routing_test(case: LiveTestCase, freeflow_client, fast_model, monk
             user_goal=case.input,
             client=freeflow_client,
             model=fast_model,
-            temperature=0.0,
         )
     except Exception as error:
         # Check if this is a skippable error
@@ -834,7 +833,6 @@ def test_live_llm_connection(freeflow_client, fast_model, monkeypatch):
             user_goal="Create a Python script",
             client=freeflow_client,
             model=fast_model,
-            temperature=0.0,
         )
     except Exception as error:
         is_skippable, skip_reason = is_llm_error_skippable(str(error))

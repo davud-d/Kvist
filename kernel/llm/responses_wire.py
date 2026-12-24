@@ -182,7 +182,7 @@ def collect(chunks: Any) -> NS:
 def _request(kwargs: dict) -> dict:
     """A chat-completion request as ``responses.create`` takes it, for an OpenAI-compatible provider."""
     request = {key: value for key, value in kwargs.items()
-               if key in ("model", "timeout", "temperature", "extra_body", "extra_headers", "prompt_cache_key")}
+               if key in ("model", "timeout", "extra_body", "extra_headers", "prompt_cache_key")}
     request["input"] = input_items(kwargs["messages"], system_role="system", namespace=None)
     # Kvist keeps the conversation itself; the reasoning comes back encrypted so it can be replayed.
     request["store"] = False

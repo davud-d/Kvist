@@ -729,7 +729,6 @@ _EFFORT_LADDER = ("none", "minimal", "instant", "low")
 
 def _request_completion(caller: _ModelCaller, model: str, messages: list[dict], stream: bool) -> Any:
     # Completion has its own latency policy, independent of chat's /effort or env.
-    # Omit sampling controls: reasoning-only models often reject temperature.
     kwargs: dict[str, Any] = {
         "model": model, "messages": redact_value(messages),
         "timeout": min(caller.config.api_timeout, 4.0),

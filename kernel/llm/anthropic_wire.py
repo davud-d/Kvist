@@ -17,6 +17,9 @@ from kernel.vision.vision import anthropic_content
 # request, ever reads it.
 THINKING_KEY = "anthropic_thinking"
 _THINKING_TYPES = ("thinking", "redacted_thinking")
+# Where a kept block stood in its turn: 1 behind the words, 2 behind the first call, and so on; absent
+# before everything. Kvist's own note, taken off before the block goes back.
+PLACE_KEY = "kvist_place"
 
 
 def tools_to_anthropic(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -70,27 +73,65 @@ def _tool_input(arguments: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _signed_blocks(item: dict[str, Any], model: str | None) -> list[dict[str, Any]]:
-    """The turn's thinking blocks, when this request is to the model that wrote them.
+def reads_thinking_of(writer: str, reader: str) -> bool:
+    """Whether a request to ``reader`` carries the thinking ``writer`` signed.
 
-    The signature ties a block to the model and to everything before it, so
-    another model's blocks are left out rather than sent to be refused.
+    Between Claude models it always does: the API itself drops, unbilled, a block the model cannot read,
+    and only it knows which those are. Any other pair is refused, so there the writer must be the reader.
     """
+    from kernel.llm.reasoning_effort import is_claude
+
+    return writer == reader or (is_claude(writer) and is_claude(reader))
+
+
+def signed_thinking(blocks: Any) -> list[dict[str, Any]]:
+    """The thinking blocks of a reply as they must go back: text and signature, or the opaque data.
+
+    The signature holds the whole thought, encrypted; the text is a summary and may be empty. A block
+    without its signature (a gateway that drops it) cannot be replayed, so it is not kept. A block that
+    stood behind the reply's words or a call says so under ``PLACE_KEY``.
+    """
+    kept: list[dict[str, Any]] = []
+    place = 0
+    for block in blocks or []:
+        kind = getattr(block, "type", None)
+        entry: dict[str, Any] | None = None
+        if kind == "tool_use":
+            place = max(place, 1) + 1
+        elif kind == "text":
+            place = max(place, 1)
+        elif kind == "thinking" and getattr(block, "signature", None):
+            entry = {"type": "thinking", "thinking": block.thinking, "signature": block.signature}
+        elif kind == "redacted_thinking" and getattr(block, "data", None):
+            entry = {"type": "redacted_thinking", "data": block.data}
+        if entry is not None:
+            kept.append({**entry, PLACE_KEY: place} if place else entry)
+    return kept
+
+
+def _signed_blocks(item: dict[str, Any], model: str | None) -> list[tuple[int, dict[str, Any]]]:
+    """The turn's thinking blocks this request may carry, each with its place in the turn."""
     held = item.get(THINKING_KEY)
-    if not held or model is None or held.get("model") != model:
+    if not held or model is None or not reads_thinking_of(str(held.get("model")), model):
         return []
-    return [dict(block) for block in held["blocks"]]
+    return [
+        (block.get(PLACE_KEY, 0), {key: value for key, value in block.items() if key != PLACE_KEY})
+        for block in held["blocks"]
+    ]
 
 
 def _assistant_blocks(item: dict[str, Any], model: str | None) -> list[dict[str, Any]]:
-    # Thinking blocks come first and word for word: a changed byte is a 400.
-    blocks: list[dict[str, Any]] = _signed_blocks(item, model)
+    """The turn as the model wrote it: a thinking block that is changed or moved is a 400."""
+    thinking = _signed_blocks(item, model)
+    blocks = [block for place, block in thinking if place == 0]
     text = item.get("content")
     if isinstance(text, str) and text:
         blocks.append({"type": "text", "text": text})
     elif isinstance(text, list):
         blocks.extend(anthropic_content(text))
-    for call in item["tool_calls"]:
+    calls = item["tool_calls"]
+    for number, call in enumerate(calls, 1):
+        blocks.extend(block for place, block in thinking if place == number)
         function = call["function"]
         blocks.append(
             {
@@ -100,6 +141,7 @@ def _assistant_blocks(item: dict[str, Any], model: str | None) -> list[dict[str,
                 "input": _tool_input(function.get("arguments")),
             }
         )
+    blocks.extend(block for place, block in thinking if place > len(calls))
     return blocks
 
 
@@ -121,14 +163,15 @@ def _answer_with_thinking(item: dict[str, Any], model: str | None) -> Any:
         return content
     if isinstance(content, str):
         content = [{"type": "text", "text": content}] if content else []
-    return [*thinking, *content]
+    before = [block for place, block in thinking if place == 0]
+    return [*before, *content, *(block for place, block in thinking if place)]
 
 
 def replays_tool_use_without_thinking(messages: list[dict[str, Any]]) -> bool:
     """Whether a replayed assistant turn that called a tool lacks its thinking block.
 
-    With thinking on, Anthropic refuses such a history, so the caller turns
-    thinking off for that request instead.
+    Matters to the models with a thinking budget only: they refuse such a history while thinking is on.
+    With adaptive thinking the model itself may skip a thought, and the turn is valid without one.
     """
     for message in messages:
         content = message["content"]
@@ -145,7 +188,7 @@ def history_to_anthropic(items: list[dict[str, Any]], model: str | None = None) 
     Results of parallel calls arrive as consecutive ``role: tool`` messages;
     Anthropic wants them together in one user message, right after the
     assistant turn that made the calls. ``model`` is the one the request goes
-    to: an assistant turn's signed thinking blocks are replayed only to it.
+    to: it decides which of the signed thinking blocks go along (``reads_thinking_of``).
     """
     messages: list[dict[str, Any]] = []
     # A system message must follow a user turn and come before the assistant's or the end.

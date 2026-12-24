@@ -20,10 +20,12 @@ from anthropic._types import not_given
 from anthropic.lib.streaming import MessageStream
 from anthropic.types import RawMessageStreamEvent, RedactedThinkingBlock, TextBlock, ThinkingBlock, ToolUseBlock
 
+from kernel.agent import agent_model, agent_runtime
 from kernel.agent.agent import LocalAgent
 from kernel.agent.agent_model import call_native_action_model
 from kernel.agent.agent_state import AgentConfig
-from kernel.agent.native_tools import assistant_message, tool_message
+from kernel.agent.metered import USAGE_KIND_KEY
+from kernel.agent.native_tools import ADDED_TOOLS, assistant_message, tool_message
 from kernel.llm import llm_clients
 from kernel.llm.anthropic_wire import THINKING_KEY, history_to_anthropic
 from kernel.llm.llm_clients import AnthropicCompatibleClient
@@ -232,10 +234,40 @@ def test_the_blocks_go_first_and_unchanged_to_the_model_that_wrote_them():
     assert [block["type"] for block in content] == ["thinking", "redacted_thinking", "text", "tool_use"]
 
 
-def test_another_model_gets_no_blocks():
-    sent = history_to_anthropic([_assistant_with_blocks()], model=OTHER_MODEL)
+def test_another_claude_gets_the_blocks_and_a_foreign_model_does_not():
+    claude = history_to_anthropic([_assistant_with_blocks()], model=OTHER_MODEL)
+    foreign = history_to_anthropic([_assistant_with_blocks()], model="glm-4.6")
 
-    assert [block["type"] for block in sent[0]["content"]] == ["text", "tool_use"]
+    assert claude[0]["content"][:2] == EXPECTED_BLOCKS
+    assert [block["type"] for block in foreign[0]["content"]] == ["text", "tool_use"]
+
+
+def test_a_thought_between_calls_goes_back_to_its_place():
+    """Claude writes a note right before the call it introduces, and a moved block is a 400."""
+    client, sdk = _client()
+    written = [
+        ThinkingBlock(type="thinking", thinking="", signature="s0"),
+        TextBlock(type="text", text="Looking."),
+        ThinkingBlock(type="thinking", thinking="note one", signature="s1"),
+        ToolUseBlock(type="tool_use", id="c1", name="read_file", input={"path": "a"}),
+        ThinkingBlock(type="thinking", thinking="note two", signature="s2"),
+        ToolUseBlock(type="tool_use", id="c2", name="read_file", input={"path": "b"}),
+    ]
+    sdk.replies.append(SimpleNamespace(content=written, stop_reason="tool_use", usage=None))
+    message = _ask(client).choices[0].message
+    calls = [
+        {"id": call.id, "type": "function", "function": {"name": call.function.name, "arguments": call.function.arguments}}
+        for call in message.tool_calls
+    ]
+    held = {"provider": "anthropic", "model": MODEL, "blocks": message.thinking_blocks}
+    turn = {"role": "assistant", "content": message.content, "tool_calls": calls, THINKING_KEY: held}
+
+    [sent] = history_to_anthropic([turn], model=MODEL)
+
+    assert [block.get("signature") or block.get("id") or block["text"] for block in sent["content"]] == [
+        "s0", "Looking.", "s1", "c1", "s2", "c2",
+    ]
+    assert sent["content"][2] == {"type": "thinking", "thinking": "note one", "signature": "s1"}
 
 
 def test_an_answer_without_calls_keeps_its_blocks_in_front_of_the_text():
@@ -267,22 +299,23 @@ def test_thinking_stays_on_when_every_replayed_tool_turn_has_its_blocks():
     )
 
     request = sdk.requests[0]
-    assert request["thinking"] == {"type": "adaptive"}
+    assert request["thinking"] == {"type": "adaptive", "display": "summarized"}
     assert [message["content"][0]["type"] for message in request["messages"] if message["role"] == "assistant"] == [
         "thinking",
         "thinking",
     ]
 
 
-def test_thinking_is_turned_off_only_for_a_history_where_a_tool_turn_lost_its_blocks():
+@pytest.mark.parametrize(("model", "kept"), [(MODEL, True), ("claude-opus-4-8", True), ("claude-sonnet-4-5", False)])
+def test_a_tool_turn_without_a_thought_turns_thinking_off_only_where_the_api_demands_it(model, kept):
     client, sdk = _client()
     sdk.replies.append(_whole_reply(call=False))
 
     client.chat.completions.create(
-        model=MODEL, messages=_history(blocks_on=(True, False)), tools=TOOLS, reasoning_effort="high"
+        model=model, messages=_history(blocks_on=(True, False)), tools=TOOLS, reasoning_effort="high"
     )
 
-    assert "thinking" not in sdk.requests[0]
+    assert ("thinking" in sdk.requests[0]) is kept
 
 
 # ── the chain through the agent ────────────────────────────────────────────
@@ -316,7 +349,7 @@ def test_the_blocks_of_a_turn_come_back_word_for_word_on_the_next_request(tmp_pa
     assert json.dumps(assistant["content"][:2]) == json.dumps(EXPECTED_BLOCKS)
 
 
-def test_blocks_are_not_sent_to_another_model_and_that_step_runs_without_thinking(tmp_path):
+def test_a_switch_to_another_claude_keeps_the_thoughts_and_the_thinking(tmp_path):
     agent, sdk = _agent(tmp_path, stream=False)
     sdk.replies.append(_whole_reply())
     messages, _turn = _first_turn(agent)
@@ -328,9 +361,95 @@ def test_blocks_are_not_sent_to_another_model_and_that_step_runs_without_thinkin
 
     second = sdk.requests[1]
     assert second["model"] == OTHER_MODEL
-    assert "thinking_blocks" not in json.dumps(second)
-    assert SIGNATURE not in json.dumps(second)
-    assert "thinking" not in second
+    assert SIGNATURE in json.dumps(second)
+    assert "thinking" in second
+
+
+def _bad_request(message: str) -> anthropic.BadRequestError:
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    return anthropic.BadRequestError(message, response=httpx.Response(400, request=request), body=None)
+
+
+def test_thoughts_the_api_refuses_are_dropped_once_and_the_step_goes_on_thinking(tmp_path):
+    agent, sdk = _agent(tmp_path, stream=False)
+    sdk.replies.append(_whole_reply())
+    messages, _turn = _first_turn(agent)
+    refusal = _bad_request(
+        "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', 'message': 'messages.1.content.0: "
+        "Invalid `signature` in `thinking` block. The block is bound to a different conversation.'}}"
+    )
+    sdk.replies += [refusal, _whole_reply(call=False)]
+
+    turn = call_native_action_model(agent, messages, TOOLS)
+
+    assert turn.content == "Looking."
+    assert SIGNATURE in json.dumps(sdk.requests[1]) and SIGNATURE not in json.dumps(sdk.requests[2])
+    assert "thinking" in sdk.requests[2]
+
+
+def test_a_refused_late_tool_is_left_out_and_the_step_goes_on(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_model, "_LATE_TOOLS_REFUSED", set())
+    agent, sdk = _agent(tmp_path, stream=False)
+    messages = [{"role": "system", "content": "sys"}, {"role": "user", "content": "go"},
+                {"role": "system", "content": "", ADDED_TOOLS: TOOLS}]
+    sdk.replies += [_bad_request("tool_addition: this model takes no such block"), _whole_reply(call=False)]
+
+    call_native_action_model(agent, messages, TOOLS)
+
+    assert "tool_addition" in json.dumps(sdk.requests[0]) and "tool_addition" not in json.dumps(sdk.requests[1])
+
+
+# ── a reply the safety check stopped ───────────────────────────────────────
+
+
+def _stopped(stream: bool) -> Any:
+    details = {"type": "refusal", "category": "cyber", "explanation": "too many requests about it"}
+    if not stream:
+        return SimpleNamespace(content=[], stop_reason="refusal", stop_details=SimpleNamespace(**details), usage=None)
+    raw = [
+        {"type": "message_start", "message": {
+            "id": "msg_1", "type": "message", "role": "assistant", "model": MODEL, "content": [],
+            "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 12, "output_tokens": 1}}},
+        {"type": "message_delta", "delta": {"stop_reason": "refusal", "stop_sequence": None, "stop_details": details},
+         "usage": {"output_tokens": 1}},
+        {"type": "message_stop"},
+    ]
+    return [construct_type(type_=RawMessageStreamEvent, value=event) for event in raw]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_a_stopped_reply_is_said_once_and_never_retried(tmp_path, stream):
+    agent, sdk = _agent(tmp_path, stream=stream)
+    sdk.replies.append(_stopped(stream))
+    messages = [{"role": "system", "content": "sys"}, {"role": "user", "content": "go"}]
+
+    with pytest.raises(llm_clients.ModelRefused, match="cyber") as stopped:
+        call_native_action_model(agent, messages, TOOLS)
+
+    assert len(sdk.requests) == 1
+    assert "too many requests" not in str(stopped.value) and "too many requests" in stopped.value.english
+    agent._state.response_language = "ru"
+    said = agent_runtime._handle_model_error(agent, 1, stopped.value, 0.0)
+    assert said.startswith("Проверка безопасности Claude") and "cyber" in said
+
+
+# ── who is asking ──────────────────────────────────────────────────────────
+
+
+def test_every_part_of_kvist_signs_its_requests_with_its_own_name_and_conversation(tmp_path):
+    agent, sdk = _agent(tmp_path, stream=False)
+    ask = agent_model._create_completion_with_reasoning_fallback
+    request = {"model": MODEL, "messages": [{"role": "user", "content": "hi"}], "timeout": 7}
+    kinds = (None, "title", "classifier")
+    for kind in kinds:
+        sdk.replies.append(_whole_reply(call=False))
+        ask(agent, {**request, **({USAGE_KIND_KEY: kind} if kind else {})})
+
+    headers = [sent["extra_headers"] for sent in sdk.requests]
+    assert [sent["x-kvist-agent"] for sent in headers] == ["main", "title", "classifier"]
+    assert headers[0]["x-kvist-session-id"] == agent.llm_session_id
+    assert len({sent["x-kvist-session-id"] for sent in headers}) == 3
+    assert all(sent["timeout"] == 7 for sent in sdk.requests)
 
 
 def test_blocks_are_not_sent_under_another_provider_name(tmp_path):

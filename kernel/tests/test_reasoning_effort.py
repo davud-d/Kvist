@@ -12,8 +12,8 @@ from kernel.llm.reasoning_effort import (
     DEFAULT_EFFORT,
     EFFORT_LEVELS,
     anthropic_request_config,
-    anthropic_thinking_config,
     anthropic_uses_adaptive_thinking,
+    effort_advisories,
     effort_advisory,
     is_reasoning_error,
     merge_reasoning_kwargs,
@@ -109,11 +109,11 @@ def test_merge_preserves_an_existing_extra_body_entry():
 
 
 def test_strip_removes_reasoning_effort_and_nested_reasoning():
-    kwargs = {"model": "x", "temperature": 0.1}
+    kwargs = {"model": "x", "timeout": 5}
     merge_reasoning_kwargs(kwargs, "openrouter", "high")
     merge_reasoning_kwargs(kwargs, "openai", "high")
     cleaned = strip_reasoning_kwargs(kwargs)
-    assert cleaned == {"model": "x", "temperature": 0.1}
+    assert cleaned == {"model": "x", "timeout": 5}
 
 
 def test_strip_keeps_unrelated_extra_body_keys():
@@ -186,15 +186,48 @@ def test_advisory_always_warns_for_custom_providers():
 # ── anthropic thinking translation ──────────────────────────────────────────
 
 
-def test_anthropic_thinking_config_raises_false_to_the_minimum():
-    # Thinking-off is the state where an Anthropic model narrates an action
-    # instead of emitting one, so "false" buys the cheapest thinking, not none.
-    assert anthropic_thinking_config("false") == anthropic_thinking_config("low")
+HAIKU = "claude-haiku-5-5"
+OLD_HAIKU = "claude-haiku-4-5"
 
 
-def test_anthropic_thinking_config_scales_the_budget():
-    low = anthropic_thinking_config("low")["budget_tokens"]
-    high = anthropic_thinking_config("max")["budget_tokens"]
+@pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-5-5", "claude-opus-4-8", "claude-sonnet-4-5", "claude-fable-5-2"])
+def test_no_claude_but_haiku_can_be_told_not_to_think(model):
+    """Without thinking these models write a call into the text instead of emitting it, and nothing runs."""
+    assert anthropic_request_config(model, "false") == anthropic_request_config(model, "low")
+    advisory = effort_advisories("anthropic", "false", (model,))
+    assert "cannot be turned off" in advisory and "не отключаются" in advisory and "Warning" not in advisory
+
+
+def test_haiku_may_work_without_thinking_and_the_person_is_warned():
+    assert anthropic_request_config(HAIKU, "false") == {"thinking": {"type": "disabled"}, "output_config": {"effort": "low"}}
+    assert anthropic_request_config(OLD_HAIKU, "false") == {}
+    warning = effort_advisories("anthropic", "false", (HAIKU, HAIKU))
+    assert warning.count("Warning") == 1 and "mix up its tools" in warning and "путаться в инструментах" in warning
+
+
+def test_each_of_the_two_models_is_spoken_of():
+    advisory = effort_advisories("anthropic", "false", ("claude-opus-5-6", HAIKU))
+    assert "claude-opus-5-6: thinking cannot be turned off" in advisory and f"Warning: {HAIKU}" in advisory
+
+
+def test_the_warning_comes_wherever_thinking_really_goes_off():
+    assert "Warning" in effort_advisories("deepseek", "false", ("deepseek-v4-pro",))
+    assert "Warning" in effort_advisories("openrouter", "false", ("deepseek/deepseek-v4",))
+    assert "Warning" not in effort_advisories("openrouter", "false", ("anthropic/claude-opus-5-5",))
+    assert "Warning" not in effort_advisories("openai", "false", ("gpt-6-sol",))
+    assert effort_advisories("deepseek", "high", ("deepseek-v4-pro",)) is None
+
+
+def test_openrouter_keeps_a_claude_thinking():
+    off = {"extra_body": {"reasoning": {"effort": "none"}}}
+    assert reasoning_request_kwargs("openrouter", "false", "anthropic/claude-opus-5-5") == {
+        "extra_body": {"reasoning": {"effort": "low"}}
+    }
+    assert reasoning_request_kwargs("openrouter", "false", "anthropic/claude-haiku-5-5") == off
+
+
+def test_the_old_models_budget_grows_with_the_level():
+    low, high = (anthropic_request_config("claude-sonnet-4-5", level)["thinking"]["budget_tokens"] for level in ("low", "max"))
     assert 0 < low < high
 
 
@@ -208,7 +241,7 @@ def _fake_anthropic(record: dict):
     return SimpleNamespace(messages=SimpleNamespace(create=create))
 
 
-def test_anthropic_wrapper_enables_thinking_and_drops_temperature():
+def test_anthropic_wrapper_enables_thinking_and_never_sends_a_temperature():
     client = AnthropicCompatibleClient(api_key="test-key")
     record: dict = {}
     client._client = _fake_anthropic(record)
@@ -230,7 +263,7 @@ def test_modern_anthropic_models_receive_adaptive_effort_config():
     assert anthropic_uses_adaptive_thinking("cc/claude-sonnet-5")
     assert not anthropic_uses_adaptive_thinking("claude-sonnet-4-5-20250929")
     assert anthropic_request_config("claude-sonnet-5", "medium") == {
-        "thinking": {"type": "adaptive"},
+        "thinking": {"type": "adaptive", "display": "summarized"},
         "output_config": {"effort": "medium"},
     }
 
@@ -254,7 +287,7 @@ def test_modern_anthropic_models_receive_adaptive_effort_config():
 def test_new_and_unknown_claude_models_use_adaptive_thinking(model):
     assert anthropic_uses_adaptive_thinking(model)
     assert anthropic_request_config(model, "low") == {
-        "thinking": {"type": "adaptive"},
+        "thinking": {"type": "adaptive", "display": "summarized"},
         "output_config": {"effort": "low"},
     }
 
@@ -293,30 +326,13 @@ def test_anthropic_wrapper_sends_effort_for_sonnet_5():
         temperature=0.1,
         reasoning_effort="medium",
     )
-    assert record["thinking"] == {"type": "adaptive"}
+    assert record["thinking"] == {"type": "adaptive", "display": "summarized"}
     assert record["output_config"] == {"effort": "medium"}
     assert "temperature" not in record
 
 
-def test_anthropic_wrapper_drops_temperature_when_effort_is_false():
-    # "false" now leaves thinking on at its lowest budget, and extended thinking
-    # rejects a non-default temperature — so the knob costs temperature too.
-    client = AnthropicCompatibleClient(api_key="test-key")
-    record: dict = {}
-    client._client = _fake_anthropic(record)
-
-    client.chat.completions.create(
-        model="claude-sonnet-4-5-20250929",
-        messages=[{"role": "user", "content": "hi"}],
-        temperature=0.1,
-        reasoning_effort="false",
-    )
-
-    assert record["thinking"]["budget_tokens"] == anthropic_thinking_config("low")["budget_tokens"]
-    assert "temperature" not in record
-
-
-def test_anthropic_wrapper_keeps_temperature_when_no_effort_marker():
+def test_anthropic_wrapper_sends_no_temperature_without_an_effort_either():
+    """The SDK has no such argument any more: passing it on raised before the request was sent."""
     client = AnthropicCompatibleClient(api_key="test-key")
     record: dict = {}
     client._client = _fake_anthropic(record)
@@ -327,8 +343,7 @@ def test_anthropic_wrapper_keeps_temperature_when_no_effort_marker():
         temperature=0.1,
     )
 
-    assert "thinking" not in record
-    assert record["temperature"] == pytest.approx(0.1)
+    assert "thinking" not in record and "temperature" not in record
 
 
 # ── prompt caching ──────────────────────────────────────────────────────────
@@ -547,29 +562,6 @@ def test_openai_max_drops_reasoning_when_xhigh_is_rejected_too(agent_factory, mo
     assert notices and "Модель не приняла" in notices[0]
 
 
-def test_anthropic_false_is_raised_to_the_minimum_not_disabled():
-    """Thinking-off is the state where these models narrate an action instead
-    of emitting one, so 'false' buys the cheapest thinking rather than none."""
-    from kernel.llm.reasoning_effort import anthropic_thinking_config, effort_advisory
-
-    off = anthropic_thinking_config("false")
-    assert off is not None
-    assert off == anthropic_thinking_config("low")
-
-    advisory = effort_advisory("anthropic", "false")
-    assert advisory is not None
-    assert "not" in advisory and "off" in advisory
-
-
-def test_absent_reasoning_marker_still_means_no_thinking_block():
-    """Only an explicit 'false' is raised; no marker at all stays no marker."""
-    from kernel.llm.llm_clients import _anthropic_thinking_from_effort
-
-    assert _anthropic_thinking_from_effort(None) is None
-    assert _anthropic_thinking_from_effort("") is None
-    assert _anthropic_thinking_from_effort("false") is not None
-
-
 # ── other form of thinking before giving effort up ──────────────────────────
 
 
@@ -641,7 +633,7 @@ def test_wrapper_uses_the_requested_thinking_form_over_the_name_guess():
         reasoning_effort="low",
         thinking_style="adaptive",
     )
-    assert record["thinking"] == {"type": "adaptive"}
+    assert record["thinking"] == {"type": "adaptive", "display": "summarized"}
     assert record["output_config"] == {"effort": "low"}
     assert "thinking_style" not in record
 

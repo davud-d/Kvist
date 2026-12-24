@@ -175,11 +175,11 @@ def test_history_cache_mark_lands_on_the_last_tool_result_without_touching_the_r
     assert results[-1]["cache_control"] == MARK
 
 
-def test_thinking_is_left_off_while_replaying_tool_use_it_has_no_signed_block_for():
+def test_thinking_stays_on_while_replaying_tool_use_it_has_no_signed_block_for():
     client, sent = _client(response=_response(_text("ok")))
     _ask(client, _history_with_two_results(), reasoning_effort="high")
 
-    assert "thinking" not in sent
+    assert sent["thinking"]["type"] == "adaptive"
 
 
 # ── whole responses ────────────────────────────────────────────────────────

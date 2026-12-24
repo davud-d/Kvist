@@ -110,18 +110,20 @@ pub fn target(config: &Object, card: &Object, protocol: Protocol, now: f64) -> R
     let (base, key) = address(config, &provider, text_of(card, "model"))?;
     let base = base.trim_end_matches('/');
     let url = format!("{base}{}", protocol.path());
+    let mut anthropic_direct = false;
     if protocol == Protocol::Anthropic {
         set_header(&mut headers, "x-api-key", &key);
         set_header(&mut headers, "anthropic-version", http::ANTHROPIC_VERSION);
         set_header(&mut headers, "User-Agent", http::ANTHROPIC_USER_AGENT);
-        if text_of(card, "late_tools") == "anthropic" {
-            set_header(&mut headers, "anthropic-beta", "inline-tools-2026-09-15");
-        }
+        // Which part of Kvist asks, as `llm_clients.request_session_headers` says it for the others.
+        set_header(&mut headers, "x-kvist-agent", "btw");
+        set_header(&mut headers, "x-kvist-session-id", session);
         let host = base.split("//").last().unwrap_or(base).split(['/', ':']).next().unwrap_or_default();
-        return Ok(Target { url, headers, anthropic_direct: host.eq_ignore_ascii_case(ANTHROPIC_HOST) });
+        anthropic_direct = host.eq_ignore_ascii_case(ANTHROPIC_HOST);
+    } else {
+        set_header(&mut headers, "Authorization", &format!("Bearer {key}"));
+        set_header(&mut headers, "User-Agent", http::OPENAI_USER_AGENT);
     }
-    set_header(&mut headers, "Authorization", &format!("Bearer {key}"));
-    set_header(&mut headers, "User-Agent", http::OPENAI_USER_AGENT);
     if provider == "omniroute" {
         let own = user_config::resolve_secret(config, "omniroute_headers").and_then(|text| json::parse(&text));
         add_configured(&mut headers, own.as_ref(), session);
@@ -137,5 +139,10 @@ pub fn target(config: &Object, card: &Object, protocol: Protocol, now: f64) -> R
     }
     let extra = config.get("provider_headers").and_then(Value::as_object).and_then(|all| all.get(&provider));
     add_configured(&mut headers, extra, session);
-    Ok(Target { url, headers, anthropic_direct: false })
+    if protocol == Protocol::Anthropic && text_of(card, "late_tools") == "anthropic" {
+        let own = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("anthropic-beta")).map(|(_, value)| value.clone());
+        let betas = [own.as_deref(), Some("inline-tools-2026-09-15")].into_iter().flatten().collect::<Vec<_>>().join(",");
+        set_header(&mut headers, "anthropic-beta", &betas);
+    }
+    Ok(Target { url, headers, anthropic_direct })
 }

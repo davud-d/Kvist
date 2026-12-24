@@ -59,7 +59,6 @@ class AgentConfig:
     persist_logs: bool = True
     logs_dirname: str = ".kvist/logs"
     state_filename: str = ".kvist/state.json"
-    model_temperature: float = 0.1
     # Global reasoning-effort level on the Kvist scale (reasoning_effort.py):
     # false|low|medium|high|xhigh|max. Translated per provider at call time.
     reasoning_effort: str = "medium"

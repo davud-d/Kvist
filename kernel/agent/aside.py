@@ -309,7 +309,7 @@ class Aside:
         agent._ui.print_aside(aside_id, redact_text(line), True)
 
     def _open_stream(self, material: str) -> Any:
-        from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, _sends_temperature
+        from kernel.agent.agent_model import _create_completion_with_reasoning_fallback
         from kernel.agent.system_prompt import localized_examples
         from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 
@@ -326,8 +326,6 @@ class Aside:
             "stream": True,
             USAGE_KIND_KEY: "aside",
         }
-        if _sends_temperature(agent, model):
-            request["temperature"] = config.model_temperature
         # One short line gains little from long thinking, and the person is waiting for it.
         merge_reasoning_kwargs(request, config.provider, "low")
         return _create_completion_with_reasoning_fallback(agent, request)

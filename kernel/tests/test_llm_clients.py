@@ -1095,7 +1095,7 @@ def test_catalog_offers_the_fresh_model_lineups():
     anthropic = {item["value"] for item in llm_clients.get_model_options("anthropic")}
     assert {
         "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-5",
-        "claude-sonnet-5-5", "claude-haiku-5-5",
+        "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-6", "claude-sonnet-5-6",
     } <= anthropic
     freeflow = {item["value"] for item in llm_clients.get_model_options("freeflow")}
     assert {"gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen"} <= freeflow

@@ -551,7 +551,6 @@ def route_role_decision_with_llm(
     user_goal: str,
     client: Any,
     model: str,
-    temperature: float = 0.0,
     extra_headers: dict[str, str] | None = None,
     context: str = "",
     on_reply: Callable[[list, Any, float], None] | None = None,
@@ -612,7 +611,6 @@ def route_role_decision_with_llm(
             client,
             model=model,
             messages=safe_messages,
-            temperature=temperature,
             max_tokens=_ROUTER_MAX_TOKENS,
             **({"extra_headers": extra_headers} if extra_headers else {}),
         )
@@ -683,7 +681,6 @@ def route_role_with_llm(
     user_goal: str,
     client: Any,
     model: str,
-    temperature: float = 0.0,
 ) -> str:
     """Determines role via LLM call (fast_model). Backward-compatible wrapper.
 
@@ -694,7 +691,6 @@ def route_role_with_llm(
         user_goal=user_goal,
         client=client,
         model=model,
-        temperature=temperature,
     )
     return decision.role
 

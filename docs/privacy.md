@@ -76,6 +76,10 @@ Paths are relative to `kernel/`, so you can check this against the code.
 
 The other `http(s)://` strings in `kernel/` are links printed in messages; Kvist never requests them.
 
+Requests to Anthropic, and to your own endpoint that speaks its protocol, carry two headers of Kvist's:
+`x-kvist-agent` names the part that asks (`main`, `helper`, `title`, `classifier`, `btw`, ...) and
+`x-kvist-session-id` is a random id of that conversation. Nothing about you or the project is in them.
+
 ## Provider addresses
 
 Requests go only to the provider you selected. The list comes from `llm/catalog.json`.

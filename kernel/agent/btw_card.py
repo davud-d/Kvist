@@ -112,7 +112,6 @@ def _params(agent: Any, model: str, protocol: str) -> dict[str, Any]:
     The effort is the run's own, though a side question could do with less: it is part of what a provider's cache is
     matched by (measured on OpenCode Go's DeepSeek: another level, and none of the conversation was read from it).
     """
-    from kernel.agent.agent_model import _sends_temperature
     from kernel.llm.llm_clients import _output_ceiling
     from kernel.llm.reasoning_effort import anthropic_request_config, reasoning_request_kwargs
 
@@ -128,6 +127,4 @@ def _params(agent: Any, model: str, protocol: str) -> dict[str, Any]:
         return {"reasoning": {"effort": controls["reasoning_effort"], "summary": "auto"}}
     params = {key: value for key, value in controls.items() if key != "extra_body"}
     params.update(controls.get("extra_body") or {})
-    if _sends_temperature(agent, model):
-        params["temperature"] = config.model_temperature
     return params

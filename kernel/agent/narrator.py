@@ -167,7 +167,7 @@ class Narrator:
         return chosen[::-1]
 
     def _ask(self, material: str) -> str:
-        from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, _sends_temperature, safe_extract_completion_content
+        from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, safe_extract_completion_content
         from kernel.agent.system_prompt import load_narrator_prompt, localized_examples
         from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 
@@ -183,8 +183,6 @@ class Narrator:
             "timeout": config.api_timeout,
             USAGE_KIND_KEY: "narration",
         }
-        if _sends_temperature(agent, model):
-            request["temperature"] = config.model_temperature
         # A line of a few words gains nothing from thinking first.
         merge_reasoning_kwargs(request, config.provider, "false")
         response = _create_completion_with_reasoning_fallback(agent, request)

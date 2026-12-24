@@ -368,7 +368,7 @@ _HANDLERS = {
 
 def memory_model(agent: Any) -> ModelAccess:
     """The session's fast model, as the memory extractor reaches it."""
-    from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, _format_llm_error, _sends_temperature, safe_extract_completion_content
+    from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, _format_llm_error, safe_extract_completion_content
     from kernel.llm.llm_clients import provider_supports_json_mode
     from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 
@@ -379,8 +379,6 @@ def memory_model(agent: Any) -> ModelAccess:
         # Masked here, for every caller, as the requests of the work itself are.
         request: dict[str, Any] = {"model": model, "messages": redact_value(messages), "timeout": config.api_timeout,
                                    USAGE_KIND_KEY: "memory"}
-        if _sends_temperature(agent, model):
-            request["temperature"] = 0
         if provider_supports_json_mode(config.provider):
             request["response_format"] = {"type": "json_object"}
         # Picking what is durable is judgement, but cheap judgement: low effort, not the session's.
@@ -399,21 +397,19 @@ def memory_model(agent: Any) -> ModelAccess:
 
 def auto_classifier(agent: Any) -> Classifier:
     """The auto-mode classifier: the session's fast model, low effort, one JSON answer per call."""
-    from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, _format_llm_error, _sends_temperature, safe_extract_completion_content
+    from kernel.agent.agent_model import _create_completion_with_reasoning_fallback, _format_llm_error, safe_extract_completion_content
     from kernel.llm.llm_clients import provider_supports_json_mode, request_session_headers
     from kernel.llm.reasoning_effort import merge_reasoning_kwargs
 
     config = agent.config
     model = config.fast_model
-    session_headers = request_session_headers(config.provider, str(uuid.uuid4()))
+    session_headers = request_session_headers(config.provider, str(uuid.uuid4()), "classifier")
 
     def ask(messages: list[dict[str, str]]) -> str:
         request: dict[str, Any] = {"model": model, "messages": messages, "timeout": config.api_timeout,
                                    USAGE_KIND_KEY: "classifier"}
         if session_headers:
             request["extra_headers"] = session_headers
-        if _sends_temperature(agent, model):
-            request["temperature"] = 0
         if provider_supports_json_mode(config.provider):
             request["response_format"] = {"type": "json_object"}
         merge_reasoning_kwargs(request, config.provider, "low")

@@ -212,7 +212,7 @@ def _ask_vision_model(agent, model: str, images: list[dict], question: str) -> t
     # Gateways such as OpenCode Go refuse a request without its session header (400 MissingSessionID) and cache by it.
     # Vision has its own id, stable per agent: sharing the main one would mix another model's prompt into that cache.
     vision_session = str(uuid.uuid5(uuid.UUID(agent.llm_session_id), "vision"))
-    session_headers = request_session_headers(agent.config.provider, vision_session)
+    session_headers = request_session_headers(agent.config.provider, vision_session, "vision")
     extra = {"extra_headers": session_headers} if session_headers else {}
     if dive and agent.config.provider == "deepseek":
         # An extended thinking pass can exhaust the entire response before emitting any UI facts.

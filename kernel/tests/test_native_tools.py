@@ -657,36 +657,13 @@ def test_an_explicit_refusal_of_tools_is_remembered(agent_factory):
     assert len(requests) == 2  # forced, then without tool_choice; nothing on the second ask
 
 
-@pytest.mark.parametrize(
-    ("model", "sends"),
-    [("gpt-6-astra", False), ("openai/gpt-6-astra", False), ("gpt-5.6-luna", False), ("o3-mini", False), ("mock-model", True)],
-)
-def test_native_turns_send_no_temperature_to_reasoning_models(agent_factory, model, sends):
+def test_no_request_of_a_run_sets_the_temperature(agent_factory):
     agent = _native_agent(agent_factory, [_response("Done.")])
-    agent._state.selected_action_model = model
-    agent._state.selected_action_role = "smart"
 
     agent._run_loop("say done", start_step=1)
 
-    turn_request = agent.client.requests[-1]
-    assert ("temperature" in turn_request) is sends
-
-
-def test_a_temperature_refusal_is_learned_and_the_turn_asked_again(agent_factory, monkeypatch):
-    monkeypatch.setattr(agent_model, "_TEMPERATURE_UNSUPPORTED", set())
-    refusal = RuntimeError("Unsupported value: 'temperature' does not support 0.1 with this model.")
-    agent = _native_agent(agent_factory, [refusal, _response("Done."), _response("Done.")])
-    agent._state.selected_action_model = "custom-thinker"
-    agent._state.selected_action_role = "smart"
-
-    agent._run_loop("say done", start_step=1)
-
-    turns = [request for request in agent.client.requests if request["tools"][0]["function"]["name"] != "ping"]
-    assert "temperature" in turns[0]
-    assert all("temperature" not in turn for turn in turns[1:])
-    # The refusal cost a retry of the same turn, not a failed step.
-    assert not any("temperature" in error for error in agent._state.error_history)
-    assert not any(log.get("status") == "model_error" for log in agent._state.step_logs)
+    assert agent.client.requests
+    assert all("temperature" not in request for request in agent.client.requests)
 
 
 def test_text_streamed_after_a_call_began_is_kept_out_of_the_turn_content(agent_factory):

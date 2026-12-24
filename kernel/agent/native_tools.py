@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from itertools import groupby
 from typing import Any, Callable, Iterable
 
-from kernel.llm.anthropic_wire import THINKING_KEY
+from kernel.llm.anthropic_wire import THINKING_KEY, reads_thinking_of
 from kernel.memory.schema import KINDS as MEMORY_KINDS
 from kernel.memory.schema import OPERATIONS as MEMORY_OPS
 from kernel.memory.schema import RELATIONS as MEMORY_RELATIONS
@@ -903,14 +903,15 @@ def request_messages(
     """The conversation as one request carries it: redacted, thinking blocks aside.
 
     A block is the provider's own answer and goes back byte for byte, so it
-    skips redaction. It is sent only by an Anthropic client and only to the
-    (provider, model) that wrote it; every other request loses the key here,
+    skips redaction. It is sent only to the provider that wrote it, and to a
+    model that may read it; every other request loses the key here,
     in the one place all of them pass. ``RUNTIME_KEY`` and ``HEARD_KEY`` never go out at all.
     """
+    provider, model = origin
     safe = redact_value([{key: value for key, value in message.items() if key not in _PRIVATE_KEYS} for message in messages])
     for index, message in enumerate(messages):
         held = message.get(THINKING_KEY)
-        if send_blocks and held is not None and (held["provider"], held["model"]) == origin:
+        if send_blocks and held is not None and held["provider"] == provider and reads_thinking_of(held["model"], model):
             safe[index] = {**safe[index], THINKING_KEY: held}
         added = message.get(ADDED_TOOLS)
         if added is None:

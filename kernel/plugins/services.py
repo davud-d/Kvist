@@ -1794,7 +1794,8 @@ def _complete(agent: Any, model: str, messages: list[dict[str, Any]], max_tokens
     from kernel.llm.llm_clients import request_session_headers, side_session_id
 
     request = _request_kwargs(agent, model, messages, max_tokens, False)
-    headers = request_session_headers(agent.config.provider, side_session_id(agent.llm_session_id, f"skill:{owner}"))
+    kind = f"skill:{owner}"
+    headers = request_session_headers(agent.config.provider, side_session_id(agent.llm_session_id, kind), kind)
     if headers:
         request["extra_headers"] = headers
     attempts = max(1, int(agent.config.max_retries) + 1)

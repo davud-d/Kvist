@@ -9,6 +9,9 @@ use crate::json::{self, Object, Value};
 /// `prompt_prefix.SELECTED_STYLE_MARKER`: splits the system prompt into two cached blocks.
 pub const STYLE_MARKER: &str = "<selected_style>";
 
+/// `anthropic_wire.PLACE_KEY`: Kvist's own note on a kept thought, never sent.
+const PLACE_KEY: &str = "kvist_place";
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Protocol {
     Chat,
@@ -145,18 +148,42 @@ fn style_boundary(system: &str) -> Option<usize> {
         .map(|(at, _)| at)
 }
 
-fn anthropic_blocks(message: &Object, model: &str) -> Vec<Value> {
-    let mut blocks: Vec<Value> = Vec::new();
-    if let Some(held) = message.get(THINKING_KEY).and_then(Value::as_object)
-        && text_of(held, "model") == model
-    {
-        blocks.extend(held.get("blocks").and_then(Value::as_array).unwrap_or_default().iter().cloned());
+/// `anthropic_wire.reads_thinking_of`: between Claude models the API itself drops what the reader cannot read.
+fn reads_thinking_of(writer: &str, reader: &str) -> bool {
+    let is_claude = |model: &str| {
+        let name = model.rsplit('/').next().unwrap_or_default().to_lowercase();
+        ["claude", "fable", "mythos"].iter().any(|word| name.contains(word))
+    };
+    writer == reader || (is_claude(writer) && is_claude(reader))
+}
+
+/// The signed thoughts of a turn, each with its place in it (`anthropic_wire.PLACE_KEY`).
+fn thoughts_of(message: &Object, model: &str) -> Vec<(i64, Value)> {
+    let Some(held) = message.get(THINKING_KEY).and_then(Value::as_object) else { return Vec::new() };
+    if !reads_thinking_of(text_of(held, "model"), model) {
+        return Vec::new();
     }
+    let blocks = held.get("blocks").and_then(Value::as_array).unwrap_or_default().iter().filter_map(Value::as_object);
+    blocks
+        .map(|block| {
+            let bare = Object::from_pairs(block.iter().filter(|(key, _)| key != PLACE_KEY).cloned().collect());
+            (block.get(PLACE_KEY).and_then(Value::as_int).unwrap_or(0), bare.into())
+        })
+        .collect()
+}
+
+fn anthropic_blocks(message: &Object, model: &str) -> Vec<Value> {
+    let thoughts = thoughts_of(message, model);
+    let at = |place: i64| thoughts.iter().filter(move |(held, _)| *held == place).map(|(_, block)| block.clone());
+    let mut blocks: Vec<Value> = at(0).collect();
     let text = plain_text(message.get("content"));
     if !text.is_empty() {
         blocks.push(text_block(&text).into());
     }
+    let mut next = 1;
     for call in message.get("tool_calls").and_then(Value::as_array).unwrap_or_default() {
+        blocks.extend(at(next));
+        next += 1;
         let Some(call) = call.as_object() else { continue };
         let function = call.get("function").and_then(Value::as_object).cloned().unwrap_or_default();
         // Text that never parsed is replayed as an empty object, which the provider insists on.
@@ -174,6 +201,7 @@ fn anthropic_blocks(message: &Object, model: &str) -> Vec<Value> {
             .into(),
         );
     }
+    blocks.extend(thoughts.iter().filter(|(place, _)| *place >= next).map(|(_, block)| block.clone()));
     blocks
 }
 
@@ -256,8 +284,8 @@ fn anthropic_body(shape: &Shape, messages: &[Object], body: &mut Object) {
         body.set("tools", tools.into_iter().map(Value::Object).collect::<Vec<_>>().into());
     }
     for (key, value) in shape.params.iter() {
-        // With thinking on, a replayed call without its thought is refused.
-        if !(key == "thinking" && unthought) {
+        // A model with a thinking budget refuses a replayed call without its thought; an adaptive one takes it.
+        if !(key == "thinking" && unthought && kind_of(value) == "enabled") {
             body.set(key, value.clone());
         }
     }
@@ -515,4 +543,37 @@ pub fn shown(text: &str, whole: bool) -> &str {
     }
     let held = text.rfind('<').filter(|at| MARKUP.iter().any(|mark| mark.starts_with(&text[*at..])));
     text[..held.unwrap_or(text.len())].trim()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn() -> Object {
+        let raw = r#"{"role":"assistant","content":"Looking.","tool_calls":[
+            {"id":"c1","function":{"name":"f","arguments":"{}"}},{"id":"c2","function":{"name":"f","arguments":"{}"}}],
+            "anthropic_thinking":{"provider":"anthropic","model":"claude-opus-5-6","blocks":[
+            {"type":"thinking","thinking":"","signature":"s0"},{"type":"thinking","thinking":"","signature":"s1","kvist_place":1},
+            {"type":"thinking","thinking":"","signature":"s2","kvist_place":2}]}}"#;
+        let Some(Value::Object(turn)) = json::parse(raw) else { panic!("not an object") };
+        turn
+    }
+
+    fn names(blocks: &[Value]) -> Vec<&str> {
+        blocks.iter().filter_map(Value::as_object).map(|block| {
+            ["signature", "id", "text"].iter().map(|key| text_of(block, key)).find(|text| !text.is_empty()).unwrap_or_default()
+        }).collect()
+    }
+
+    #[test]
+    fn a_thought_goes_back_to_its_place_and_without_kvists_note() {
+        let blocks = anthropic_blocks(&turn(), "claude-sonnet-5-6");
+        assert_eq!(names(&blocks), ["s0", "Looking.", "s1", "c1", "s2", "c2"]);
+        assert!(blocks.iter().filter_map(Value::as_object).all(|block| block.get(PLACE_KEY).is_none()));
+    }
+
+    #[test]
+    fn a_foreign_model_gets_no_claude_thoughts() {
+        assert_eq!(names(&anthropic_blocks(&turn(), "glm-4.6")), ["Looking.", "c1", "c2"]);
+    }
 }

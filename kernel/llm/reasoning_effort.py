@@ -25,11 +25,12 @@ The Kvist scale, coarsest first:
 Only OpenAI-SDK-backed providers receive kwargs from here directly
 (``reasoning_effort`` / ``extra_body``).  The Anthropic and FreeFlow wrapper
 clients translate the neutral ``reasoning_effort`` marker themselves, because
-they need to touch other request fields (temperature, ``max_tokens``) while
+they need to touch other request fields (``max_tokens``) while
 doing it.
 """
 
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from kernel.llm.catalog import CATALOG
@@ -132,7 +133,7 @@ _GROQ_SCALE: dict[str, str] = {
     "max": "high",
 }
 
-# Anthropic extended-thinking token budgets. "false" omits thinking entirely.
+# Anthropic extended-thinking token budgets.
 _ANTHROPIC_BUDGET: dict[str, int] = {
     "low": 1024,
     "medium": 4096,
@@ -155,6 +156,16 @@ _FAMILY_VERSION_RE = re.compile(
     r"(?:haiku|sonnet|opus)[-.](\d+)(?:[-.](\d{1,2})(?!\d))?", re.IGNORECASE
 )
 _LAST_LEGACY_MINOR = 5
+# The one Claude line whose thinking may be turned off: it is picked for speed on simple work.
+_HAIKU_RE = re.compile(r"haiku", re.IGNORECASE)
+
+
+def is_claude(model: str) -> bool:
+    return _CLAUDE_NAME_RE.search(str(model or "").rsplit("/", 1)[-1]) is not None
+
+
+def _keeps_thinking(model: str) -> bool:
+    return is_claude(model) and _HAIKU_RE.search(model) is None
 
 
 def anthropic_uses_adaptive_thinking(model: str) -> bool:
@@ -195,21 +206,24 @@ def anthropic_request_config(
     by trying the other form (see ``other_thinking_style``).
     """
     normalized = normalize_effort(level)
+    if normalized == PERSISTENT:
+        normalized = "max"
+    off = normalized == "false" and _HAIKU_RE.search(model) is not None
+    # Every other Claude keeps thinking: without it these models write a tool call into the
+    # visible text instead of emitting it. The turn succeeds, nothing runs, and no error is raised.
+    effort = "low" if normalized == "false" else normalized
     adaptive = (
         anthropic_uses_adaptive_thinking(model)
         if style is None
         else style == THINKING_ADAPTIVE
     )
     if adaptive:
-        # Modern Claude models do not expose a thinking-off effort. Treat the
-        # Kvist ``false`` level as the lowest supported effort, matching the
-        # legacy translation and avoiding a request that the API rejects.
-        effort = "low" if normalized == "false" else normalized
-        return {
-            "thinking": {"type": "adaptive"},
-            "output_config": {"effort": effort},
-        }
-    return {"thinking": anthropic_thinking_config(normalized)}
+        # By default new models send their thinking back empty, and with it the notes they leave between calls.
+        thinking = {"type": "disabled"} if off else {"type": "adaptive", "display": "summarized"}
+        return {"thinking": thinking, "output_config": {"effort": effort}}
+    if off:
+        return {}
+    return {"thinking": {"type": "enabled", "budget_tokens": _ANTHROPIC_BUDGET[effort]}}
 
 
 def other_thinking_style(model: str, tried: str | None = None) -> str:
@@ -259,21 +273,6 @@ def uses_anthropic_protocol(provider: str) -> bool:
     return _custom_protocol(normalized) == "anthropic"
 
 
-def anthropic_thinking_config(level: str) -> dict[str, Any] | None:
-    """Anthropic ``thinking`` block for ``level``, or ``None`` to omit it.
-
-    ``false`` asks for the minimum, never for none. With thinking off, Anthropic
-    models write a tool call into the visible text instead of emitting it as a
-    call: the turn succeeds, nothing runs, and no error is raised — which in
-    Kvist's action loop is the response the parser throws away, billing the user
-    for content twice. The lowest budget costs less than one discarded step.
-    """
-    normalized = normalize_effort(level)
-    if normalized == "false":
-        normalized = "low"
-    return {"type": "enabled", "budget_tokens": _ANTHROPIC_BUDGET[normalized]}
-
-
 def reasoning_request_kwargs(
     provider: str, level: str, model: str = "", *, long_run: bool = False
 ) -> dict[str, Any]:
@@ -307,6 +306,8 @@ def reasoning_request_kwargs(
         return {"reasoning_effort": _GROQ_SCALE[normalized_level]}
 
     if normalized_provider == OPENROUTER_PROVIDER:
+        if normalized_level == "false" and _keeps_thinking(model):
+            normalized_level = "low"
         return {
             "extra_body": {
                 "reasoning": {"effort": _OPENROUTER_SCALE[normalized_level]}
@@ -431,6 +432,12 @@ _THINKING_HISTORY_MARKERS: tuple[str, ...] = (
 )
 
 
+def is_thinking_history_error(error: Exception) -> bool:
+    """Whether the provider refused the thinking blocks of the history; without them the request passes."""
+    text = str(error).casefold()
+    return "thinking" in text and any(marker in text for marker in _THINKING_HISTORY_MARKERS)
+
+
 def is_reasoning_error(error: Exception) -> bool:
     """Whether ``error`` looks like the provider rejecting a reasoning control."""
     text = str(error).casefold()
@@ -467,7 +474,39 @@ def is_reasoning_error(error: Exception) -> bool:
 # ── advisories ──────────────────────────────────────────────────────────────
 
 
-def effort_advisory(provider: str, level: str) -> str | None:
+def _turns_thinking_off(provider: str, level: str, model: str) -> bool:
+    """Whether a request at ``level`` really runs without thinking, not just with little of it."""
+    if normalize_effort(level) != "false":
+        return False
+    if uses_anthropic_protocol(provider):
+        return _HAIKU_RE.search(model) is not None
+    controls = reasoning_request_kwargs(provider, level, model)
+    body = controls.get("extra_body", {})
+    return (
+        controls.get("reasoning_effort") == "none"
+        or body.get("reasoning", {}).get("effort") == "none"
+        or body.get("thinking", {}).get("type") == "disabled"
+    )
+
+
+def effort_advisories(provider: str, level: str, models: Iterable[str]) -> str | None:
+    """What ``level`` means on ``provider`` for each of the session's models; None when nothing needs saying."""
+    notes: dict[str, None] = {}
+    for model in dict.fromkeys(models):
+        note = effort_advisory(provider, level, model)
+        if note:
+            notes[note] = None
+        if _turns_thinking_off(provider, level, model):
+            notes[
+                f"Warning: {model} now works without thinking. It will mix up its tools more often, be less careful "
+                "and make worse decisions. For real work choose 'low' or higher. / "
+                f"Внимание: {model} теперь работает без размышлений. Она будет чаще путаться в инструментах, станет "
+                "менее осторожной и будет хуже соображать. Для настоящей работы выбери 'low' или выше."
+            ] = None
+    return " ".join(notes) or None
+
+
+def effort_advisory(provider: str, level: str, model: str = "") -> str | None:
     """A one-line warning about how ``level`` behaves on ``provider``.
 
     ``None`` when the level maps cleanly and needs no caveat.
@@ -502,6 +541,14 @@ def effort_advisory(provider: str, level: str) -> str | None:
     if normalized_level == "false" and is_ollama_provider(normalized_provider):
         return "Ollama: 'false' is sent as 'none' and turns thinking off."
 
+    if normalized_level == "false" and _keeps_thinking(model) and (
+        uses_anthropic_protocol(normalized_provider) or normalized_provider == OPENROUTER_PROVIDER
+    ):
+        return (
+            f"{model}: thinking cannot be turned off, 'false' is sent as 'low'. Only Claude Haiku works without it. / "
+            f"{model}: размышления не отключаются, 'false' уходит как 'low'. Без них работает только Claude Haiku."
+        )
+
     if is_custom_provider(normalized_provider):
         return (
             "Custom provider: reasoning-effort support is not guaranteed. "
@@ -518,15 +565,10 @@ def effort_advisory(provider: str, level: str) -> str | None:
 
     if uses_anthropic_protocol(normalized_provider):
         if normalized_level == "false":
-            return (
-                "Anthropic: 'false' is raised to the lowest thinking level, not "
-                "off. With thinking off these models tend to write an action as "
-                "plain text instead of emitting it, which costs a discarded step."
-            )
+            return None
         return (
             f"Anthropic: '{normalized_level}' sets the model's reasoning effort. "
-            "Modern Claude uses adaptive thinking; older models use a thinking "
-            "token budget, and temperature is omitted while it is active."
+            "Modern Claude uses adaptive thinking; older models use a thinking token budget."
         )
 
     if normalized_provider == DEEPSEEK_PROVIDER:

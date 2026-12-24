@@ -31,7 +31,7 @@ def test_configured_headers_ride_on_the_request_and_session_expands():
     provider_headers.set_header("deepseek", "X-Plain", "v")
 
     assert request_session_headers("deepseek", "abc") == {"X-Conv": "abc", "X-Plain": "v"}
-    assert request_session_headers("anthropic", "abc") == {}
+    assert request_session_headers("anthropic", "abc", "title") == {"x-kvist-agent": "title", "x-kvist-session-id": "abc"}
 
 
 def test_a_configured_header_replaces_the_built_in_one_of_the_same_name():
@@ -59,7 +59,7 @@ class _Gateway(FakeLLMClient):
 def _agent(client):
     notices: list[str] = []
     ui = SimpleNamespace(print_notice=notices.append, debug_print=lambda *_: None, print_error=lambda *_: None)
-    config = SimpleNamespace(provider="deepseek", model_temperature=0.0, api_timeout=30, reasoning_effort="medium")
+    config = SimpleNamespace(provider="deepseek", api_timeout=30, reasoning_effort="medium")
     return SimpleNamespace(client=client, config=config, llm_session_id="sid-1", _ui=ui), notices
 
 

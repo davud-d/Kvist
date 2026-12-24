@@ -28,7 +28,7 @@
     ],
     "default": "medium",
     "descriptions": {
-      "false": "Reasoning off where supported — less inference overhead",
+      "false": "Reasoning off where supported (of Claude, only Haiku) — the model mixes up tools and is less careful",
       "low": "Light reasoning — a smaller reasoning budget",
       "medium": "Balanced reasoning — the default trade-off",
       "high": "Deep reasoning — more inference work for complex tasks",
@@ -792,19 +792,29 @@
         "description": "Limited availability: demanding reasoning and agentic work, 1M context"
       },
       {
-        "value": "claude-opus-5-5",
-        "label": "Claude Opus 5.5",
+        "value": "claude-opus-5-6",
+        "label": "Claude Opus 5.6",
         "description": "Long-running agentic coding and knowledge work, 1M context"
       },
       {
-        "value": "claude-sonnet-5-5",
-        "label": "Claude Sonnet 5.5",
+        "value": "claude-sonnet-5-6",
+        "label": "Claude Sonnet 5.6",
         "description": "Best balance of speed and intelligence, 1M context"
       },
       {
         "value": "claude-haiku-5-5",
         "label": "Claude Haiku 5.5",
         "description": "Fastest Claude, 1M context"
+      },
+      {
+        "value": "claude-opus-5-5",
+        "label": "Claude Opus 5.5",
+        "description": "Previous Opus, 1M context"
+      },
+      {
+        "value": "claude-sonnet-5-5",
+        "label": "Claude Sonnet 5.5",
+        "description": "Previous Sonnet, 1M context"
       },
       {
         "value": "claude-fable-5-1",

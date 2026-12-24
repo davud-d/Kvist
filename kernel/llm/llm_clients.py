@@ -1140,11 +1140,8 @@ _REQUEST_SESSION_HEADERS = {OPENCODE_GO_PROVIDER: "x-opencode-session"}
 
 
 def takes_request_headers(provider: str) -> bool:
-    """Whether the provider's client is an OpenAI-style one that accepts ``extra_headers`` on a request."""
-    from kernel.llm.reasoning_effort import uses_anthropic_protocol
-
-    key = normalize_provider(provider)
-    return key not in (CHATGPT_PROVIDER, FREEFLOW_PROVIDER) and not uses_anthropic_protocol(key)
+    """Whether the provider's client accepts ``extra_headers`` on a request."""
+    return normalize_provider(provider) not in (CHATGPT_PROVIDER, FREEFLOW_PROVIDER)
 
 
 def side_session_id(session_id: str, kind: str) -> str:
@@ -1156,18 +1153,23 @@ def side_session_id(session_id: str, kind: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"kvist:{session_id}:{kind}"))
 
 
-def request_session_headers(provider: str, session_id: str) -> dict[str, str]:
+def request_session_headers(provider: str, session_id: str, kind: str = "main") -> dict[str, str]:
     """Per-request headers for ``provider``: the one its gateway is known to require, then the person's ``/headers``.
 
     ``{session}`` in a configured value becomes ``session_id``. Empty for a provider whose client does not take
-    per-request headers.
+    per-request headers. An Anthropic request also says whose it is: ``kind`` names the part of Kvist that asks
+    (main, helper, title, classifier...), and the random id its conversation. The API has no documented header for
+    this, so these are Kvist's own; they carry nothing about the person or the project.
     """
     from kernel.llm.provider_headers import SESSION_PLACEHOLDER, configured_headers
+    from kernel.llm.reasoning_effort import uses_anthropic_protocol
 
     key = normalize_provider(provider)
     if not takes_request_headers(key):
         return {}
     headers: dict[str, str] = {}
+    if uses_anthropic_protocol(key):
+        headers = {"x-kvist-agent": kind, "x-kvist-session-id": session_id}
     if key in _REQUEST_SESSION_HEADERS:
         headers[_REQUEST_SESSION_HEADERS[key]] = session_id
     for name, value in configured_headers(key).items():
@@ -1409,9 +1411,7 @@ class _CompletionsNamespace:
         stream = bool(kwargs.get("stream", False))
         request_kwargs = {
             "messages": normalized_messages,
-            "temperature": float(kwargs.get("temperature", 1.0)),
             "max_tokens": kwargs.get("max_tokens"),
-            "top_p": float(kwargs.get("top_p", 1.0)),
             "model": model,
         }
         # Reasoning effort reaches only Groq's request body (gpt-oss models);
@@ -1434,19 +1434,6 @@ class _AnthropicChatNamespace:
 
     def __init__(self, owner: "AnthropicCompatibleClient") -> None:
         self.completions = _AnthropicCompletionsNamespace(owner)
-
-
-def _anthropic_thinking_from_effort(effort: Any) -> dict[str, Any] | None:
-    """Translate Kvist's ``reasoning_effort`` marker to an Anthropic thinking block.
-
-    ``None`` (no marker) and level ``false`` both mean "no extended thinking",
-    which is the wrapper's historical default.
-    """
-    if not effort:
-        return None
-    from kernel.llm.reasoning_effort import anthropic_thinking_config
-
-    return anthropic_thinking_config(str(effort))
 
 
 _ANTHROPIC_DIRECT_HOST = "api.anthropic.com"
@@ -1547,20 +1534,29 @@ def _with_prompt_cache(
     return cached_system, [*messages[:-1], {**last, "content": blocks}]
 
 
-def _signed_thinking(blocks: Any) -> list[dict[str, str]]:
-    """The thinking blocks of a reply as they must go back: text and signature, or the opaque data.
+class ModelRefused(RuntimeError):
+    """A safety classifier stopped the reply: the API calls it a success, and nothing in it may be used.
 
-    A block without its signature (a gateway that drops it) cannot be replayed,
-    so it is not kept.
+    The classifier's own explanation is kept beside the message, not in it: the core tells errors apart by
+    words in their text, and a free sentence could hold any of them.
     """
-    kept: list[dict[str, str]] = []
-    for block in blocks or []:
-        kind = getattr(block, "type", None)
-        if kind == "thinking" and getattr(block, "signature", None):
-            kept.append({"type": "thinking", "thinking": block.thinking, "signature": block.signature})
-        elif kind == "redacted_thinking" and getattr(block, "data", None):
-            kept.append({"type": "redacted_thinking", "data": block.data})
-    return kept
+
+    def __init__(self, details: Any) -> None:
+        category = getattr(details, "category", None)
+        reason = f" ({category})" if category else ""
+        self.english = (
+            f"Claude's safety check stopped this answer{reason}. Nothing from it was run. Word the request "
+            "differently or choose another model with /model."
+        )
+        self.russian = (
+            f"Проверка безопасности Claude остановила этот ответ{reason}. Ничего из него не выполнено. "
+            "Сформулируй запрос иначе или выбери другую модель через /model."
+        )
+        super().__init__(f"{self.english} / {self.russian}")
+        self.explanation = redact_text(str(getattr(details, "explanation", None) or ""))
+        if self.explanation:
+            self.english += f" Anthropic: {self.explanation}"
+            self.russian += f" Anthropic: {self.explanation}"
 
 
 # Models that answered a forced tool_choice with a 400. Learned from the
@@ -1668,29 +1664,25 @@ class _AnthropicCompletionsNamespace:
             output_config = controls.get("output_config")
             if output_config is not None:
                 request_kwargs["output_config"] = output_config
-            # Legacy extended thinking rejects a non-default temperature / top_p
-            # and requires max_tokens to exceed the thinking budget. Adaptive
-            # thinking uses output_config.effort and has no budget_tokens cap.
+            # Legacy extended thinking requires max_tokens to exceed the thinking budget.
+            # Adaptive thinking uses output_config.effort and has no budget_tokens cap.
             if thinking and thinking.get("type") == "enabled":
                 budget = int(thinking["budget_tokens"])
                 if request_kwargs["max_tokens"] <= budget:
                     request_kwargs["max_tokens"] = budget + _THINKING_ANSWER_ROOM
-        else:
-            if "temperature" in kwargs:
-                request_kwargs["temperature"] = float(kwargs["temperature"])
-            if "top_p" in kwargs:
-                request_kwargs["top_p"] = float(kwargs["top_p"])
         if tools:
             from kernel.llm.anthropic_wire import replays_tool_use_without_thinking, tool_choice_to_anthropic
 
-            if "thinking" in request_kwargs and replays_tool_use_without_thinking(request_kwargs["messages"]):
-                # With thinking on, Anthropic wants the signed thinking block of
+            thinking_type = (request_kwargs.get("thinking") or {}).get("type")
+            if thinking_type == "enabled" and replays_tool_use_without_thinking(request_kwargs["messages"]):
+                # A model with a thinking budget wants the signed thinking block of
                 # every replayed tool_use turn. A history that lost one (an old
                 # session, blocks dropped after an edit of the prefix) runs this
                 # step without thinking instead of failing with a 400.
                 del request_kwargs["thinking"]
+                thinking_type = None
             choice = tool_choice_to_anthropic(
-                kwargs.get("tool_choice"), thinking="thinking" in request_kwargs
+                kwargs.get("tool_choice"), thinking=thinking_type in ("enabled", "adaptive")
             )
             if choice is not None:
                 request_kwargs["tool_choice"] = choice
@@ -1704,8 +1696,15 @@ class _AnthropicCompletionsNamespace:
         if not stream:
             _fit_nonstreaming(request_kwargs)
 
+        headers = dict(kwargs.get("extra_headers") or {})
         if any(message["role"] == "system" for message in request_kwargs["messages"]):
-            request_kwargs["extra_headers"] = {"anthropic-beta": "inline-tools-2026-09-15"}
+            named = next((name for name in headers if name.lower() == "anthropic-beta"), None)
+            own = headers.pop(named) if named else ""
+            headers["anthropic-beta"] = ",".join(filter(None, (own, "inline-tools-2026-09-15")))
+        if headers:
+            request_kwargs["extra_headers"] = headers
+        if kwargs.get("timeout") is not None:
+            request_kwargs["timeout"] = kwargs["timeout"]
 
         client = self._owner._create_client()
         if stream:
@@ -1718,10 +1717,12 @@ class _AnthropicCompletionsNamespace:
                     raise
                 _allow_model_to_choose(request_kwargs)
                 response = client.messages.create(**request_kwargs)
-            return self._owner._normalize_response(response)
         except Exception as error:
             # Map Anthropic exceptions to OpenAI types for uniform error handling
             raise self._owner._map_error(error) from error
+        if getattr(response, "stop_reason", None) == "refusal":
+            raise ModelRefused(getattr(response, "stop_details", None))
+        return self._owner._normalize_response(response)
 
     def _stream_response(self, client, request_kwargs: dict[str, Any]):
         """Stream Anthropic events, yielding OpenAI-compatible chunk objects.
@@ -1733,10 +1734,12 @@ class _AnthropicCompletionsNamespace:
         the same chunk carries the signed thinking blocks, taken from the message
         the SDK assembled (it is the one that collects each block's signature).
         """
+        from kernel.llm.anthropic_wire import signed_thinking
+
         start_usage: Any = None
         output_tokens: Any = None
         tool_args: dict[int, bool] = {}
-        thinking: list[dict[str, str]] = []
+        thinking: list[dict[str, Any]] = []
         started = False
         while True:
             try:
@@ -1751,13 +1754,18 @@ class _AnthropicCompletionsNamespace:
                             delta_output = getattr(getattr(event, "usage", None), "output_tokens", None)
                             if delta_output is not None:
                                 output_tokens = delta_output
+                            delta = getattr(event, "delta", None)
+                            if getattr(delta, "stop_reason", None) == "refusal":
+                                raise ModelRefused(getattr(delta, "stop_details", None))
                         chunk = self._owner._normalize_stream_chunk(event, tool_args)
                         if chunk is not None:
                             yield chunk
                     final_message = getattr(stream, "get_final_message", None)
                     if final_message is not None:
-                        thinking = _signed_thinking(final_message().content)
+                        thinking = signed_thinking(final_message().content)
                 break
+            except ModelRefused:
+                raise
             except Exception as error:
                 # A refusal comes before the first event, so asking again repeats nothing.
                 if not started and _refuses_forced_choice(error, request_kwargs):
@@ -1865,6 +1873,9 @@ class AnthropicCompatibleClient:
     def _normalize_response(self, response) -> Any:
         """Convert Anthropic response to an object that looks like an OpenAI completion."""
         from types import SimpleNamespace
+
+        from kernel.llm.anthropic_wire import signed_thinking
+
         text = ""
         tool_calls: list[Any] = []
         for block in getattr(response, "content", None) or []:
@@ -1892,7 +1903,7 @@ class AnthropicCompatibleClient:
             choices=[
                 SimpleNamespace(
                     message=SimpleNamespace(
-                        content=text, tool_calls=tool_calls or None, thinking_blocks=_signed_thinking(blocks)
+                        content=text, tool_calls=tool_calls or None, thinking_blocks=signed_thinking(blocks)
                     ),
                     finish_reason=_finish_reason(stop_reason),
                     last_call_open=last_call_open,
@@ -1978,27 +1989,24 @@ class AnthropicCompatibleClient:
         We intentionally do NOT try to construct OpenAI exception types
         (APIStatusError / BadRequestError / etc.) because their constructors
         require httpx.Response and body keyword arguments that are not
-        available from the Anthropic SDK.
+        available from the Anthropic SDK. The status goes along: the core
+        tells a refused request from an outage by it.
         """
         import anthropic
-        msg = redact_text(str(error))
-        # Map known Anthropic error types to descriptive RuntimeError wrappers
-        if isinstance(error, anthropic.AuthenticationError):
-            return RuntimeError(f"Anthropic authentication failed: {msg}")
-        if isinstance(error, anthropic.PermissionDeniedError):
-            return RuntimeError(f"Anthropic permission denied: {msg}")
-        if isinstance(error, anthropic.NotFoundError):
-            return RuntimeError(f"Anthropic model/endpoint not found: {msg}")
-        if isinstance(error, anthropic.RateLimitError):
-            return RuntimeError(f"Anthropic rate limit exceeded: {msg}")
-        if isinstance(error, anthropic.BadRequestError):
-            return RuntimeError(f"Anthropic bad request: {msg}")
-        if isinstance(error, anthropic.APIConnectionError):
-            return RuntimeError(f"Anthropic connection error: {msg}")
-        if isinstance(error, anthropic.InternalServerError):
-            return RuntimeError(f"Anthropic server error: {msg}")
-        # Generic Anthropic error or unknown type
-        return RuntimeError(f"Anthropic API error: {msg}")
+
+        kinds = (
+            (anthropic.AuthenticationError, "authentication failed"),
+            (anthropic.PermissionDeniedError, "permission denied"),
+            (anthropic.NotFoundError, "model/endpoint not found"),
+            (anthropic.RateLimitError, "rate limit exceeded"),
+            (anthropic.BadRequestError, "bad request"),
+            (anthropic.APIConnectionError, "connection error"),
+            (anthropic.InternalServerError, "server error"),
+        )
+        said = next((words for kind, words in kinds if isinstance(error, kind)), "API error")
+        mapped = RuntimeError(f"Anthropic {said}: {redact_text(str(error))}")
+        mapped.status_code = getattr(error, "status_code", None)
+        return mapped
 
 
 class FreeFlowCompatibleClient:

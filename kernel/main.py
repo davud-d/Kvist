@@ -955,7 +955,7 @@ from kernel.llm.reasoning_effort import (
     DEFAULT_EFFORT,
     EFFORT_DESCRIPTIONS,
     EFFORT_LEVELS,
-    effort_advisory,
+    effort_advisories,
     normalize_effort,
 )
 from kernel.protocol.slash_command_table import has_slash_command_completion, normalize_slash_command
@@ -2480,7 +2480,7 @@ def build_agent(
     if get_auto_approval() or os.getenv("AGENT_AUTO_APPROVAL") == "1":
         agent.set_auto_approval(True)
         warnings.append(AUTO_MODE_STARTUP_WARNING)
-    effort_note = effort_advisory(config.provider, config.reasoning_effort)
+    effort_note = effort_advisories(config.provider, config.reasoning_effort, (config.smart_model, config.fast_model))
     if effort_note and config.reasoning_effort != DEFAULT_EFFORT:
         warnings.append(f"Reasoning effort '{config.reasoning_effort}': {effort_note}")
     if in_container:
@@ -4323,7 +4323,9 @@ def _stdio_effort(ctx: CommandContext) -> CommandResult:
         save_reasoning_effort(selected)
     except RuntimeError as error:
         note = _save_failure_note(error)
-    advisory = effort_advisory(agent.config.provider, selected)
+    advisory = effort_advisories(
+        agent.config.provider, selected, (agent.config.smart_model, agent.config.fast_model)
+    )
     return CommandResult(
         True,
         f"Reasoning effort set to: {selected}"
@@ -7090,7 +7092,9 @@ def main() -> None:
                         f"Reasoning effort set to: {selected_effort}", "green"
                     )
                 )
-                advisory = effort_advisory(config.provider, selected_effort)
+                advisory = effort_advisories(
+                    config.provider, selected_effort, (config.smart_model, config.fast_model)
+                )
                 if advisory:
                     console.print(_display_text(advisory, "yellow"))
                 continue

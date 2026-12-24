@@ -69,6 +69,7 @@ from kernel.agent.call_view import add_call_view
 from kernel.context.context_meter import note_pending
 from kernel.protocol.action_result import build_action_result
 from kernel.llm.anthropic_wire import THINKING_KEY
+from kernel.llm.llm_clients import ModelRefused
 from kernel.agent.agent_state import PLAN_PLANNING, RunCancelled, RunState
 from kernel.sandbox.auto_approval import command_question, found_text
 from kernel.sandbox.executor import UNTRUSTED_CONTENT_NOTICE, ExecutorError
@@ -787,6 +788,9 @@ def _handle_model_error(self, step: int, error: Exception, loop_pre: float) -> s
         plan_step="model request",
         is_error=True,
     )
+    if isinstance(error, ModelRefused):
+        # The next step would send the same conversation and be stopped the same way.
+        return error.russian if self._state.response_language == "ru" else error.english
     if _is_terminal_model_error(error_text):
         normalized = self._normalize_error_for_model(error_text)
         return f"Agent stopped: the model is unavailable. {normalized}"
