@@ -40,6 +40,8 @@ use crate::owner;
 use crate::hub::{link, live};
 use crate::sessions;
 use crate::start::{self, Start};
+#[cfg(unix)]
+use crate::store;
 use crate::tool_view;
 
 /// Bump when the cached form or what the key covers changes.
@@ -360,12 +362,33 @@ impl Early {
 
 pub fn run(request: &Request) -> ExitCode {
     #[cfg(unix)]
-    if request.agents
-        && let Some(code) = linked(request)
-    {
-        return code;
+    if request.agents && !is_away(&request.rest) {
+        if let Some(code) = linked(request) {
+            return code;
+        }
+        // The window left the choice of its session to the hub; without one a new window still gets a new session,
+        // not the one this folder was last in.
+        return direct(&Request { core: request.core.clone(), rest: request.rest.clone(), agents: false, session: own_session(request) });
     }
     direct(request)
+}
+
+/// Whether the core is on another machine or goes on with an interrupted run: neither is the hub's.
+#[cfg(unix)]
+fn is_away(rest: &[String]) -> bool {
+    let away = ["--remote", "--machine", "--resume"];
+    rest.iter().any(|argument| away.contains(&argument.as_str()) || argument.starts_with("--resume="))
+}
+
+#[cfg(unix)]
+fn own_session(request: &Request) -> Option<String> {
+    if request.session.is_some() {
+        return request.session.clone();
+    }
+    let workspace = store::resolve_workspace(option(&request.rest, "--workspace")?).ok()?;
+    owner::ensure_state_folder(&workspace).ok()?;
+    // About a folder this computer did not make its core asks first.
+    owner::is_owned(&workspace).then(|| store::fresh(&workspace).ok())?
 }
 
 fn direct(request: &Request) -> ExitCode {
@@ -432,10 +455,6 @@ fn direct(request: &Request) -> ExitCode {
 /// This program as one window of the hub's session; `None` when there is no hub to speak to.
 #[cfg(unix)]
 fn linked(request: &Request) -> Option<ExitCode> {
-    let away = ["--remote", "--machine", "--resume"];
-    if request.rest.iter().any(|argument| away.contains(&argument.as_str()) || argument.starts_with("--resume=")) {
-        return None;
-    }
     let workspace = option(&request.rest, "--workspace")?;
     let mut session = request.session.clone();
     let mut history = true;

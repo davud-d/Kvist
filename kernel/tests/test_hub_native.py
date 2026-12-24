@@ -243,6 +243,8 @@ def test_the_work_goes_on_without_its_window_and_the_list_says_so(place):
     one.send(type="goal", text="ask")
     asking = row(agents.until(row_of(session, state="needs_you")), session)
     assert asking["question"] == "Run it?" and asking["windows"] == 1
+    # Nobody has named it yet: its first message stands for a title.
+    assert asking["title"] == "ask"
     assert asking["doing"]["purpose"] == "Check the tests" and "input" not in asking["doing"]
     one.close()
     agents.until(row_of(session, windows=0, state="needs_you"))
@@ -366,6 +368,8 @@ def test_without_a_hub_the_window_runs_its_own_core(place):
     subprocess.run([str(BINARY), "--workspace", str(place.workspace), "--session-op", "launch"], env=place.env, check=True, capture_output=True)
     session = next(folder.glob("chat-*.json")).stem
     one = place.window(session)
-    one.until("hello")
+    assert one.until("hello")["session"] == session
     one.send(type="goal", text="alone")
     assert one.until("final")["message"] == "done alone"
+    # A new window gets a session of its own here too, not the folder's last one.
+    assert place.window().until("hello")["session"] != session

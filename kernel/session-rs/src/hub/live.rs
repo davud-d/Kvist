@@ -29,6 +29,8 @@ use super::Hub;
 pub const CONTROL: char = '\u{1}';
 /// How much of the conversation a joining window gets, as a frontend asks of `--session-op history`.
 pub const JOIN_EVENTS: usize = 500;
+/// A list cuts a title to its width; this only keeps a pasted page out of every line it is sent.
+const FIRST_WORDS: usize = 120;
 /// Events that are only worth something at the moment they happen, or that a joining window gets in another way.
 const NOT_KEPT: [&str; 17] = [
     "status", "live_start", "live_stop", "debug", "call_begin", "call_stream", "helper_activity", "helper_reasoning", "job_output",
@@ -81,6 +83,8 @@ struct Dialog {
 struct State {
     session: String,
     title: String,
+    /// The first line of its first message, shown in a list until the session has a title.
+    first_words: String,
     hello: Option<Object>,
     manifest: Option<String>,
     windows: Vec<Window>,
@@ -183,6 +187,10 @@ impl State {
         self.turns_before = sessions::journal_path(workspace, &self.session).ok().map_or(0, |path| journal::last_turn(&path));
         if text.is_empty() {
             return;
+        }
+        if self.first_words.is_empty() {
+            let words = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+            self.first_words = words.chars().take(FIRST_WORDS).collect();
         }
         let line = event_line([("type", "user".into()), ("text", text.into()), ("live", true.into())]);
         self.send_except(from, &line);
@@ -639,7 +647,7 @@ impl Live {
         object([
             ("workspace", self.workspace.to_string_lossy().as_ref().into()),
             ("session", state.session.as_str().into()),
-            ("title", state.title.as_str().into()),
+            ("title", if state.title.is_empty() { &state.first_words } else { &state.title }.as_str().into()),
             ("state", status.into()),
             ("doing", state.doing.clone()),
             ("question", question.map_or(Value::Null, |dialog| dialog.title.as_str().into())),

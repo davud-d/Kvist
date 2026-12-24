@@ -91,10 +91,10 @@ pub async fn run(mode: Mode, workspace: &Path, session: Option<&str>) -> io::Res
     result
 }
 
-/// The launcher's request after a core-initiated start again: this interface's name, an empty line,
-/// then the core's `switch` (docs/UI_API.md §8g).
-fn switch_request(mode: Mode, switch: &str) -> String {
-    format!("{}\n\n{switch}", mode.frontend())
+/// The launcher's request after a core-initiated start again: this interface's name, the folder
+/// (empty: the launcher's), then the core's `switch` (docs/UI_API.md §8g).
+fn switch_request(mode: Mode, folder: &str, switch: &str) -> String {
+    format!("{}\n{folder}\n{switch}", mode.frontend())
 }
 
 struct App {
@@ -220,7 +220,7 @@ impl App {
             AppEvent::CommitTick => self.chat.on_commit_tick(),
             AppEvent::ShowPager { title, lines } => self.open_overlay(tui, Overlay::new_static_with_lines(lines, title)),
             AppEvent::SwitchFrontend(name) => self.switch_frontend(&name),
-            AppEvent::Relaunch(switch) => self.leave_for(&switch_request(self.mode, &switch)),
+            AppEvent::Relaunch(switch) => self.leave_for(&switch_request(self.mode, &self.folder_to_name(), &switch)),
             AppEvent::ShowAgents => self.show_agents(tui),
             AppEvent::OpenSession(session) => self.open_session(tui, self.workspace.clone(), session),
             AppEvent::ExitRequest => self.exit_code = Some(0),
@@ -515,7 +515,14 @@ impl App {
         if chosen == self.mode.frontend() {
             return;
         }
-        self.leave_for(&format!("{chosen}\n"));
+        self.leave_for(&format!("{chosen}\n{}", self.folder_to_name()));
+    }
+
+    /// The folder the next interface starts in, when the list of sessions can have led this window away from the
+    /// launcher's own; "" leaves that one.
+    fn folder_to_name(&self) -> String {
+        let folder = self.workspace.display().to_string();
+        if crate::core::has_hub(&self.argv) && !folder.contains('\n') { folder } else { String::new() }
     }
 
     /// Writes what the launcher reads and exits with code 64; nothing is printed on the way out.
@@ -597,7 +604,7 @@ mod tests {
 
     #[test]
     fn a_restart_request_names_this_interface_then_the_switch() {
-        assert_eq!(switch_request(Mode::Inline, "@restart\twork"), "codex\n\n@restart\twork");
-        assert_eq!(switch_request(Mode::Full, "@restart\t"), "codex-full\n\n@restart\t");
+        assert_eq!(switch_request(Mode::Inline, "", "@restart\twork"), "codex\n\n@restart\twork");
+        assert_eq!(switch_request(Mode::Full, "/other", "@restart\t"), "codex-full\n/other\n@restart\t");
     }
 }

@@ -1432,8 +1432,8 @@ It starts with the first window that needs it and leaves half a minute after the
 `--agents` to the core's arguments, and `--open-session NAME` for an existing session; without a name it gets a new
 one. It does not run `--session-op launch` or `switch` first: the hub makes or opens the session, so two windows
 that start at once never share one by accident. Where the hub cannot run (Windows, a remote core, no private
-runtime folder) the gateway runs the core itself and nothing else changes. `KVIST_HUB=0` turns it off in the Codex
-interface.
+runtime folder) the gateway runs the core itself and nothing else changes. `KVIST_HUB=0` turns it off in the interfaces
+that use it (Codex and Space).
 
 **What a frontend has to know then**
 
@@ -1465,6 +1465,7 @@ changes, at most about twelve a second:
 | Field | Meaning |
 | --- | --- |
 | `state` | `needs_you` (a question is open), `working` (a turn, a background job or a helper), `ready` (has a core, does nothing), `inactive` (on the disk) |
+| `title` | its title; until it has one, the first line of its first message, `""` when nothing was said |
 | `doing` | what it does now: a `tool` object without `input` ([TOOL_VIEW.md](TOOL_VIEW.md)), `{"kind": "thinking"}`, `{"kind": "answer"}`, `{"kind": "skill", "target": name}` or `null` |
 | `question` | the title of the open question |
 | `unseen` | it finished with no window on it, and none has been opened since |

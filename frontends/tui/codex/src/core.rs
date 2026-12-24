@@ -31,7 +31,7 @@ pub enum Message {
 
 /// The program between this window and the core that knows every other session (`kvist-session`), when the
 /// launcher put it there: `["kvist-session", "--gateway", …]`. Only it can keep a session in more than one window.
-fn has_hub(argv: &[String]) -> bool {
+pub fn has_hub(argv: &[String]) -> bool {
     cfg!(unix) && argv.get(1).is_some_and(|argument| argument == "--gateway") && std::env::var_os("KVIST_HUB").is_none_or(|on| on != "0")
 }
 
