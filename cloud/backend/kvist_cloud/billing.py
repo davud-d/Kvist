@@ -753,7 +753,10 @@ async def checkout(payload: CheckoutIn, request: Request, user: User = Depends(c
                                         json=_transaction_body(settings, user, row,
                                                                safe_next(payload.next, "/workspace/")))
         transaction_id, url = str(created.get("transactionId") or ""), str(created.get("redirect") or "")
-        if not UUID_PATTERN.fullmatch(transaction_id) or not url.startswith("https://"):
+        # allow_local_endpoints is only possible on a loopback address: the trying stand's own payment page.
+        safe = url.startswith("https://") or (settings.allow_local_endpoints
+                                              and url.startswith(f"{settings.public_url}/"))
+        if not UUID_PATTERN.fullmatch(transaction_id) or not safe:
             log.error("billing: unexpected answer to a transaction request")
             raise _unavailable()
     except ApiError:

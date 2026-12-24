@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -17,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from . import google
 from .auth import SESSION_COOKIE, me, request_locale, user_from_cookie
-from .db import session_scope
+from .db import session_scope, utcnow
 from .errors import ApiError
 from .funnel import record_pricing_view
 from .models import Task, User
@@ -188,6 +189,15 @@ def _with_lang(request: Request, response: Response) -> Response:
     return response
 
 
+# The start pages' snow (mobile/css/season.css); this page has no script to put it there itself.
+SNOW = '<div class="snow" aria-hidden="true"><i></i><i></i></div>'
+
+
+def is_new_year(now: datetime) -> bool:
+    """December 20 to January 8, as in mobile/js/season.js."""
+    return (now.month == 12 and now.day >= 20) or (now.month == 1 and now.day <= 8)
+
+
 def _google_offer(ru: bool) -> str:
     """The home page's Google button and what the app does with the account: Google's reviewers read it here."""
     gmail = (
@@ -222,6 +232,8 @@ def pricing(request: Request) -> Response:
             # One button, not two: the server's Google one replaces the page's own call to action.
             html = re.sub(r"<!--cta-->.*?<!--/cta-->", "", html, flags=re.S)
             html = html.replace("<!--google-->", _google_offer(request_locale(request) == "ru"))
+        if is_new_year(utcnow()):
+            html = html.replace("<!--season-->", SNOW, 1)
         response = HTMLResponse(html)
     if response.status_code == 200:
         with session_scope(request.app.state.session_factory) as db:

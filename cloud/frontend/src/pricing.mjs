@@ -68,6 +68,7 @@ export function renderPricing(t, catalog, styles) {
 <style>${styles}</style>
 </head>
 <body>
+<!--season-->
 <a class="skip" href="#main">${esc(t.common.skip)}</a>
 <input class="cur-box" type="checkbox" id="cur" aria-label="${esc(p.curSwitch)}">
 <header class="top"><div class="wrap top-row">

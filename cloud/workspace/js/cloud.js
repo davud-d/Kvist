@@ -214,6 +214,13 @@ export const isPlumbing = (event, announced) =>
   // The task snapshot carries the current name, including manual edits made after a recorded title.
   event.type === "session_title" || (event.type === "hello" && announced) || (event.type === "command_result" && ["session", "new"].includes(event.name));
 
+/** A paid plan nothing has been done on yet, on one of Kvist's own models: the moment to say what the hours are worth. */
+export function justPaid({ sub, key, tasks = [] }) {
+  if (!onPaidPlan(sub) || sub.unmetered || !(sub.coef > 1) || !key?.builtin || !key.set) return false;
+  const since = Date.parse(sub.period_start);
+  return !tasks.some((task) => Date.parse(task.created_at) >= since);
+}
+
 // -- warnings ---------------------------------------------------------------------------------------------------
 
 const LOW_SECONDS = 10 * 60;
@@ -243,6 +250,10 @@ export function warnings(state, agent = null, extra = []) {
   // One of Kvist's own models that was switched off: another is picked, no key is asked for.
   if (key?.builtin && !key.set) found.push({ id: "model-unavailable", level: "warn", text: "model_unavailable", action: "model" });
   else if (!key?.set) found.push({ id: "no-key", level: "warn", text: "warn no key", action: "key" });
+  if (justPaid(state)) {
+    found.push({ id: `welcome-${sub.period_start}`, level: "info", text: "paid welcome", action: "own",
+      value: workTime(workSeconds(sub.plan_seconds, sub)), to: duration(sub.plan_seconds) });
+  }
   if (state.regionSwitch) found.push({ id: `region-${state.regionSwitch.vendor}`, level: "warn", text: "warn region switched", value: state.regionSwitch.vendor, to: state.regionSwitch.to, action: "model" });
   if (machine?.display_status === "creating") {
     found.push({ id: "machine-preparing", level: "warn", text: "warn machine preparing" });
@@ -373,12 +384,21 @@ export async function retryMachine() {
   await refreshMachine();
 }
 
+/**
+ * A plan with hours always has a model: the server starts it on Kvist's own. "No model" beside such a plan was read before
+ * the payment became the plan, and it would ask a person who has just paid for a key they do not need.
+ */
+export const keyIsStale = (sub, key) =>
+  Boolean(sub) && sub.status !== "none" && !sub.unmetered && !key?.set && !key?.provider && key?.chatgpt_state !== "connected";
+
 export async function refreshHours() {
   const ledger = await quietly("/api/ledger");
   if (ledger) {
     account.sub = ledger.subscription;
     account.feed = ledger.feed;
   }
+  // While the account loads for the first time the key is on its way; loadAccount looks at the pair itself.
+  if (ledger && account.ready && keyIsStale(account.sub, account.key)) await Promise.all([refreshKey(), refreshModels()]);
   changed();
   return Boolean(ledger);
 }
@@ -474,6 +494,7 @@ export async function loadAccount() {
   const [hours, key] = await Promise.all([refreshHours(), refreshKey(), refreshMachine(), refreshTasks(), refreshProjects(), refreshCommands(), refreshModels()]);
   // Not loaded is not "no plan" and "no key": the page would tell a person who has both to go and get them.
   if (!hours || !key) throw new ApiError(0, "network", "No connection. / Нет связи.");
+  if (keyIsStale(account.sub, account.key)) await Promise.all([refreshKey(), refreshModels()]);
   account.regionSwitch = regionSwitch(account.key);
   // Shown in this visit; the server stops reporting it from now on, so the next visit does not repeat it.
   if (account.regionSwitch) api("/api/model/switch-seen", { method: "POST" }).catch(() => {});

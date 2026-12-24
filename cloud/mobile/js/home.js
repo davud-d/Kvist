@@ -5,11 +5,12 @@
 import { h, icon } from "./dom.js";
 import { lang, t } from "./i18n.js";
 import { visibleStarters } from "./rules.js";
+import { greeted, holidayLine, holidayLines } from "./season.js";
 import { AFTER_UPLOAD, STARTERS } from "./starters.js";
 
 const ROLE_KEY = "kvist.role";
 const DEFAULT_ROLE = "business";
-const LINES = [...STARTERS.flatMap((group) => group.lines), ...Object.values(AFTER_UPLOAD)].flatMap((line) => [line.ru, line.en]);
+const LINES = [...STARTERS.flatMap((group) => group.lines), ...Object.values(AFTER_UPLOAD), ...holidayLines].flatMap((line) => [line.ru, line.en]);
 
 /** What the person typed themselves: the box without the starter line at its end. */
 export function ownWords(value) {
@@ -27,7 +28,7 @@ export const chosenRole = () => {
  * with the line the person tapped; the occupation chosen is remembered in this browser.
  */
 export function homeView({ starters = false, files = false, vision = false, onPick = () => {} } = {}) {
-  const title = h("h1", {}, t("home title"));
+  const title = h("h1", {}, greeted(t("home title"), lang.current));
   if (!starters) return h("section", { class: "home" }, title);
   let role = chosenRole();
   const roles = h("div", { class: "roles", role: "group", "aria-label": t("role") });
@@ -48,8 +49,11 @@ export function homeView({ starters = false, files = false, vision = false, onPi
           h("span", {}, AFTER_UPLOAD[role][lang.current] ?? AFTER_UPLOAD[role].en), icon("chevron-right", 16)));
       return;
     }
+    const holiday = holidayLine(role);
+    // Shown first, counted as the fifth: the fourth is the line about a file (funnel.js).
+    const all = [...(holiday ? [{ ...holiday, index: 4 }] : []), ...group.lines.map((line, index) => ({ ...line, index }))];
     lines.replaceChildren(h("div", { class: "starters-label" }, t("try this")),
-      ...visibleStarters(group.lines.map((line, index) => ({ ...line, index })), { vision }).map((line) => h("button", { class: "starter", type: "button", onclick: () => onPick(line, role, line.index) },
+      ...visibleStarters(all, { vision }).map((line) => h("button", { class: "starter", type: "button", onclick: () => onPick(line, role, line.index) },
         h("span", {}, line[lang.current] ?? line.en), icon("chevron-right", 16))));
   };
   paint();

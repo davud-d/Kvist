@@ -128,6 +128,7 @@ main { padding-block: var(--s-5) var(--s-8); }
   padding: var(--s-4);
   background: var(--panel);
 }
+.card > .btn.ghost.wide { border: 1px solid var(--line-2); }
 .card.chosen { border-color: var(--tx); }
 .card > * + * { margin-top: var(--s-3); }
 

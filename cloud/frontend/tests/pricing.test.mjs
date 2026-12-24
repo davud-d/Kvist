@@ -32,7 +32,7 @@ test("the landing speaks of work, not of machines, keys or repositories", () => 
   const ru = renderPricing(locale("ru"), catalog, "");
   assert.ok(ru.includes("около 10 ч работы Kvist в месяц"), "Start: 50 wallet hours are 10 hours of work");
   assert.ok(ru.includes("Около 15 минут работы Kvist"), "75 wallet minutes are 15 minutes of work");
-  assert.ok(ru.includes("50 ч, если работать со своим подключением"));
+  assert.ok(ru.includes("или все 50 ч, если подключить свою модель"));
 });
 
 test("trying it leads to the work, paying to the plans: a person already on a trial must not land on a price list", () => {

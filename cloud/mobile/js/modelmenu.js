@@ -1,11 +1,12 @@
 // The model list scrolls independently below the search field, even with the keyboard open.
 
 import { account, refresh } from "./account.js";
-import { duration } from "./format.js";
 import { api } from "./api.js";
+import { dial } from "./dial.js";
 import { fill, h, icon } from "./dom.js";
 import { lang, t } from "./i18n.js";
 import { providerMark } from "./mark.js";
+import { markOf, modelGroups, shortTime } from "./model-groups.js";
 import { lockCountry } from "./rules.js";
 import { openSheet, toast } from "./sheet.js";
 import { keySheet } from "./sheets/key.js";
@@ -74,40 +75,76 @@ async function pickBuiltin(model, close) {
   return close();
 }
 
-/** The models Kvist works on by herself: what the time left buys on each, then (muted, at the end) those the country locks. */
-function builtinRows(query, close, redraw, unfolded) {
-  const found = account.models.filter((m) => !query || m.label.toLowerCase().includes(query) || m.id.toLowerCase().includes(query));
-  // "available: false" (a Remote machine the model is not open to) reads like a lock, with its own plain reason.
-  const shut = (m) => m.locked || m.available === false;
-  const open = found.filter((m) => !shut(m));
-  const locked = found.filter(shut);
-  const current = (m) => account.key?.builtin && account.key.model_id === m.id;
-  const rows = open.map((m) => h("button", { class: `model-row${current(m) ? " on" : ""}`, type: "button", role: "treeitem", onclick: () => pickBuiltin(m, close) },
-    h("span", { class: "model-names" }, h("span", {}, m.label), h("small", {}, t("model lasts", { time: duration(m.work_seconds_left) }))),
-    h("span", { class: "model-rate" }, `×${m.coef}`), current(m) ? icon("check", 16) : null));
-  const lockedRows = locked.flatMap((m) => {
-    // The server names the country by its name in the person's language, never by its code.
-    const country = lockCountry(m.lock, lang.current);
-    const why = !m.locked ? h("p", { class: "model-note" }, t("model unavailable")) : h("p", { class: "model-note" }, t(country ? "lock why" : "lock why plain", { vendor: m.lock?.vendor_label || m.vendor_label, country }), " ", supportSentence(t("lock moved", { link: "{link}" }), t("write to support")));
-    return [h("button", { class: "model-row locked", type: "button", role: "treeitem", aria: { expanded: String(unfolded.has(m.id)) }, onclick: () => {
-      unfolded.has(m.id) ? unfolded.delete(m.id) : unfolded.add(m.id);
-      redraw();
-    } }, h("span", { class: "model-names" }, h("span", {}, m.label)), icon("lock", 16)), unfolded.has(m.id) ? why : null];
-  });
-  return [
-    ...rows,
-    lockedRows.length ? h("div", { class: "model-group" }, t("locked group")) : null,
-    ...lockedRows,
-    rows.length || lockedRows.length ? h("div", { class: "model-group" }, t("own connection")) : null,
-  ];
+const ownName = (entry) => (entry.provider === "chatgpt" ? "GPT" : entry.model ? modelName(entry.model) : entry.label || entry.provider);
+
+function lockWhy({ lock, name }) {
+  if (!lock) return t("model unavailable");
+  // The server names the country by its name in the person's language, never by its code.
+  const country = lockCountry(lock, lang.current);
+  return t(country ? "lock why" : "lock why plain", { vendor: lock.vendor_label || name, country });
 }
 
+/** The list: Kvist's own models with how long the hours last on each, the person's connections, then what the country closes. */
+function modelList(close) {
+  const list = h("div", { class: "pick-list" });
+  let more = false;
+  let reason = "";
+  const pick = (run) => async () => {
+    // One choice at a time: the next one waits for the server's word on this.
+    list.inert = true;
+    await run();
+    list.inert = false;
+  };
+  const row = ({ mark, name, end, on, run }) => h("button", { class: `pick-row${on ? " on" : ""}`, type: "button", aria: { pressed: String(on) }, onclick: pick(run) },
+    providerMark(mark, name, 20), h("span", { class: "pick-name" }, name), h("span", { class: "pick-end" }, end),
+    h("span", { class: "pick-check" }, on ? icon("check", 18) : null));
+
+  function paint() {
+    const { key, sub, models } = account;
+    const { main, older, closed } = modelGroups(models, key?.builtin ? key.model_id : "");
+    const modelRow = (m) => row({ mark: markOf(m.vendor), name: m.label, end: shortTime(m.work_seconds_left, lang.current),
+      on: Boolean(key?.builtin) && key.model_id === m.id, run: () => pickBuiltin(m, close) });
+    // On an own model an hour of work takes one hour of the plan; a plan on the person's own machine counts none.
+    const ownTime = !sub || sub.status === "none" || sub.unmetered ? "" : shortTime(sub.balance_seconds, lang.current);
+    fill(list,
+      ownTime ? h("div", { class: "pick-head" }, t("hours last")) : null,
+      (key?.saved ?? []).map((entry) => row({ mark: markOf(entry.provider), name: ownName(entry), end: ownTime,
+        on: isActive(entry.provider), run: () => switchModel(entry.provider, entry.model, close) })),
+      main.map(modelRow),
+      more ? older.map(modelRow) : null,
+      older.length && !more ? h("button", { class: "pick-row quiet", type: "button", onclick: () => {
+        more = true;
+        paint();
+      } }, h("span", { class: "pick-name" }, t("more models", { n: older.length }))) : null,
+      h("button", { class: "pick-row", type: "button", onclick: () => {
+        close();
+        openOwnModels();
+      } }, h("span", { class: "mark-tile", style: { "--size": "20px" } }, icon("plus", 18)), h("span", { class: "pick-name" }, t("own model")),
+      h("span", { class: "pick-end" }, key?.saved?.length ? "" : ownTime), h("span", { class: "pick-check" }, icon("chevron-right", 16))),
+      closed.map((group) => h("div", {},
+        h("button", { class: "pick-row quiet", type: "button", aria: { expanded: String(reason === group.vendor) }, onclick: () => {
+          reason = reason === group.vendor ? "" : group.vendor;
+          paint();
+        } }, providerMark(markOf(group.vendor), group.name, 20), h("span", { class: "pick-name" }, group.name), h("span", { class: "pick-check" }, icon("lock", 16))),
+        reason === group.vendor ? h("p", { class: "model-note" }, lockWhy(group), " ", supportSentence(t("lock moved", { link: "{link}" }), t("write to support"))) : null)));
+  }
+  paint();
+  return list;
+}
+
+/** One sheet for what the next message runs on: the model and, under the list, how hard it thinks. */
 export function openModelMenu() {
+  let close = () => {};
+  close = openSheet({ title: t("model"), build: () => h("div", { class: "pick" }, modelList(() => close()), account.key?.set ? dial({ compact: true }) : null) }).close;
+  return close;
+}
+
+/** The person's own models, by provider. */
+function openOwnModels() {
   const search = h("input", { class: "model-search", type: "search", placeholder: t("search models"), spellcheck: "false", autocapitalize: "off", "aria-label": t("search models") });
   const list = h("div", { class: "model-tree", role: "tree" });
   const card = h("div", { class: "model-menu" }, h("div", { class: "model-search-row" }, icon("search", 16), search), list);
   let open = account.key?.set && !account.key.builtin ? account.key.provider : "";
-  const unfolded = new Set();
   let close = () => {};
 
   const childrenOf = (provider, query) => {
@@ -169,7 +206,7 @@ export function openModelMenu() {
     const providers = account.providers.filter((p) => !p.sign_in || savedKey(p.id) || isActive(p.id))
       .sort((a, b) => rank(a) - rank(b))
       .filter((provider) => !query || labelOf(provider).toLowerCase().includes(query) || found(provider));
-    const own = providers.length ? providers.map((provider) => {
+    const rows = providers.length ? providers.map((provider) => {
       const connected = isActive(provider.id);
       const expanded = open === provider.id || found(provider);
       const state = connected ? t("connected") : savedKey(provider.id) ? t("has key") : "";
@@ -181,11 +218,10 @@ export function openModelMenu() {
         head,
         h("div", { class: "provider-children", role: "group" }, expanded ? childrenOf(provider, query) : null));
     }) : null;
-    const built = builtinRows(query, () => close(), paint, unfolded);
-    fill(list, built, own ?? (built.some(Boolean) ? null : h("p", { class: "model-note" }, t("nothing found"))));
+    fill(list, rows ?? h("p", { class: "model-note" }, t("nothing found")));
   }
   search.addEventListener("input", paint);
   paint();
-  close = openSheet({ title: t("choose model"), variant: "models", build: () => card }).close;
+  close = openSheet({ title: t("own model"), variant: "models", build: () => card }).close;
   return close;
 }

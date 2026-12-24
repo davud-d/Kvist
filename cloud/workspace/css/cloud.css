@@ -46,6 +46,8 @@
 #pane > .notices { width: 100%; max-width: 824px; margin: 0 auto; padding: 0 var(--s6) var(--s2); }
 .notice { display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 14px; background: var(--warn-soft); border-radius: var(--r-md); font-size: var(--t-ui); }
 .notice::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--asks); }
+.notice.info { background: var(--raise); }
+.notice.info::before { display: none; }
 .notice.error { background: var(--err-soft); }
 .notice.error::before { background: var(--err); }
 .notice-text { flex: 1; min-width: 0; }

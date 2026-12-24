@@ -6,7 +6,7 @@ import { PROVIDER_MARKS } from "./web/provider-icons.js";
 
 // Brand colours; a brand that is black or white itself is left out and follows the text colour.
 const COLORS = {
-  anthropic: "#e07a4f", deepseek: "#4d6bfe", qwen: "#8f6bff", moonshot: "#3b82f6", kimi: "#3b82f6",
+  anthropic: "#e07a4f", claude: "#d97757", deepseek: "#4d6bfe", qwen: "#8f6bff", moonshot: "#3b82f6", kimi: "#3b82f6",
   xiaomi: "#ff6900", "xiaomi-tokenplan": "#ff6900", minimax: "#ff4f5e", qianfan: "#2d5bff", modelscope: "#8b5cf6",
   mistral: "#ff8205", perplexity: "#22b8cf", databricks: "#ff5f46", gemini: "#4c8bf5", doubao: "#2dd4ff",
   scaleway: "#b57aff",

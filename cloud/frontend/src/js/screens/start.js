@@ -53,7 +53,8 @@ export async function startScreen(root, { me }) {
   replace(root,
     h("section.stack", {},
       h("h1.h2", { text: t("start.title") }),
-      h("p.banner", { text: t("start.terms") }),
+      h("p", { text: t("start.ready") }),
+      h("p.hint", { text: t("start.terms") }),
       me?.github === false ? h("a.btn.ghost", { href: "/auth/github/login?link=1&next=/start" }, "+ GitHub") : null,
       action,
       // A trial is still running: this page is a look at the plans, and the work is one press away.
@@ -99,12 +100,17 @@ export async function startScreen(root, { me }) {
       status.textContent = "";
     };
     const showPlans = (paid) => replace(action, h("div.stack", {},
-      h("div.row", {}, ...["start", "pro", "max"].map((plan) => {
+      ...["start", "pro", "max"].map((plan) => {
         const found = config.plans.find((p) => p.id === plan);
-        return h("button.btn.ghost", { type: "button", onclick: () => open(plan),
-          text: `${plan.toUpperCase()} · ${t("start.workShort", { h: workHours(found.hours) })} · `
-            + `${chargeLabel(config, plan, found.price_usd)}/${t("start.month")}` });
-      })),
+        const name = t(`pricing.planNames.${plan}`);
+        return h("div.card", {},
+          h("p.spread", {}, h("span.h3", { text: name }),
+            h("span.price", { text: `${chargeLabel(config, plan, found.price_usd)}/${t("start.month")}` })),
+          h("p", {}, t("start.workShort", { h: workHours(found.hours) }), h("br"),
+            h("span.small", { text: t("start.ownModel", { h: found.hours }) })),
+          h(plan === "start" ? "button.btn.wide" : "button.btn.ghost.wide", { type: "button", "aria-label": `${t("pricing.pay")}: ${name}`,
+            onclick: () => open(plan), text: t("pricing.pay") }));
+      }),
       config.remote && config.charge.prices.remote
         ? h("div.card", {}, h("p.h3", { text: t("start.remoteTitle") }), h("p.small", { text: t("start.remoteNote") }),
             h("button.btn.ghost", { type: "button", onclick: () => open("remote"),

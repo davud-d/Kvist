@@ -14,18 +14,11 @@ const LAST = EFFORT_LEVELS.length - 1;
 
 export const effortWord = (level) => t(`effort ${level}`);
 
-/**
- * The dial. `onModel`, when given, makes the model line a button (the home field opens its model menu with it);
- * without it the line only says which model the effort applies to.
- */
-export function effortDial({ onModel } = {}) {
+/** The dial. `compact`: under the model list, one line of words over the track; else it also names the model and can be reset. */
+export function effortDial({ compact = false } = {}) {
   let index = Math.max(0, EFFORT_LEVELS.indexOf(effortNow()));
   const word = h("div", { class: "effort-word", "aria-live": "polite" });
   const reset = h("button", { class: "effort-reset", type: "button", title: t("effort reset"), "aria-label": t("effort reset"), onclick: () => choose(EFFORT_LEVELS.indexOf(DEFAULT)) }, icon("reset", 16));
-  const modelText = h("span", {}, pickedLabel());
-  const model = onModel
-    ? h("button", { class: "effort-model", type: "button", onclick: onModel }, modelText, icon("chev", 14))
-    : h("div", { class: "effort-model" }, modelText);
   const fillBar = h("div", { class: "effort-fill" });
   const thumb = h("div", { class: "effort-thumb" });
   const stops = EFFORT_LEVELS.map((_, i) => h("i", { class: "effort-stop", style: `left:${stopAt(i)}` }));
@@ -107,6 +100,8 @@ export function effortDial({ onModel } = {}) {
   });
 
   show(index, false);
+  if (compact) return h("div", { class: "effort-dial compact", title: t("effort note") }, h("div", { class: "effort-line" }, h("span", {}, t("effort")), word), track);
+  const model = h("div", { class: "effort-model" }, h("span", {}, pickedLabel()));
   return h("div", { class: "effort-dial" }, h("div", { class: "effort-head" }, h("span", { class: "effort-gauge" }, icon("gauge", 16)), word, reset), model, track);
 }
 

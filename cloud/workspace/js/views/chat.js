@@ -48,7 +48,7 @@ export function mountChat(root) {
   // The model and the effort the task's next message runs on; their menus open upwards, the field is at the bottom.
   const menus = fieldMenus(input, "0 100%");
   const picks = runPicks(composer, menus);
-  foot.append(picks.model, h("span", { class: "spacer" }), picks.effort, send);
+  foot.append(h("span", { class: "spacer" }), picks.button, send);
   const photos = mountAttachments({ composer, field: input, foot, menus, onChange: () => {
     send.disabled = !ready();
     input.readOnly = photos.sending;

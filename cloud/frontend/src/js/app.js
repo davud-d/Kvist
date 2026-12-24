@@ -1,6 +1,7 @@
 // The app shell: header, router, footer. Each screen is a function (root, ctx) → cleanup.
 import { accountNav } from "./account-nav.js";
 import { api, signOut } from "./api.js";
+import { letItSnow } from "../../../mobile/js/season.js";
 import { readBoot } from "./boot.js";
 import { append, h, replace } from "./dom.js";
 import { nextPath } from "./format.js";
@@ -100,6 +101,9 @@ async function render() {
     return;
   }
   document.title = `${t(found.route.title)} · Kvist Cloud`;
+  // The way in has the New Year's snow; the pages people come back to read do not.
+  if (found.route.funnel) letItSnow(document.body);
+  else document.querySelector("body > .snow")?.remove();
   try {
     state.cleanup = (await found.route.screen(main, { me: state.me, params: found.params, navigate, refreshMe })) || null;
   } catch (error) {

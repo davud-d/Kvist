@@ -1,4 +1,4 @@
-// The provider and model the next task runs on, picked inside the home field. A provider is a parent row with its
+// The person's own models, opened from the model panel (builtin-models.js) in its place. A provider is a parent row with its
 // mark; opening it shows what is under it: the models its saved key can use (or a field to type one), or, for a
 // provider without a key yet, the way to connect one. A search at the top looks through providers and models.
 //
@@ -11,13 +11,12 @@ import { t } from "../i18n.js";
 import { animate } from "../motion.js";
 import { modelName } from "../models.js";
 import { PROVIDER_MARKS } from "../provider-icons.js";
-import { builtinModels } from "./builtin-models.js";
 import { openKeyDialog } from "./settings-dialogs.js";
 import { toast } from "./toast.js";
 
 // Brand colours for the marks. A brand that is black or white itself is left out: it follows the theme's text colour.
 const MARK_COLORS = {
-  anthropic: "#e07a4f", deepseek: "#4d6bfe", qwen: "#8f6bff", moonshot: "#3b82f6", kimi: "#3b82f6",
+  anthropic: "#e07a4f", claude: "#d97757", deepseek: "#4d6bfe", qwen: "#8f6bff", moonshot: "#3b82f6", kimi: "#3b82f6",
   xiaomi: "#ff6900", "xiaomi-tokenplan": "#ff6900", minimax: "#ff4f5e", qianfan: "#2d5bff", modelscope: "#8b5cf6",
   mistral: "#ff8205", perplexity: "#22b8cf", databricks: "#ff5f46", gemini: "#4c8bf5", doubao: "#2dd4ff",
   scaleway: "#b57aff",
@@ -82,7 +81,7 @@ function modelsOf(entry, redraw) {
   return catalogs.get(stamp);
 }
 
-async function switchModel(provider, model, close) {
+export async function switchModel(provider, model, close) {
   const name = model.trim();
   if (isActive(provider) && name === account.key.model) return close();
   // A refused model is said in words (a check code, or the server's own message) and nothing changes.
@@ -99,8 +98,7 @@ async function switchModel(provider, model, close) {
 export function openModelMenu(host, close) {
   const search = h("input", { class: "model-search", type: "search", placeholder: t("search models"), spellcheck: "false", "aria-label": t("search models") });
   const list = h("div", { class: "model-tree", role: "tree" });
-  const own = account.models.length ? h("p", { class: "model-note" }, t("own connection")) : null;
-  const menu = h("div", { class: "menu model-menu", role: "dialog", "aria-label": t("model") }, h("div", { class: "model-search-row" }, icon("search", 16), search), builtinModels(close), own, list);
+  const menu = h("div", { class: "menu model-menu", role: "dialog", "aria-label": t("model") }, h("div", { class: "model-search-row" }, icon("search", 16), search), list);
   let open = isActive(account.key?.provider) ? account.key.provider : "";
   // The provider the person just opened: its children unroll from under it once.
   let unroll = "";

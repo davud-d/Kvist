@@ -42,7 +42,7 @@ function whatYouGet(kind) {
   return planGives(plan).filter(Boolean).join(". ");
 }
 
-/** The hour pack in work: "about 2 h of work, or 10 h with your own connection". */
+/** The hour pack in work: "about 2 h of work, or 10 h with your own model". */
 function packGives() {
   const hours = account.billing.hour_pack.hours;
   const work = workOf(hours, false);
@@ -362,6 +362,7 @@ export function plansSheet() {
         : null;
       const pack = account.billing?.hour_pack;
       return [
+        canBuyPlan ? h("p", { class: "dim" }, t("plans lead")) : null,
         ...items,
         note,
         pack && sub.status !== "none" ? h("button", { class: "plan-card pack", type: "button", onclick: () => paySheet("hours", close) },

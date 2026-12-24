@@ -5,6 +5,7 @@
 import { activate, goHome, onNeedKey, onNeedModel, openTask, startListening, syncAddress } from "./actions.js";
 import { markSeen } from "./attention.js";
 import { openExternal } from "./bridge.js";
+import { letItSnow } from "./season.js";
 import { account, api, ApiError, keepFresh, loadAccount, lookForPayment, onAccount, parseLocation, refreshHours, refreshTasks, resolveSession, trialToastDue, workLeft, workTime } from "./cloud.js";
 import { $ } from "./dom.js";
 import { detectLanguage, setLanguage, t } from "./i18n.js";
@@ -92,6 +93,7 @@ async function boot() {
   applyPrefs(store.prefs);
   mountMath();
   mountRail($("#rail"));
+  letItSnow($("#stage"));
   const home = mountHome($("#home"));
   const chat = mountChat($("#pane"));
   mountSheet($("#sheet"));

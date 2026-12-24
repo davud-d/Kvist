@@ -472,7 +472,7 @@ probe("a payment page left open does not hide the plans, and a trial has a way b
   await way.click();
   await page.waitForTimeout(300);
   await shot(page, "plans-on-trial");
-  const plans = await page.getByRole("button", { name: /^(START|PRO|MAX)/ }).count();
+  const plans = await page.getByRole("button", { name: /^Pay: (Start|Pro|Max)/ }).count();
   const warned = await page.getByText("do not pay twice").count();
   const back = await page.getByRole("link", { name: "Back to workspace" }).getAttribute("href");
   return { bug: plans !== 3 || warned !== 1 || back !== "/workspace/p/1", saw: `${plans} plans, "do not pay twice" ${warned ? "beside them" : "missing"}, the way back is ${back}` };

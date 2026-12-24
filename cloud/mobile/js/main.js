@@ -13,6 +13,7 @@ import { claimDrafts } from "/workspace/js/drafts.js";
 import { grantTrial, settlePayment } from "./sheets/billing.js";
 import { workSeconds, workTime } from "./format.js";
 import { appleFirst } from "./rules.js";
+import { letItSnow } from "./season.js";
 import { startShell } from "./shell.js";
 import { showSky, startStars } from "./stars.js";
 import { watchViewport } from "./viewport.js";
@@ -285,5 +286,6 @@ window.kvistBack = () => {
 };
 
 watchViewport();
+letItSnow(document.body);
 startStars();
 boot();

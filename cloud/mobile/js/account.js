@@ -3,6 +3,7 @@
 
 import { api } from "./api.js";
 import * as native from "./native.js";
+import { keyIsStale } from "./rules.js";
 
 export const account = {
   me: null,
@@ -45,7 +46,7 @@ const loaders = {
 /** Re-reads one part (or several) of the account; a part that fails keeps what it had. Resolves {part: error} of those. */
 export async function refresh(...parts) {
   const failed = {};
-  await Promise.all(parts.map(async (part) => {
+  const read = (list) => Promise.all(list.map(async (part) => {
     try {
       account[part] = await loaders[part]();
     } catch (error) {
@@ -53,6 +54,9 @@ export async function refresh(...parts) {
       failed[part] = error;
     }
   }));
+  await read(parts);
+  // The key was read before the payment became the plan: a person who has just paid must not be asked for one.
+  if (parts.includes("sub") && account.key && keyIsStale(account.sub, account.key)) await read(["key", "models"]);
   changed();
   return failed;
 }

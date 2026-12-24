@@ -27,3 +27,10 @@ test("the first square brackets of a line are what gets selected for typing over
   assert.deepEqual(bracketSpan("no brackets"), [11, 11]);
   assert.deepEqual(bracketSpan("open [only"), [10, 10]);
 });
+
+for (const name of ["js/season.js", "css/season.css", "js/model-groups.js"]) {
+  test(`${name} is the phone page's file, unchanged`, { skip: !existsSync(new URL(`../../mobile/${name}`, import.meta.url)) }, () => {
+    const [here, phone] = ["..", "../../mobile"].map((root) => readFileSync(new URL(`${root}/${name}`, import.meta.url), "utf8"));
+    assert.equal(here, phone, `copy cloud/mobile/${name} to cloud/workspace/${name}`);
+  });
+}

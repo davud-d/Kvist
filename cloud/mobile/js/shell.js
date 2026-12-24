@@ -15,7 +15,8 @@ import { flyHomeAway, flyMessage } from "./flight.js";
 import { createStatus } from "./status.js";
 import { providerMark } from "./mark.js";
 import { openModelMenu, pickedLabel } from "./modelmenu.js";
-import { effortOf, effortWord, openDial } from "./dial.js";
+import { effortOf, effortWord } from "./dial.js";
+import { markOf } from "./model-groups.js";
 import { imageGoal } from "./attachments.js";
 import { openPopover } from "./popover.js";
 import { duration, madeNames, titleOf, workSeconds, workTime, workedSeconds, wholeMinutes } from "./format.js";
@@ -154,16 +155,12 @@ export function startShell(root, { go, onAuth }) {
 
   function paintChips() {
     const key = account.key;
-    // The model and the depth are for people who chose them: until then Kvist works on her own model and says nothing.
-    chips.hidden = key?.builtin_default === true;
-    if (chips.hidden) return fill(chips);
-    const level = effortWord(effortOf());
-    return fill(chips,
-      h("button", { class: "chip small", type: "button", "aria-haspopup": "dialog", onclick: openModelMenu },
-        key?.set && !key.builtin ? providerMark(key.provider, key.label, 16) : null,
-        h("span", { class: "model-label" }, pickedLabel()), icon("chevron-down", 14)),
-      key?.set ? h("button", { class: "gauge-btn", type: "button", "aria-haspopup": "dialog",
-        aria: { label: `${t("effort")}, ${level}` }, onclick: openDial }, icon("gauge", 18), h("span", {}, level)) : null);
+    // One button for both: the sheet it opens holds the models and, under them, the depth.
+    const vendor = key?.builtin ? currentModel()?.vendor : key?.provider;
+    return fill(chips, h("button", { class: "chip small", type: "button", "aria-haspopup": "dialog", onclick: openModelMenu,
+      aria: { label: [`${t("model")}, ${pickedLabel()}`, key?.set ? `${t("effort")}, ${effortWord(effortOf())}` : ""].filter(Boolean).join("; ") } },
+      key?.set ? providerMark(markOf(vendor ?? ""), pickedLabel(), 16) : null,
+      h("span", { class: "model-label" }, pickedLabel()), key?.set ? h("span", { class: "chip-level" }, effortWord(effortOf())) : null, icon("chevron-down", 14)));
   }
 
   function paintBanner() {
@@ -176,10 +173,10 @@ export function startShell(root, { go, onAuth }) {
     // A store app says what is missing and stops there: no plans to open, no hint to buy elsewhere.
     const store = native.storeBuild() && found.action === "plans";
     const action = found.action === "plans" ? (store ? null : found.id === "hours" ? () => timeUpSheet(view.task) : plansSheet)
-      : found.action === "key" ? () => keySheet() : found.action === "dismiss" ? () => dismissSwitched(found.seenKey) : null;
+      : found.action === "key" || found.action === "own" ? () => keySheet() : found.action === "dismiss" ? () => dismissSwitched(found.seenKey) : null;
     fill(bannerEl, h("div", { class: `banner ${found.level}` },
       h("span", {}, t(store ? STORE_TEXT[found.text] ?? found.text : found.text, found.params.seconds === undefined ? found.params : { left: workTime(found.params.seconds) })),
-      action ? h("button", { class: "banner-action", type: "button", onclick: action }, t(found.id === "low" ? "extend" : found.action === "plans" ? "see plans" : found.action === "dismiss" ? "got it" : "add key")) : null));
+      action ? h("button", { class: "banner-action", type: "button", onclick: action }, t(found.id === "low" ? "extend" : found.action === "plans" ? "see plans" : found.action === "dismiss" ? "got it" : found.action === "own" ? "connect own" : "add key")) : null));
     if (appears) arrive(bannerEl.firstElementChild, "translateY(8px)");
     return undefined;
   }

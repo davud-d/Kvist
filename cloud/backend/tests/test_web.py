@@ -126,3 +126,13 @@ def test_html_preview_has_its_own_script_policy(client_factory):
     assert "allow-same-origin" not in policy
     assert response.headers["referrer-policy"] == "no-referrer"
     assert "/html-preview" not in client.get("/").headers["content-security-policy"]
+
+
+def test_the_landing_page_has_snow_from_december_20_to_january_8():
+    from datetime import UTC, datetime
+
+    from kvist_cloud import web
+
+    days = {(2026, 12, 19): False, (2026, 12, 20): True, (2027, 1, 8): True, (2027, 1, 9): False}
+    for (year, month, day), snows in days.items():
+        assert web.is_new_year(datetime(year, month, day, tzinfo=UTC)) is snows

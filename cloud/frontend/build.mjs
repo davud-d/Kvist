@@ -21,7 +21,7 @@ const read = (name) => readFileSync(new URL(name, SRC), "utf8");
 const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 async function css() {
-  const source = ["tokens.css", "base.css", "app.css", "desktop.css"].map(read).concat(readFileSync(new URL("css/payment.css", MOBILE), "utf8")).join("\n");
+  const source = ["tokens.css", "base.css", "app.css", "desktop.css"].map(read).concat(["css/payment.css", "css/season.css"].map((name) => readFileSync(new URL(name, MOBILE), "utf8"))).join("\n");
   const { code } = await transform(source, { loader: "css", minify: true });
   return code.trim();
 }

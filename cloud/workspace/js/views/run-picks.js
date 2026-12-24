@@ -1,5 +1,5 @@
 // What the next run goes on, inside a message field: the provider and model, and how hard the model thinks. Both
-// belong to the account (one key, one effort), so the home field and a task's field show the same two buttons and
+// belong to the account (one key, one effort), so the home field and a task's field show the same button and
 // change the same thing; a task takes them from its next message on. One menu at a time per field; a click
 // elsewhere or Esc closes it.
 
@@ -8,7 +8,9 @@ import { account } from "../cloud.js";
 import { fill, h, icon } from "../dom.js";
 import { t } from "../i18n.js";
 import { popIn } from "../motion.js";
-import { effortDial, effortWord } from "./effort.js";
+import { markOf } from "../model-groups.js";
+import { modelPanel } from "./builtin-models.js";
+import { effortWord } from "./effort.js";
 import { openModelMenu, pickedLabel, providerMark } from "./model-picker.js";
 
 /** The one-menu-at-a-time rule of a field: `toggle(button, build)` opens what `build` returns under that button. */
@@ -48,29 +50,45 @@ export function fieldMenus(input, origin = "0 0") {
   return { toggle, close, isOpen: (button) => owner === button };
 }
 
-/** The model and effort buttons for `composer`; `redraw()` shows what the account has now. */
+const EDGE = 12;
+
+/** Opens where there is more room and never past the screen: a long list scrolls inside, the effort stays in sight. */
+function fitToScreen(panel, button) {
+  const field = button.closest(".composer").getBoundingClientRect();
+  const [above, below] = [field.top, innerHeight - field.bottom];
+  const up = above > below && panel.scrollHeight > below - EDGE;
+  panel.classList.toggle("up", up);
+  panel.style.maxHeight = `${Math.max(up ? above : below, 0) - EDGE}px`;
+}
+
+/** The one button for `composer`: the model and, after it, how hard it thinks. `redraw()` shows what the account has now. */
 export function runPicks(composer, menus) {
-  const model = h("button", { class: "project-pick model-pick", type: "button", "aria-haspopup": "dialog" });
-  const effort = h("button", { class: "project-pick effort-pick", type: "button", "aria-haspopup": "dialog", "aria-expanded": "false", title: t("effort") });
-  const openModel = () => menus.toggle(model, () => openModelMenu(composer, menus.close));
-  model.addEventListener("click", openModel);
-  // The effort dial names the model it applies to; that line opens the model menu in its place.
-  effort.addEventListener("click", () => menus.toggle(effort, () => {
-    const built = h("div", { class: "menu effort-menu", role: "dialog", "aria-label": t("effort") }, effortDial({ onModel: openModel }));
+  const pick = h("button", { class: "project-pick model-pick", type: "button", "aria-haspopup": "dialog", "aria-expanded": "false" });
+  // The person's own models take the panel's place under the same button.
+  const openOwn = () => {
+    menus.close();
+    menus.toggle(pick, () => openModelMenu(composer, menus.close));
+  };
+  const open = () => menus.toggle(pick, () => {
+    const built = h("div", { class: "menu pick-menu", role: "dialog", "aria-label": t("model") }, modelPanel(menus.close, openOwn));
     composer.append(built);
-    queueMicrotask(() => built.querySelector(".effort-track").focus({ preventScroll: true }));
+    fitToScreen(built, pick);
     return built;
-  }));
+  });
+  pick.addEventListener("click", open);
+  let shown = "";
   const redraw = () => {
-    // Until the person has chosen something of their own, the answer is Kvist's: no model to name, no dial to turn.
-    const plain = account.key?.builtin_default === true;
-    model.hidden = effort.hidden = plain;
-    model.title = account.key?.builtin ? account.key.label : account.key?.model || t("model");
-    fill(model, account.key?.set ? providerMark(account.key.provider, account.key.label) : icon("plus", 16), h("span", {}, pickedLabel()), icon("chev", 14));
-    const level = effortWord(effortNow());
-    effort.setAttribute("aria-label", `${t("effort")} · ${level}`);
-    fill(effort, icon("gauge", 16), h("span", { class: "effort-value" }, level), icon("chev", 14));
+    const { key } = account;
+    const level = key?.set ? effortWord(effortNow()) : "";
+    const vendor = key?.builtin ? account.models.find((model) => model.id === key.model_id)?.vendor ?? key.model_id?.split("-")[0] : key?.provider;
+    // The account is refreshed every few seconds: a button filled again under the pointer would lose its press.
+    const shape = [pickedLabel(), level, vendor].join("|");
+    if (shape === shown) return;
+    shown = shape;
+    pick.setAttribute("aria-label", [t("model"), pickedLabel(), level && `${t("effort")}: ${level}`].filter(Boolean).join(", "));
+    fill(pick, key?.set ? providerMark(markOf(vendor), pickedLabel()) : icon("plus", 16), h("span", {}, pickedLabel()),
+      level ? h("span", { class: "pick-level" }, level) : null, icon("chev", 14));
   };
   redraw();
-  return { model, effort, redraw, openModel: () => !menus.isOpen(model) && openModel() };
+  return { button: pick, redraw, openModel: () => !menus.isOpen(pick) && open() };
 }

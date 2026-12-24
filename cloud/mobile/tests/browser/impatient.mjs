@@ -804,14 +804,14 @@ only("m", "a built-in model that is refused, then one that is taken, seen from A
   await row.click();
   let refusing = true;
   await page.route("**/api/model", (route) => refusing ? route.fulfill({ status: 403, json: { error: { code: "region_locked", message: "Not here. / Не здесь." } } }) : route.continue());
-  const pick = page.locator(".model-row:not(.locked)", { hasText: "enough for" }).first();
-  const name = await pick.locator(".model-names > span").innerText();
+  const pick = page.locator(".pick-row[aria-pressed=false]").first();
+  const name = await pick.locator(".pick-name").innerText();
   await pick.dblclick();
   await page.locator(".toast.error").waitFor();
-  const stays = await page.locator(".model-menu").count();
+  const stays = await page.locator(".pick").count();
   refusing = false;
   await pick.click();
-  await page.locator(".model-menu").waitFor({ state: "detached" });
+  await page.locator(".pick").waitFor({ state: "detached" });
   const after = await row.innerText();
   return { bug: stays !== 1 || !after.includes(name), saw: `${JSON.stringify(before)} -> ${JSON.stringify(after)} after picking ${name}` };
 });

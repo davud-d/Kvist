@@ -9,6 +9,7 @@ import { fill, frameThrottle, h, icon } from "../dom.js";
 import { lang, t } from "../i18n.js";
 import { isStarterText, reportStep, starterDetail } from "../funnel.js";
 import { mountHints } from "../hints.js";
+import { greeted, holidayLine } from "../season.js";
 import { AFTER_UPLOAD, bracketSpan, STARTERS } from "../starters.js";
 import { arrive } from "../states.js";
 import { joinDrafts, keepDraft, readDraft } from "../drafts.js";
@@ -62,7 +63,7 @@ function paintQuestion(title, line) {
   const key = account.key;
   const id = key?.builtin ? key.model_id : key?.model;
   const family = !firstTask() && key?.set && !key.builtin_default ? modelFamily(id) : null;
-  title.textContent = firstTask() ? t("home title first") : t("home title");
+  title.textContent = greeted(firstTask() ? t("home title first") : t("home title"), lang.current);
   const lines = family ? family.lines : !firstTask() && key?.set && !key.model && KVIST_PICKS.has(key.provider) ? KVIST_PICKS_LINES : [];
   const words = lines.length ? t(lines[VISIT % lines.length]) : "";
   line.textContent = words;
@@ -109,7 +110,7 @@ export function mountHome(root) {
   // One menu at a time under the field: the project's, the model's or the effort's.
   const menus = fieldMenus(input);
   const picks = runPicks(composer, menus);
-  foot.append(project, picks.model, h("span", { class: "spacer" }), picks.effort, send);
+  foot.append(project, h("span", { class: "spacer" }), picks.button, send);
   const photos = mountAttachments({ composer, field: input, foot, menus, onChange: () => {
     send.disabled = !ready();
     input.readOnly = photos.sending;
@@ -156,8 +157,11 @@ export function mountHome(root) {
     if (!show) return;
     const language = lang.current;
     const chosen = STARTERS.find((starter) => starter.id === role);
-    const all = [...chosen.lines, { ...AFTER_UPLOAD[role], files: true }];
-    const lines = usableLines(all, account.key, account.models);
+    const holiday = holidayLine(role);
+    // The holiday line is shown first and counted last: the funnel's numbers of the others stay what they were.
+    const all = [...chosen.lines, { ...AFTER_UPLOAD[role], files: true }, ...(holiday ? [holiday] : [])];
+    const usual = usableLines(all, account.key, account.models).filter((entry) => entry !== holiday);
+    const lines = holiday ? [holiday, ...usual] : usual;
     // The account is refreshed every few seconds: lines made again would take the one under the finger away.
     const shape = [role, language, ...lines.map((entry) => all.indexOf(entry))].join("|");
     if (shape === paintStarters.shape) return;

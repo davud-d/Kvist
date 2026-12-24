@@ -226,15 +226,16 @@ scenario("first run: sign in, terms, trial, key, project, first task", async (pa
   await page.locator(".gate .btn.primary").click();
   await visible(page, ".home");
   // The first path opens nothing by itself: one plain question, the occupations, three first tasks, no sheet.
-  assert.equal((await page.locator(".home h1").innerText()).trim(), "What can I do for you?");
+  // On the New Year days a greeting stands before it (js/season.js).
+  assert.match((await page.locator(".home h1").innerText()).trim(), /What can I do for you\?$/);
   assert.equal(await page.locator(".sheet").count(), 0, "no sheet opens on its own");
   assert.equal(await page.locator(".roles .role").count(), 4);
-  assert.equal(await page.locator(".starter").count(), 3);
+  assert.ok([3, 4].includes(await page.locator(".starter").count())); // four with the holiday line of the New Year days
   assert.equal(await page.locator(".title-btn").isDisabled(), true, "no folders to pick from yet");
   await shot(page, "home-first");
   // A line puts its words in the box and selects what stands in brackets, ready to be typed over.
   await page.locator(".roles .role", { hasText: "Business" }).click();
-  await page.locator(".starter").first().click();
+  await page.locator(".starter", { hasText: "Compare 5 CRMs" }).first().click();
   const box = await page.locator(".composer-input").evaluate((el) => ({ value: el.value, picked: el.value.slice(el.selectionStart, el.selectionEnd) }));
   assert.match(box.value, /^Compare 5 CRMs/);
   assert.equal(box.picked, "[your country]");
@@ -289,7 +290,7 @@ scenario("a Google preview starts by itself and nothing is asked", async (page) 
 
 const BUILTIN_KEY = { set: true, builtin: true, builtin_default: true, provider: "kvist", model_id: "deepseek-flash", label: "DeepSeek V4.1 Flash", last4: "", saved: [], model: "", effort: "" };
 
-scenario("built-in model: nothing about models on the first screen; the list says what the time buys and why a model is locked", async (page) => {
+scenario("built-in model: the box names the model at once; the list says what the time buys and why a model is locked", async (page) => {
   let chosen = null;
   await page.route("**/api/model-key", (route) => route.fulfill({ json: chosen ? { ...BUILTIN_KEY, ...chosen, builtin_default: false } : BUILTIN_KEY }));
   await page.route("**/api/model", async (route) => {
@@ -298,21 +299,21 @@ scenario("built-in model: nothing about models on the first screen; the list say
     assert.deepEqual(JSON.parse(route.request().postData()), { builtin: "deepseek-flash" });
   });
   await signIn(page);
-  assert.equal(await page.locator(".chips button").count(), 0, "no model and no depth until the person chose one");
+  assert.match(await page.locator(".chips .chip").innerText(), /DeepSeek V4\.1 Flash\s+Medium/);
   await page.getByLabel("Chats").first().click();
   await page.locator(".drawer-account").click();
   await page.getByText("Advanced", { exact: true }).click();
   await page.locator(".sheet .row", { hasText: "Model" }).first().click();
-  const menu = page.locator(".model-menu");
+  const menu = page.locator(".pick");
   await menu.waitFor();
-  assert.match(await menu.innerText(), /DeepSeek V4\.1 Flash\s+enough for about 1 h 30 min of work\s+×5/);
-  assert.match(await menu.innerText(), /Not available in your country/);
-  await menu.getByText("Claude Sonnet 5.5").click();
+  assert.match(await menu.innerText(), /DeepSeek V4\.1 Flash\s+1\.5 h/);
+  // What the country closes is one row for the vendor.
+  await menu.getByText("Claude", { exact: true }).click();
   assert.match(await menu.innerText(), /Anthropic does not allow its models to be used in Russia/);
   assert.match(await menu.innerText(), /If you have moved, write to support\./, "the link stands inside its sentence");
   assert.equal(chosen, null, "tapping a locked model chooses nothing");
   await menu.getByText("DeepSeek V4.1 Flash").click();
-  await page.waitForFunction(() => !document.querySelector(".model-menu"));
+  await page.waitForFunction(() => !document.querySelector(".pick"));
   await closeSheets(page);
   await visible(page, ".chips .chip");
   assert.match(await page.locator(".chips .model-label").innerText(), /DeepSeek V4\.1 Flash/);
@@ -431,7 +432,8 @@ scenario("before the first task the question stands still, even on a later visit
     }, 5);
     setTimeout(() => (clearInterval(timer), resolve(texts)), 7000);
   }));
-  assert.deepEqual(seen, ["What can I do for you?"]);
+  assert.equal(seen.length, 1, seen.join(" | "));
+  assert.match(seen[0], /What can I do for you\?$/);
 });
 
 scenario("the time runs out under a running task: the sheet opens by itself, before any reload", async (page) => {
@@ -466,11 +468,13 @@ scenario("the server moved the model to the default one: said once, with a butto
   await banner.waitFor();
   assert.match(await banner.innerText(), /Claude is not available in your region\. Kvist switched to DeepSeek V4\.1 Flash/);
   await banner.getByRole("button", { name: "Got it" }).click();
-  await page.waitForFunction(() => !document.querySelector(".banner"));
+  // What may stand there next is the plan's own welcome.
+  const region = page.locator(".banner", { hasText: "not available in your region" });
+  await region.waitFor({ state: "detached" });
   await page.reload();
   await visible(page, ".home");
   await page.waitForTimeout(500);
-  assert.equal(await page.locator(".banner").count(), 0, "told once");
+  assert.equal(await region.count(), 0, "told once");
   assert.equal(told, 1, "the server was told it was seen");
 });
 
@@ -546,12 +550,11 @@ scenario("a photo is shrunk in the browser, sent with the task, and shown in the
   assert.deepEqual(page.problems, []);
 });
 
-scenario("the gauge shows the saved reasoning level and opens a slider", async (page) => {
+scenario("the box shows the saved reasoning level, and its slider stands under the models", async (page) => {
   await signIn(page);
   await startTrial(page);
-  assert.equal(await page.locator(".gauge-btn").isVisible(), false, "no model, nothing to set");
   await addKeyAndProject(page);
-  await page.locator(".gauge-btn").click();
+  await page.locator(".chips .chip").click();
   await visible(page, ".dial-track");
   assert.equal(await page.locator(".dial-word").innerText(), "Medium");
   await page.locator(".sheet.in").waitFor();
@@ -563,8 +566,8 @@ scenario("the gauge shows the saved reasoning level and opens a slider", async (
   await page.mouse.click(box.x + box.width - 6, box.y + box.height / 2);
   assert.equal(await page.locator(".dial-word").innerText(), "Max");
   await page.waitForFunction(async () => (await (await fetch("/api/model-key")).json()).effort === "max");
-  await page.locator(".gauge-btn", { hasText: "Max" }).waitFor();
-  await page.locator(".dial-reset").click();
+  await page.locator(".chips .chip", { hasText: "Max" }).waitFor();
+  await page.mouse.click(box.x + 18 + (box.width - 36) * 0.4, box.y + box.height / 2);
   assert.equal(await page.locator(".dial-word").innerText(), "Medium");
   await page.waitForFunction(async () => (await (await fetch("/api/model-key")).json()).effort === "medium");
   assert.deepEqual(page.problems, []);
@@ -668,6 +671,7 @@ scenario("home stays still on focus, only a long draft scrolls and model search 
   await field.blur();
   await shot(page, "draft");
   await model.tap();
+  await page.getByText("Your own model", { exact: true }).tap();
   await visible(page, ".sheet.models.in");
   await page.waitForFunction(() => document.querySelector(".models").getAnimations().length === 0);
   await shot(page, "model-menu");
@@ -692,6 +696,7 @@ scenario("home stays still on focus, only a long draft scrolls and model search 
   assert.equal(await field.inputValue(), "a few words");
   await page.setViewportSize({ width: 260, height: 480 });
   await model.tap();
+  await page.getByText("Your own model", { exact: true }).tap();
   await visible(page, ".models.in");
   await page.waitForFunction(() => document.querySelector(".models").getAnimations().length === 0);
   await shot(page, "narrow");
@@ -1093,7 +1098,7 @@ scenario("Russian: every word is Russian and nothing is left unfilled", async (p
   assert.match(text, /Новый чат/);
   assert.doesNotMatch(text, /undefined|\{\w+\}|\[object/);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator(".gauge-btn", { hasText: "Среднее" }).waitFor();
+  await page.locator(".chips .chip", { hasText: "Среднее" }).waitFor();
   await shot(page, "home-ru");
   await page.setViewportSize({ width: 320, height: 568 });
   await page.getByLabel("Глубина рассуждения, Среднее").tap();
@@ -1143,7 +1148,7 @@ scenario("it fits every phone: no sideways scroll, nothing wider than the screen
         const limit = window.innerWidth;
         const over = [...document.querySelectorAll("body *")].filter((el) => {
           const box = el.getBoundingClientRect();
-          return box.width > 0 && (box.right > limit + 1 || box.left < -1) && !el.closest(".drawer, .drawer-root:not(.open), .sheet:not(.in), .scrim:not(.in), #toasts");
+          return box.width > 0 && (box.right > limit + 1 || box.left < -1) && !el.closest(".drawer, .drawer-root:not(.open), .sheet:not(.in), .scrim:not(.in), #toasts, .snow");
         });
         return { scroll: document.documentElement.scrollWidth - limit, over: over.slice(0, 3).map((el) => `${el.tagName}.${el.className}`) };
       });

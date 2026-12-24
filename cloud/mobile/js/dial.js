@@ -20,7 +20,8 @@ export const effortWord = (level) => t(`effort ${level}`);
 
 const stopAt = (i) => `calc(${INSET}px + (100% - ${2 * INSET}px) * ${i / LAST})`;
 
-function dial() {
+/** The dial; `compact` under the model list: one line of words over the track. */
+export function dial({ compact = false } = {}) {
   let index = LEVELS.indexOf(effortOf());
   let saved = LEVELS[index];
   const word = h("div", { class: "dial-word", "aria-live": "polite" });
@@ -88,6 +89,7 @@ function dial() {
   });
   show(index);
 
+  if (compact) return h("div", { class: "dial compact" }, h("div", { class: "dial-line" }, h("span", {}, t("effort")), word), track);
   const key = account.key;
   return h("div", { class: "dial" },
     h("div", { class: "dial-model" }, providerMark(key.provider, key.label, 16), h("span", {}, pickedLabel())),
@@ -96,4 +98,4 @@ function dial() {
     reset);
 }
 
-export const openDial = () => openSheet({ title: t("effort"), build: dial });
+export const openDial = () => openSheet({ title: t("effort"), build: () => dial() });

@@ -22,6 +22,7 @@ export function setNotices(list) {
 
 const ACTIONS = {
   key: ["warn fix key", () => openKeyDialog()],
+  own: ["connect own", () => openKeyDialog()],
   plan: ["extend", () => location.assign(timeShop(account.sub))],
   model: ["details", () => openModelDialog()],
   start: ["pay choose plan", () => location.assign(startUrl())],

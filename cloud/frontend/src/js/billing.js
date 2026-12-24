@@ -2,6 +2,7 @@
 // Whatever happens on that page proves nothing: access appears when the provider confirms payment.
 import { api } from "./api.js";
 import { nextPath } from "./format.js";
+import { locale } from "./i18n.js";
 
 export async function startCheckout(plan, method) {
   const finik = method === "finik";
@@ -11,7 +12,9 @@ export async function startCheckout(plan, method) {
   });
   // The server answers {"started": "trial"}; callers only need to know that nothing is left to pay.
   if (!result.redirect) return "started";
-  if (new URL(result.redirect).protocol !== "https:") {
+  const page = new URL(result.redirect);
+  // The trying stand (scripts/stand.py) pays on its own page, on this computer without TLS.
+  if (page.protocol !== "https:" && page.origin !== location.origin) {
     throw Object.assign(new Error("redirect"), { code: "billing_unavailable" });
   }
   location.assign(result.redirect);
@@ -23,8 +26,19 @@ export function syncPayments() {
   return api("/api/billing/sync", { method: "POST" });
 }
 
+// "3 900 ₽" in the page's language; a currency the browser does not know stays as "3900.00 XYZ".
+export function money(amount, currency) {
+  try {
+    return new Intl.NumberFormat(locale(), { style: "currency", currency, maximumFractionDigits: 2,
+      minimumFractionDigits: Number(amount) % 1 === 0 ? 0 : 2 }).format(Number(amount));
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return `${amount} ${currency}`;
+  }
+}
+
 export function chargeLabel(config, key, usd) {
   const charge = config.finik?.prices?.[key] ? config.finik : config.charge;
   // $4.50, not $4.5; whole prices stay $5.
-  return charge ? `${charge.prices[key]} ${charge.currency}` : `$${Number.isInteger(usd) ? usd : usd.toFixed(2)}`;
+  return charge ? money(charge.prices[key], charge.currency) : `$${Number.isInteger(usd) ? usd : usd.toFixed(2)}`;
 }

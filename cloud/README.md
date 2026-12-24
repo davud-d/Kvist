@@ -46,6 +46,21 @@ python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt
 Needs Python 3.11+, Node 20+, git. `systemd-run --user` is used for the machine's CPU and
 memory limits when it works; without it the runner logs a warning and runs without them.
 
+### The trying stand
+
+```bash
+./cloud/scripts/stand.sh          # go on with the stand's account
+./cloud/scripts/stand.sh --fresh  # begin as a new person; the vendors' keys are kept
+```
+
+The whole way of a customer at <http://127.0.0.1:8750> (phone page: `/m/`): sign-in, plans, payment, a task on a built-in model.
+Paste a DeepSeek or Anthropic key at `/admin` (Model vendors): the models are real and **spend real money at the vendor**. Only
+Platega is a stand-in, with its own page and a "Pay" button. Paying by SBP marks the account as Russian, which closes Claude for
+it; crypto does not. It never reads `cloud/.env`, keeps its data in `cloud/.cloud-data/stand` and runs on loopback only.
+
+From December 20 to January 8 the start pages snow and greet, and a holiday line stands first among the starters
+(`mobile/js/season.js`, `web.is_new_year`). It turns itself off.
+
 ## Layout
 
 ```

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { appleFirst, banner, cannotRun, hoursLow, leftSeconds, listItem, lockCountry, machineState, mayJoke, paymentProblem, resumeWay,
-  switchedNotice, timeUpDue, timeUpKey, visibleStarters } from "../../js/rules.js";
+  switchedNotice, timeUpDue, timeUpKey, visibleStarters, justPaid, keyIsStale } from "../../js/rules.js";
 
 const ready = () => ({
   ready: true,
@@ -154,4 +154,23 @@ test("M5: the switch to the default model is said once, naming both models", () 
 test("one banner at a time: running out of time outranks the model switch", () => {
   const account = { ...ready(), sub: { status: "active", balance_seconds: 0 }, key: { set: true, model_id: "b", label: "B", switched_from: { model_id: "a", label: "A", reason: "region" } } };
   assert.equal(banner({ account }).id, "hours");
+});
+
+const bought = { status: "active", plan: "start", coef: 5, plan_seconds: 180000, balance_seconds: 180000, work_seconds_left: 36000, period_start: "2026-12-25T10:00:00+00:00" };
+const kvistModel = { set: true, builtin: true, provider: "kvist", model_id: "deepseek-flash" };
+
+test("a key read before the payment became the plan is read again, a real gap is not asked for forever", () => {
+  const none = { set: false, provider: "", chatgpt_state: "" };
+  assert.equal(keyIsStale(bought, none), true);
+  assert.equal(keyIsStale({ status: "none" }, none), false);
+  assert.equal(keyIsStale({ ...bought, unmetered: true }, none), false);
+  assert.equal(keyIsStale(bought, { ...none, provider: "chatgpt" }), false);
+  assert.equal(keyIsStale(bought, kvistModel), false);
+});
+
+test("a plan just paid for is welcomed until its first task, and only on Kvist's own model", () => {
+  assert.equal(justPaid({ sub: bought, key: kvistModel, tasks: [{ created_at: "2026-12-24T10:00:00+00:00" }] }), true);
+  assert.equal(justPaid({ sub: bought, key: kvistModel, tasks: [{ created_at: "2026-12-25T10:05:00+00:00" }] }), false);
+  assert.equal(justPaid({ sub: { ...bought, coef: 1 }, key: { set: true, builtin: false, provider: "openai" }, tasks: [] }), false);
+  assert.equal(justPaid({ sub: { ...bought, status: "trialing" }, key: kvistModel, tasks: [] }), false);
 });

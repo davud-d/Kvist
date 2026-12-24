@@ -1,7 +1,7 @@
 // What the account's state means for the person: can a message be sent, what is the machine doing, what to
 // say before it bites. Pure (no DOM, no fetch); the state is whatever account.js has loaded.
 
-import { workSeconds } from "./format.js";
+import { workSeconds, workTime } from "./format.js";
 
 export const FINISHED = new Set(["done", "cancelled", "failed"]);
 export const WORKING = new Set(["queued", "starting", "running"]);
@@ -20,6 +20,20 @@ export function cannotRun(account) {
   if (timeIsOut(account)) return "no_hours";
   if (!account.key?.set && !account.key?.builtin) return account.key?.provider === "chatgpt" ? "chatgpt_login" : "no_key";
   return null;
+}
+
+/**
+ * A plan with hours always has a model: the server starts it on Kvist's own. "No model" beside such a plan was read before
+ * the payment became the plan.
+ */
+export const keyIsStale = (sub, key) =>
+  Boolean(sub) && sub.status !== "none" && !sub.unmetered && !key?.set && !key?.provider && key?.chatgpt_state !== "connected";
+
+/** A paid plan nothing has been done on yet, on one of Kvist's own models: the moment to say what the hours are worth. */
+export function justPaid({ sub, key, tasks = [] }) {
+  if (sub?.status !== "active" || sub.unmetered || !(sub.coef > 1) || !key?.builtin || !key.set) return false;
+  const since = Date.parse(sub.period_start);
+  return !tasks.some((task) => Date.parse(task.created_at) >= since);
 }
 
 /** What the machine is doing in one word the UI knows: ready | working | waking | asleep | creating | off | none. */
@@ -86,7 +100,7 @@ const FAILED_REASONS = new Set(["repo_access", "clone_failed"]);
 /**
  * The one line to show above the composer, or null. Most urgent first: a lost connection, then whatever stops the
  * next message from running (plan, hours, key), then why a task stopped, then the hours running low, then the machine.
- * {id, level: "info" | "warn", text: i18n key, params, action: "plans" | "key" | "dismiss" | null}
+ * {id, level: "info" | "warn", text: i18n key, params, action: "plans" | "key" | "own" | "dismiss" | null}
  */
 export function banner({ account, task = null, link = "up", seen = [] }) {
   if (link === "down") return { id: "link", level: "warn", text: "banner reconnecting", params: {}, action: null };
@@ -110,6 +124,10 @@ export function banner({ account, task = null, link = "up", seen = [] }) {
   const machine = machineState(account.machines);
   if (machine === "waking" || machine === "creating") return { id: "machine", level: "info", text: `machine ${machine} long`, params: {}, action: null };
   if (machine === "suspended") return { id: "suspended", level: "warn", text: "machine suspended long", params: {}, action: null };
+  if (justPaid(account)) {
+    const { plan_seconds: seconds, coef } = account.sub;
+    return { id: "welcome", level: "info", text: "banner welcome", params: { work: workTime(seconds / coef), hours: Math.round(seconds / 3600) }, action: "own" };
+  }
   return null;
 }
 
