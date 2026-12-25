@@ -248,6 +248,15 @@ class CdpDriver:
         found = self._call("Network.getCookies", {"urls": [f"https://{host}/"]}, self._session(tab)).get("cookies") or []
         return [{key: item.get(key) for key in ("name", "value", "domain", "path")} for item in found]
 
+    def set_cookies(self, tab: str, cookies: list[dict[str, Any]]) -> None:
+        """Hand the browser a sign-in kept elsewhere; each cookie names its own domain."""
+        given = [{**cookie, "secure": True, "httpOnly": True, "url": f"https://{str(cookie['domain']).lstrip('.')}/"} for cookie in cookies]
+        self._call("Network.setCookies", {"cookies": given}, self._session(tab))
+
+    def emulate_focus(self, tab: str) -> None:
+        """The page behaves as the one in front, also in a window that no window manager gives the focus."""
+        self._call("Emulation.setFocusEmulationEnabled", {"enabled": True}, self._session(tab))
+
     def quit(self) -> None:
         self._call("Browser.close")
 

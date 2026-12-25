@@ -79,8 +79,12 @@ class Site:
     def close(self) -> None:
         self._client.close()
 
+    def cookies(self) -> list[dict[str, Any]]:
+        return self._cookies()
+
     def _keep_renewed(self) -> None:
-        if self._cookies() != self._saved:
+        # A file that is gone was deleted by the person meanwhile: writing it again would undo that.
+        if self._cookies() != self._saved and self._file.exists():
             self.save()
 
     def _cookies(self) -> list[dict[str, Any]]:

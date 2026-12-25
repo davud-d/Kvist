@@ -104,4 +104,11 @@ a.fact:hover { border-color: var(--ink); }
   .dish { gap: 12px; }
   .signed { padding: 8px 16px 32px; }
 }
+/* Beside the chat of Kvist Cloud: a column whose button is always there, however long the order is. */
+.beside .page { grid-template-columns: 1fr; gap: 10px; padding: 16px 10px calc(96px + env(safe-area-inset-bottom)); }
+.beside .bill { position: static; }
+.beside .bill > .where { padding-bottom: 20px; }
+.beside .till { position: fixed; inset: auto 0 0; z-index: 1; padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--card); }
+.beside .signed { padding: 4px 16px 12px; }
+.beside .over { margin-top: 12vh; margin-inline: 10px; }
 @media (prefers-reduced-motion: reduce) { *, *::after { transition: none !important; } .token .arc { animation-duration: 2.4s; } }

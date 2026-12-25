@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 import time
 from dataclasses import asdict, dataclass, field
@@ -19,6 +20,7 @@ from typing import Any, Callable
 from kernel.browser_mcp.drivers import DriverError
 from kernel.context.language_policy import detect_response_language
 from kernel.food import signin
+from kernel.food.connected import in_cloud, note_connection
 from kernel.food.eda import COUNTRIES, Address, Cart, CartLine, Dish, Eda, EdaError, OptionGroup, Place, SignedOut
 from kernel.food.page import OrderPage
 from kernel.food.window import WindowError
@@ -31,6 +33,18 @@ SERVER = "food_order"
 ANSWER_SECONDS = 30 * 60.0
 PAYMENT_SECONDS = 20 * 60.0
 POLL_SECONDS = 4.0
+# Whoever has just paid closes the window at once, and the order appears in the account a moment later. One that takes longer is
+# still found before a second payment page would open.
+AFTER_CLOSING_SECONDS = 8.0
+# How often the account is looked at while the order is in front of the person again.
+LOOK_SECONDS = 10.0
+# How long the window stays for the bank's confirmation once the order is listed.
+CONFIRMING_SECONDS = 180.0
+# A try to pay whose end was not seen counts this long, also for the next Kvist: a cloud machine starts one for every message.
+UNSETTLED_SECONDS = 3 * 3600.0
+_NOT_KNOWN = ("It is not known whether the person paid: they had opened the payment, and Yandex does not show an order yet or does not "
+              "answer. Do not say that nothing was ordered and do not put the order together again before it is clear: look with "
+              "order_status, or ask them.")
 SAME_PLACE_DEGREES = 0.0005  # about 50 metres
 PAGE = 40
 FULL_MATCHES = 4  # dishes shown with their description and options
@@ -113,7 +127,9 @@ _SAY: dict[str, dict[str, Any]] = {
            "address": "Адрес доставки:", "no_address": "Адрес спрошу при первом заказе.",
            "guest": "Хорошо, пока без входа. Просто скажите, что заказать: войти понадобится только перед оплатой.",
            "forgotten": "Вход и адреса удалены с этого компьютера. В самом браузере вы остались в аккаунте.",
-           "ok": "Понятно", "cancelled": "Вход отменён. Когда будете готовы, введите /food снова.", "failed": "Яндекс Еда не ответила как нужно:"},
+           "ok": "Понятно", "cancelled": "Вход отменён. Когда будете готовы, введите /food снова.", "failed": "Яндекс Еда не ответила как нужно:",
+           "cloud_ready": "Яндекс Еда подключена. Напишите, что заказать, например: «закажи колу и лепёшку».",
+           "cloud_guest": "Хорошо, пока без входа. Напишите, что заказать: войти понадобится только перед оплатой."},
     "en": {"country": "Where do you order food?", "countries": [{"value": one.code, "label": one.name_en} for one in COUNTRIES.values()],
            "already": "The Yandex sign-in is already saved", "choices": [{"value": "keep", "label": "Leave it as it is"},
                                                                       {"value": "again", "label": "Sign in again or to another account"},
@@ -123,7 +139,9 @@ _SAY: dict[str, dict[str, Any]] = {
            "address": "The delivery address:", "no_address": "I will ask for the address with the first order.",
            "guest": "Okay, without signing in for now. Just say what to order: the sign-in is needed only before the payment.",
            "forgotten": "The sign-in and the addresses are deleted from this computer. In the browser itself you stay signed in.",
-           "ok": "Got it", "cancelled": "The sign-in was cancelled. When you are ready, type /food again.", "failed": "Yandex Eda did not answer properly:"},
+           "ok": "Got it", "cancelled": "The sign-in was cancelled. When you are ready, type /food again.", "failed": "Yandex Eda did not answer properly:",
+           "cloud_ready": "Yandex Eda is connected. Write what to order, for example: \"order a cola and some bread\".",
+           "cloud_guest": "Okay, without signing in for now. Write what to order: the sign-in is needed only before the payment."},
 }
 
 
@@ -164,6 +182,7 @@ class FoodOrder:
         self._checked: tuple[str, str] | None = None
         self._page: OrderPage | None = None
         self._tab: signin.Tab | None = None
+        self._pay_window: Any = None  # in Kvist Cloud, while the person pays
         self._asking: _Asking | None = None
         self._round = 0
         self._notices: list[str] = []
@@ -193,6 +212,9 @@ class FoodOrder:
         self.drop()
         page, eda, tab = self._page, self._eda, self._tab
         self._page = self._eda = self._tab = None
+        self._close_payment()
+        if page is not None and in_cloud():
+            self._ui.print_order_page("")
         if tab is not None:
             # The tab stays with the person; only the connection to the browser ends.
             tab.driver.close()
@@ -230,6 +252,7 @@ class FoodOrder:
             self._begin(country)
         if sign_in_again:
             self._eda.forget_sign_in()
+            _forget_window()  # its browser would sign in to the old account by itself
             self._guest = False
         signed_in = self._sign_in()
         said = ["The person is signed in; Kvist keeps it for the next time." if signed_in else
@@ -261,6 +284,9 @@ class FoodOrder:
                 self._begin(country)
             try:
                 if self._eda.signed_in and self._sign_in():
+                    if in_cloud():
+                        # Another account or country begins with "Disconnect" on the settings page.
+                        return self._ready_words(say)
                     choice = self._ui.choose_option(say["already"], say["choices"])
                     if choice == "forget":
                         self._forget_sign_in()
@@ -276,7 +302,7 @@ class FoodOrder:
                         return self._tell(say, self._ready_words(say))
                 self._guest, self._address = False, None
                 if not self._sign_in():
-                    return self._tell(say, say["guest"])
+                    return self._tell(say, say["cloud_guest" if in_cloud() else "guest"])
                 self._usual_address(country, True)
             except signin.NotSignedIn as error:
                 return error.person["en" if language == "en" else "ru"]
@@ -287,13 +313,15 @@ class FoodOrder:
 
     def _tell(self, say: dict[str, Any], words: str) -> str:
         """The outcome as a dialog: some interfaces show a command's result for a few seconds only."""
+        if in_cloud():
+            return words  # it stays in the conversation there
         self._ui.choose_option(words, [{"value": "ok", "label": say["ok"]}])
         return words
 
     def _ready_words(self, say: dict[str, Any]) -> str:
         if self._address is None:
             self._usual_address(self._eda.country.code, True)
-        return say["ready"] + (f" {say['address']} {self._address.text}." if self._address else f" {say['no_address']}")
+        return say["cloud_ready" if in_cloud() else "ready"] + (f" {say['address']} {self._address.text}." if self._address else f" {say['no_address']}")
 
     def _begin(self, country: str) -> None:
         self._withdraw()
@@ -309,14 +337,17 @@ class FoodOrder:
                 self._eda.orders()
             except SignedOut:
                 self._eda.forget_sign_in()  # Yandex ended it
+                note_connection("eda", None)
             else:
                 self._saved = self._load_saved()
+                note_connection("eda", self._eda.country.code)
                 return True
         if self._guest and may_skip:
             return False
         if signin.sign_in(self._eda, self._ui, self._language(), self._stopped, self._changed.wait, may_skip):
             self._guest = False
             self._saved = self._load_saved()
+            note_connection("eda", self._eda.country.code)
             return True
         self._guest = True
         return False
@@ -350,6 +381,8 @@ class FoodOrder:
         for country in COUNTRIES.values():
             private_data_dir("food", f"session-{country.host}.json").unlink(missing_ok=True)
         _memory_file().unlink(missing_ok=True)
+        _forget_window()
+        note_connection("eda", None)
         if self._eda is not None:
             self._eda.forget_sign_in()
         self._address, self._saved, self._guest = None, [], False
@@ -531,6 +564,10 @@ class FoodOrder:
         place = self._inside()
         if self._checked != (address.text, place.slug):
             raise EdaError("Check first that the order goes to the right place: call check_address without arguments.")
+        if (paid := self._late_order()) is not None:
+            _remember({"unsettled": None})
+            raise EdaError(f"Not shown: the order they opened the payment for earlier did go through: {quote_outside_text(_order_row(paid))}. "
+                           "Tell them that first, and show this one only if they want another order as well.")
         self._withdraw()
         self._cart = eda.cart(place, address)
         if not self._cart.lines:
@@ -542,9 +579,9 @@ class FoodOrder:
         self._asking = asking = _Asking(self._round)
         shown = self._show_page()
         threading.Thread(target=self._wait, args=(asking,), name="kvist-food", daemon=True).start()
-        opened = ("The order page is open in the person's browser." if shown else
+        opened = ("The order page is open beside the chat." if in_cloud() else "The order page is open in the person's browser." if shown else
                   f"The browser did not open. Give the person this link to the order page, it works on this computer: {self._page.url}")
-        if not self._can_wake():
+        if not self._can_wake() or in_cloud():
             return f"{opened}\n{self._cart_text()}"
         return (f"{opened}\n{self._cart_text()}\nWhen the person pays, or presses that something is wrong, the "
                 "system wakes you by itself. So do not wait or poll: finish now with an ordinary final answer, not marked "
@@ -554,8 +591,8 @@ class FoodOrder:
     def wait_for_person(self, stopped: Callable[[], bool]) -> str:
         """Where nothing can start a turn later (some interfaces even end the core with the answer), the turn itself
         waits for what the person decides. Empty when there is nothing to wait for."""
-        if self._can_wake():
-            return ""
+        if self._can_wake() and not in_cloud():
+            return ""  # a cloud machine ends the core with the answer, and the page with it
         while self._asking is not None or self.has_notice():
             if notices := self.take_notices():
                 return notices
@@ -573,6 +610,9 @@ class FoodOrder:
         if self._page is None:
             self._page = OrderPage(self._page_acts)
         self._publish("confirm")
+        if in_cloud():
+            self._ui.print_order_page(self._page.url)
+            return True
         if self._tab is not None and self._tab.is_open():
             self._tab.driver.activate(self._tab.id)
             return True
@@ -725,6 +765,8 @@ class FoodOrder:
             tab, self._tab = self._tab, None
         if tab is not None:
             tab.close()
+        if in_cloud():
+            self._ui.print_order_page("")
         return {"refused": ""}
 
     # --- the person's answer ---------------------------------------------
@@ -737,35 +779,107 @@ class FoodOrder:
             self._publish("changing")
 
     def _wait(self, asking: _Asking) -> None:
-        asking.done.wait(ANSWER_SECONDS)
-        if asking.answer == "pay":
-            self._pay(asking)
-        elif asking.answer == "wrong":
-            self._finish(asking, "wrong", "On the order page the person pressed that something is wrong with the order. Nothing was "
-                         "ordered, the cart is kept. Ask them in one short question what is wrong, then fix it and show the order again.")
+        while True:
+            self._wait_for_answer(asking)
+            if asking.answer != "pay":
+                break
+            if not self._pay(asking):
+                return
+        if asking.answer == "wrong":
+            self._end_unpaid(asking, "wrong", "On the order page the person pressed that something is wrong with the order. Nothing was "
+                             "ordered, the cart is kept. Ask them in one short question what is wrong, then fix it and show the order again.")
         else:
-            self._finish(asking, "expired", "The person did not answer on the order page for 30 minutes. Nothing was ordered, and "
-                         "prices may have changed.")
+            self._end_unpaid(asking, "expired", "The person did not answer on the order page for 30 minutes. Nothing was ordered, and "
+                             "prices may have changed.")
 
-    def _pay(self, asking: _Asking) -> None:
-        """Yandex's own payment page, and the wait until the order is among the person's orders."""
+    def _wait_for_answer(self, asking: _Asking) -> None:
+        """After a try to pay whose end Kvist did not see, the account is looked at meanwhile."""
+        deadline = time.monotonic() + ANSWER_SECONDS
+        while (left := deadline - time.monotonic()) > 0:
+            if asking.done.wait(min(left, LOOK_SECONDS) if self._is_unsettled() else left):
+                return
+            try:
+                paid = self._late_order()
+            except EdaError:
+                continue  # no answer this time; the next look may get one
+            if paid is not None:
+                self._ordered(asking, paid)
+                return
+
+    def _end_unpaid(self, asking: _Asking, phase: str, notice: str) -> None:
+        """An end without an order, unless the account has one after all: "nothing was ordered" must be true when it is said."""
+        try:
+            paid = self._late_order()
+        except EdaError:
+            self._finish(asking, "unknown", _NOT_KNOWN)
+            return
+        if paid is not None:
+            self._ordered(asking, paid)
+            return
+        self._finish(asking, phase, notice)
+
+    def _is_unsettled(self) -> bool:
+        return self._eda is not None and _unsettled(self._eda.country.code) is not None
+
+    def _late_order(self) -> dict[str, str] | None:
+        """The order that a try to pay left behind, if its end was not seen then."""
+        known = _unsettled(self._eda.country.code) if self._eda is not None else None
+        if known is None:
+            return None
+        return next((order for order in self._eda.orders() if order["id"] not in known), None)
+
+    def _pay(self, asking: _Asking) -> bool:
+        """Yandex's own payment page, and the wait until the order is among the person's orders. True when they closed
+        that page without paying: the order is in front of them again."""
         try:
             with self._lock:
                 if self._asking is not asking:
-                    return
+                    return False
                 if not self._eda.signed_in:
                     lines = self._cart.lines
                     self._publish("signin")
                     self._stopped = lambda: self._asking is not asking
                     self._sign_in(may_skip=False)
                     self._carry_over(lines)
-                known = {order["id"] for order in self._eda.orders()}
-                signin.open_tab(self._eda.checkout_url(self._place, self._address)).driver.close()
+                paid = self._late_order()
+                if paid is not None:
+                    self._ordered(asking, paid)  # the time before, after all: never a second payment
+                    return False
+                if not self._is_unsettled():
+                    known = [order["id"] for order in self._eda.orders()]
+                    _remember({"unsettled": {"country": self._eda.country.code, "known": known, "at": time.time()}})
+                self._open_payment()
                 self._publish("paying")
         except (EdaError, DriverError, WindowError) as error:
-            self._finish(asking, "failed", f"The payment page did not open: {quote_outside_text(str(error))} Nothing was ordered.")
+            self._close_payment()
+            if isinstance(error, signin.NotSignedIn) and error.closed_by_person and in_cloud():
+                return self._ask_again(asking)  # the order is still what they want
+            self._end_unpaid(asking, "failed", f"The payment page did not open: {quote_outside_text(str(error))} Nothing was ordered.")
+            return False
+        try:
+            return self._watch_payment(asking)
+        finally:
+            self._close_payment()
+
+    def _close_payment(self) -> None:
+        window, self._pay_window = self._pay_window, None
+        if window is not None:
+            window.close()
+
+    def _open_payment(self) -> None:
+        url = self._eda.checkout_url(self._place, self._address)
+        if not in_cloud():
+            signin.open_tab(url).driver.close()
             return
-        self._watch_payment(asking, known)
+        from kernel.food.cloud_window import PHONE, food_window
+
+        self._pay_window = window = food_window(PHONE, self._ui, self._language())
+        host = self._eda.country.host
+        if not signin.session_of(window.cookies(host)):
+            # The profile the person signed in with usually has it.
+            window.set_cookies(self._eda.sign_in_cookies())
+        window.show("pay")
+        window.navigate(window.front(), url)
 
     def _carry_over(self, lines: tuple[CartLine, ...]) -> None:
         """Dishes picked before the sign-in belong to no account; put them into the person's cart there."""
@@ -775,21 +889,63 @@ class FoodOrder:
                 self._eda.add(self._place, self._address, line.dish, line.quantity, _site_options(line))
         self._cart = self._eda.cart(self._place, self._address)
 
-    def _watch_payment(self, asking: _Asking, known: set[str]) -> None:
+    def _watch_payment(self, asking: _Asking) -> bool:
         deadline = time.monotonic() + PAYMENT_SECONDS
+        closed_at = seen_at = 0.0
         while self._asking is asking and time.monotonic() < deadline:
+            if not closed_at and self._pay_window is not None and self._pay_window.given_up:
+                closed_at = time.monotonic()
+                self._close_payment()
             try:
-                fresh = next((order for order in self._eda.orders() if order["id"] not in known), None)
+                paid = self._late_order()
             except EdaError:
-                fresh = None  # no answer this time; the next look may get one
-            if fresh is not None:
-                self._finish(asking, "ordered", f"The person placed the order. Yandex says: {quote_outside_text(_order_row(fresh))}. "
-                             f"Expected delivery when they ordered: {self._cart.minutes or 'unknown'} min.")
-                return
+                paid = None  # no answer this time; the next look may get one
+            if paid is not None:
+                seen_at = seen_at or time.monotonic()
+                if not self._still_paying() or time.monotonic() - seen_at > CONFIRMING_SECONDS:
+                    self._ordered(asking, paid)
+                    return False
+            elif closed_at and time.monotonic() - closed_at > AFTER_CLOSING_SECONDS:
+                return self._ask_again(asking)
             asking.done.clear()
             asking.done.wait(POLL_SECONDS)
-        self._finish(asking, "expired", "The person went on to pay, but no new order was seen in 20 minutes. Do not say it is "
+        self._finish(asking, "unknown", "The person went on to pay, but no new order was seen in 20 minutes. Do not say it is "
                      "ordered: ask them, or look with order_status.")
+        return False
+
+    def _still_paying(self) -> bool:
+        """The window is at the checkout or at the bank. An order may be listed before the bank has its code from the person, and
+        closing the window then would take the page for it away."""
+        window = self._pay_window
+        if window is None:
+            return False
+        try:
+            where = window.evaluate(window.front(), "location.hostname + location.pathname")
+        except DriverError:
+            return True  # between two pages
+        return not where.startswith(self._eda.country.host) or "/checkout" in where
+
+    def _ordered(self, asking: _Asking, order: dict[str, str]) -> None:
+        _remember({"unsettled": None})
+        self._finish(asking, "ordered", f"The person placed the order. Yandex says: {quote_outside_text(_order_row(order))}. "
+                     f"Expected delivery when they ordered: {self._cart.minutes or 'unknown'} min.")
+
+    def _ask_again(self, asking: _Asking) -> bool:
+        with self._lock:
+            if self._asking is not asking:
+                return False
+            # They may have changed it on Yandex's page, and a paid cart is an empty one.
+            self._cart = self._reread_cart()
+            if self._cart.lines:
+                asking.answer = ""
+                asking.done.clear()
+                self._round += 1
+                asking.round = self._round
+                self._publish("confirm")
+                self._ui.person_is_asked(True)
+                return True
+        self._finish(asking, "unknown", f"The cart at Yandex is empty now, as it is after a payment. {_NOT_KNOWN}")
+        return False
 
     def _finish(self, asking: _Asking, phase: str, notice: str) -> None:
         with self._lock:
@@ -920,9 +1076,23 @@ def _remember(news: dict[str, Any]) -> None:
     private_json(_memory_file(), {**_remembered(), **news})
 
 
+def _unsettled(country: str) -> set[str] | None:
+    """The account's orders before a try to pay whose end was not seen; None when there was none lately. An order that is not among
+    them means that it was paid."""
+    kept = _remembered().get("unsettled")
+    if not isinstance(kept, dict) or kept.get("country") != country or time.time() - float(kept.get("at") or 0) > UNSETTLED_SECONDS:
+        return None
+    return {str(order) for order in kept.get("known") or []}
+
+
 def usual_language(words: str, otherwise: str) -> str:
     """The language to speak before the model does: of the person's words, of the last order, of the country."""
     return detect_response_language(words) or _remembered().get("language") or ("ru" if _local_country() else otherwise)
+
+
+def _forget_window() -> None:
+    """The profile of the cloud's window keeps the sign-in as well (cloud_window.py)."""
+    shutil.rmtree(private_data_dir("food", "window"), ignore_errors=True)
 
 
 def _memory_file() -> Path:
@@ -931,7 +1101,10 @@ def _memory_file() -> Path:
 
 def _local_country() -> str:
     """The country by the computer's time zone, so an obvious question is not asked. Windows names zones differently: asked there."""
-    zone = os.environ.get("TZ", "").lstrip(":") or os.path.realpath("/etc/localtime")
+    # A cloud machine's own clock says nothing of the person's country; their browser's does.
+    zone = os.environ.get("KVIST_USER_TZ", "") if in_cloud() else os.environ.get("TZ", "").lstrip(":") or os.path.realpath("/etc/localtime")
+    if not zone:
+        return ""
     return next((country for country, names in _ZONES.items() if zone.endswith(tuple(names.split()))), "")
 
 

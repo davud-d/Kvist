@@ -7,6 +7,9 @@ imitate one, so where it works depends on what a shop accepts as it is:
 - Wildberries accepts a plain WebKit view that is not on the screen (``hidden``). The person signs in once, in a window that
   closes by itself. Without that view, a tab of their browser or a window of another one.
 - Ozon accepts only the person's own browser, so it needs the Kvist bridge and works in a tab behind theirs.
+
+In Kvist Cloud there is neither: Wildberries opens in a browser on a hidden screen of the person's machine there, which is
+shown to them for the sign-in alone (food/cloud_window.py). Ozon turns the addresses of data centres away.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from typing import Any, Callable
 from urllib.parse import urlencode
 
 from kernel.browser_mcp.drivers import DriverError
+from kernel.food.connected import in_cloud, note_connection
 from kernel.food.link_dialog import LinkDialog
 from kernel.food.signin import Tab, open_in_person_browser, open_tab
 from kernel.food.window import WindowError
@@ -60,6 +64,7 @@ class Shop:
     orders: str
     sorts: dict[str, str]
     unseen: bool  # whether it serves a view that is not on the screen
+    sign_in_host: str
 
     def search_path(self, text: str, sort: str, low: float, high: float, page: int) -> str:
         top = high or 10_000_000
@@ -76,10 +81,10 @@ class Shop:
 
 SHOPS = {shop.code: shop for shop in (
     Shop("ozon", "Ozon", "https://www.ozon.ru/", ("ozon.ru", "ozon.com", "ozon.by", "ozon.kz"), "/product/{}/", "/cart", "/my/orderlist",
-         {"popular": "score", "cheap": "price", "expensive": "price_desc", "rating": "rating", "new": "new"}, unseen=False),
+         {"popular": "score", "cheap": "price", "expensive": "price_desc", "rating": "rating", "new": "new"}, unseen=False, sign_in_host="ozon.ru"),
     Shop("wb", "Wildberries", "https://www.wildberries.ru/", ("wildberries.ru",), "/catalog/{}/detail.aspx", "/lk/basket",
          "/lk/myorders/delivery",
-         {"popular": "popular", "cheap": "priceup", "expensive": "pricedown", "rating": "rate", "new": "newly"}, unseen=True),
+         {"popular": "popular", "cheap": "priceup", "expensive": "pricedown", "rating": "rate", "new": "newly"}, unseen=True, sign_in_host="id.wb.ru"),
 )}
 _SCRIPTS = {"ozon": "ozon.js", "wb": "wildberries.js"}
 
@@ -94,7 +99,7 @@ class ShopTab:
 
     def __init__(self, shop: Shop, ui: Any, language: Callable[[], str]) -> None:
         self.shop = shop
-        self.unseen = shop.unseen and hidden.available()
+        self.unseen = shop.unseen and (in_cloud() or hidden.available())
         self._ui, self._language = ui, language
         self._signed_in = False
         self.lock = threading.RLock()
@@ -159,11 +164,17 @@ class ShopTab:
         self._open(self.shop.cart, "cart")
         self._signed_in = self._run("signedIn")
         if self._signed_in:
+            note_connection(self.shop.code, "")
             return
+        note_connection(self.shop.code, None)
         self.close()
-        self._sign_in()
+        if in_cloud():
+            self._sign_in_beside_chat()
+        else:
+            self._sign_in()
         self._open(self.shop.cart, "cart")
         self._signed_in = self._run("signedIn")
+        note_connection(self.shop.code, "" if self._signed_in else None)
         if not self._signed_in:
             raise ShopError(f"{self.shop.name} did not keep the sign-in. Tell the person; do not ask them to sign in again and again.")
 
@@ -178,16 +189,32 @@ class ShopTab:
                             "", [("", "Отменить" if ru else "Cancel")])
         self._tab = window
         try:
-            deadline, seen = time.monotonic() + SIGN_IN_SECONDS, 0
-            # Twice in a row: a page that is still being put together may look like either.
-            while seen < 2:
-                if self.stopped() or dialog.answer is not None or not window.is_open() or time.monotonic() > deadline:
-                    raise ShopError(f"The person did not sign in to {self.shop.name}. Ask whether to go on; searching works without it.")
-                time.sleep(SAVE_SECONDS)
-                seen = seen + 1 if self._came_back() else 0
+            self._wait_until_signed_in(lambda: dialog.answer is not None)
         finally:
             dialog.close()
             self.close()
+
+    def _sign_in_beside_chat(self) -> None:
+        """The same in Kvist Cloud, where the window is its own dialog."""
+        from kernel.food.cloud_window import NARROW
+
+        self._tab = self._cloud_tab(NARROW)
+        window = self._tab.driver
+        try:
+            window.show("sign_in", self.shop.sign_in_host)
+            window.navigate(self._tab.id, self.shop.home.rstrip("/") + self.shop.orders)
+            self._wait_until_signed_in(lambda: window.given_up)
+        finally:
+            self.close()
+
+    def _wait_until_signed_in(self, refused: Callable[[], bool]) -> None:
+        deadline, seen = time.monotonic() + SIGN_IN_SECONDS, 0
+        # Twice in a row: a page that is still being put together may look like either.
+        while seen < 2:
+            if self.stopped() or refused() or not self._tab.is_open() or time.monotonic() > deadline:
+                raise ShopError(f"The person did not sign in to {self.shop.name}. Ask whether to go on; searching works without it.")
+            time.sleep(SAVE_SECONDS)
+            seen = seen + 1 if self._came_back() else 0
 
     def _came_back(self) -> bool:
         try:
@@ -199,6 +226,7 @@ class ShopTab:
         self.close()
         self._signed_in = False
         hidden.forget(self.shop.code)
+        note_connection(self.shop.code, None)
 
     # --- the cart --------------------------------------------------------
 
@@ -237,6 +265,8 @@ class ShopTab:
 
     def show_cart(self) -> bool:
         """Put the cart in front of the person; False when no browser opened."""
+        if in_cloud():
+            return False  # they open it themselves, by the link
         if self.unseen:
             # The cart is the account's, so it is the same in the browser they use every day.
             return open_browser(self.shop.home.rstrip("/") + self.shop.cart)
@@ -259,6 +289,8 @@ class ShopTab:
 
     def _open(self, path: str, kind: str) -> None:
         if self._tab is None or not self._tab.is_open():
+            if in_cloud():
+                self.close()  # a browser that died still holds its display and its profile
             self._tab, self._shown = self._new_tab(), False
             self._wait("home", 0.0)
             self._origin = f"https://{self._host()}"
@@ -266,7 +298,19 @@ class ShopTab:
         self._tab.driver.navigate(self._tab.id, self._origin + path)
         self._wait(kind, born)
 
+    def _cloud_tab(self, shape: Any) -> Tab:
+        from kernel.food.cloud_window import shop_window
+
+        window = shop_window(self.shop.code, shape, self._ui, self._language())
+        try:
+            return Tab(window, window.front(), own_window=True)
+        except DriverError:
+            window.close()
+            raise
+
     def _new_tab(self) -> Tab:
+        if in_cloud():
+            return self._new_cloud_tab()
         if self.unseen:
             return hidden.open_view(self.shop.code, self.shop.home)
         if self.shop.unseen:
@@ -276,6 +320,21 @@ class ShopTab:
             raise ShopError(f"{self.shop.name} serves only the person's own browser, and none with the Kvist bridge is running. It works "
                             "in Firefox, Waterfox and LibreWolf on Linux, macOS and BSD: `kvist --browser-bridge install`, then a "
                             "restart of that browser. Say it once and go on with the other shop.")
+        return tab
+
+    def _new_cloud_tab(self) -> Tab:
+        from kernel.food.cloud_window import DESK
+
+        if not self.shop.unseen:
+            raise ShopError(f"{self.shop.name} turns away computers in a data centre, and in Kvist Cloud you work on one. So find the thing "
+                            f"with web_search on ozon.ru, give the person two or three links and say once that they put it into the cart "
+                            "in their own Ozon app. Do not open its site with the browser skill either: it answers the same.")
+        tab = self._cloud_tab(DESK)
+        try:
+            tab.driver.navigate(tab.id, self.shop.home)
+        except DriverError:
+            tab.close()  # else it would hold the profile, and every later try would find it taken
+            raise
         return tab
 
     def _wait(self, kind: str, born: float) -> None:
@@ -290,7 +349,9 @@ class ShopTab:
             except DriverError:
                 # Between two pages there is nothing to ask; a closed tab never answers again.
                 if not self._tab.is_open():
-                    self._tab = None
+                    gone, self._tab = self._tab, None
+                    if in_cloud():
+                        gone.close()
                     raise ShopError(f"The person closed the tab of {self.shop.name}. Ask whether to go on.") from None
             time.sleep(POLL_SECONDS)
         raise ShopError(self._not_shown())

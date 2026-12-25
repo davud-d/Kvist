@@ -121,6 +121,7 @@ STDIO_ONLY_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("remote", "Work on a server over ssh: /remote user@host /folder, or /remote off"),
     SlashCommand("worktree", "Give this session its own copy of the project; take its changes into your branch or drop them"),
     SlashCommand("council", "Ask four read-only members an architecture question: /council <question>"),
+    SlashCommand("wildberries", "Sign in to Wildberries once; then just tell Kvist what to find"),
     SlashCommand("best-of", "Run 2-6 executors on one task and take the best result: /best-of [N] <task>; "
                             "/best-of status | diff [id] | accept [id] | discard for a run left waiting"),
 )
@@ -133,9 +134,9 @@ LIVE_COMMANDS = frozenset({"effort", "models", "mode", "catalog", "changes", "co
 
 
 def command_is_visible(name: str) -> bool:
-    if name == "food":
-        # The sign-in is kept on the person's own computer only (kernel/food).
-        return os.getenv("KVIST_CLOUD_WORKSPACE") != "1"
+    if name == "wildberries":
+        # On the person's own computer the sign-in opens by itself, with the first cart.
+        return os.getenv("KVIST_CLOUD_WORKSPACE") == "1"
     if name not in ("gmail", "telegram"):
         return True
     from kernel.plugins.service_connect import connected_services

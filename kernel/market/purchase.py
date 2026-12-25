@@ -11,6 +11,7 @@ import threading
 from decimal import Decimal
 from typing import Any, Callable
 
+from kernel.food.connected import in_cloud
 from kernel.market.shop import SHOPS, DriverError, ShopError, ShopTab, WindowError, amount
 from kernel.plugins.schema import validate
 from kernel.sandbox.redaction import quote_outside_text
@@ -47,15 +48,15 @@ TOOLS = [
     _tool("order_status", "The page of the person's orders in the shop, as text.", {"shop": _SHOP}, ("shop",)),
     _tool("forget_sign_in", "Delete the sign-in Kvist keeps for a shop, when the person asks for it.", {"shop": _SHOP}, ("shop",)),
 ]
-# How the person sees each step (docs/TOOL_VIEW.md).
+# How the person sees each step (docs/TOOL_VIEW.md); the numbers of goods and the codes of shops would say nothing to them.
 VIEWS = {name: {"name": {"en": en, "ru": ru}, "target": target} for name, en, ru, target in (
     ("search", "Search the shop", "Поиск в магазине", "{text}"),
-    ("look", "Look at a product", "Просмотр товара", "{product}"),
-    ("cart", "Read the cart", "Чтение корзины", "{shop}"),
-    ("change_cart", "Change the cart", "Изменение корзины", "{product}"),
-    ("show_cart", "Show the cart", "Показ корзины", "{shop}"),
-    ("order_status", "Order status", "Состояние заказа", "{shop}"),
-    ("forget_sign_in", "Forget the sign-in", "Удаление входа", "{shop}"))}
+    ("look", "Look at a product", "Просмотр товара", ""),
+    ("cart", "Read the cart", "Чтение корзины", ""),
+    ("change_cart", "Change the cart", "Изменение корзины", ""),
+    ("show_cart", "Show the cart", "Показ корзины", ""),
+    ("order_status", "Order status", "Состояние заказа", ""),
+    ("forget_sign_in", "Forget the sign-in", "Удаление входа", ""))}
 READONLY = frozenset({"search", "look", "cart", "order_status"})
 
 
@@ -85,6 +86,23 @@ class Purchase:
         for tab in tabs:
             with tab.lock:
                 tab.close()
+
+    def connect(self, code: str, language: str, stopped: Callable[[], bool]) -> str:
+        """The sign-in to a shop at the person's own word, before anything is bought. What came of it, in their language."""
+        with self._lock:
+            tab = self._tabs.setdefault(code, ShopTab(SHOPS[code], self._ui, lambda: language))
+        ru, name = language == "ru", SHOPS[code].name
+        with tab.lock:
+            tab.stopped = stopped
+            try:
+                tab.need_account()
+            except (ShopError, DriverError, WindowError):
+                return (f"Вход в {name} не завершён. Скажите, когда захотите попробовать ещё раз." if ru else
+                        f"You did not finish signing in to {name}. Tell me when you want to try again.")
+            finally:
+                tab.close()
+        return (f"{name} подключён. Напишите, что найти, например: «чайник до 2000 рублей»." if ru else
+                f"{name} is connected. Write what to find, for example: \"a kettle up to 2000 roubles\".")
 
     def call(self, name: str, arguments: dict[str, Any], stopped: Callable[[], bool] = lambda: False) -> str:
         schema = next((tool["inputSchema"] for tool in TOOLS if tool["name"] == name), None)
@@ -168,7 +186,8 @@ class Purchase:
         if not cart["lines"]:
             raise ShopError("The cart is empty.")
         link = tab.shop.home.rstrip("/") + tab.shop.cart
-        where = (f"The cart of {tab.shop.name} is open in the person's browser." if tab.show_cart() else
+        where = (f"Give the person this link to the cart, as a link they can press: {link}" if in_cloud() else
+                 f"The cart of {tab.shop.name} is open in the person's browser." if tab.show_cart() else
                  f"No browser opened. Give the person the link to the cart: {link}")
         same = (f" It is the cart of their account, so it is the same in the {tab.shop.name} app on their phone: say so, since their browser "
                 "may not be signed in.") if tab.unseen else ""
@@ -179,7 +198,7 @@ class Purchase:
         if not tab.unseen:
             raise ShopError(f"Kvist keeps no sign-in for {tab.shop.name}: it is the one of the person's browser, and they sign out there.")
         tab.forget()
-        return f"The sign-in to {tab.shop.name} is deleted from this computer. The person stays signed in on their other devices."
+        return f"The sign-in to {tab.shop.name} is deleted here. The person stays signed in on their other devices."
 
     def _order_status(self, tab: ShopTab) -> str:
         tab.need_account()

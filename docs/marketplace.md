@@ -25,6 +25,7 @@ After you pay, ask "how is my order?": Kvist reads the page of your orders. It d
 | Linux | one sign-in, then nothing on the screen | a tab of your browser, with the Kvist bridge |
 | macOS, BSD | a tab of your browser with the bridge, else a separate window | a tab of your browser, with the Kvist bridge |
 | Windows | a separate window | not available |
+| Kvist Cloud | one sign-in in a window beside the chat, then nothing on the screen | links instead of a cart |
 
 Both shops check that a real browser is there and turn plain requests away. Kvist does not disguise itself, so it uses what
 each shop accepts:
@@ -35,6 +36,10 @@ each shop accepts:
 - **Ozon** accepts only the browser you use yourself: Firefox, Waterfox or LibreWolf with the [Kvist bridge](browser-mcp.md). It
   is set up once, `kvist --browser-bridge install` and a restart of the browser. After that Ozon opens in a tab behind yours.
 
+In **Kvist Cloud** you can also sign in to Wildberries before the first purchase: settings, "Food and shopping", **Connect**. When the cart
+is ready, Kvist gives you a link to it: open it in your browser or in the app and pay there. Ozon turns away computers in a data
+centre, so there Kvist finds the thing by a web search and sends you links; you put it into the cart yourself.
+
 If Ozon asks to confirm that you are not a robot, Kvist puts that tab in front of you and waits. It does not pass such checks
 for you.
 
@@ -44,6 +49,7 @@ for you.
 - **The Wildberries sign-in** you make in Kvist's window lies in `~/.kvist/plugins/data/marketplace/wb/`, in a folder only your
   user can open. It opens your Wildberries account, goes to Wildberries alone, and the model never sees it. To delete it, ask:
   "forget my Wildberries sign-in".
+- In Kvist Cloud that folder is on your machine there. **Disconnect** in the settings deletes it.
 - **The Ozon sign-in** stays in your browser. Kvist does not read or copy it.
 - The model you use sees what the pages show: the goods, your cart, the delivery place and, if you ask about an order, the
   page of your orders.
@@ -59,4 +65,3 @@ for you.
 - Kvist cannot tell whether a thing is genuine.
 - Goods sold only to adults are not bought for someone Kvist knows to be under 18.
 - One Kvist at a time can use the Wildberries sign-in; another one waits until that task ends.
-- Not available in Kvist Cloud: your sign-in would have to lie on a server.

@@ -724,7 +724,7 @@ def test_every_registered_command_has_a_handler_with_the_shared_signature():
         "role", "effort", "mode", "verbose", "style", "session", "export", "new", "rename", "models", "catalog",
         "changes", "neighbors", "provider", "change-api", "del-provider", "full-reset", "settings-api",
         "strime", "headers", "revert", "bug", "feedback", "rate", "commit-message", "web-search-provider", "context", "memory", "doctor",
-        "permissions", "machines", "remote", "update", "restart", "food", "gmail", "telegram",
+        "permissions", "machines", "remote", "update", "restart", "food", "wildberries", "gmail", "telegram",
         "image-model", "name", "compact", "btw", "worktree",
     }
     for handler in main.STDIO_COMMANDS.values():

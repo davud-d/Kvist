@@ -30,6 +30,21 @@ It works in every Kvist interface: the terminal ones, Kvist Desktop and Pixel, t
 Kvist cannot start a turn by itself (the web page, Kvist Desktop, JetBrains, Zed, the Classic Legacy terminal), it waits for your
 answer without ending the turn; stop the task to call the wait off. From a phone, the pages open on the computer.
 
+## In Kvist Cloud
+
+There is nothing to install and no command to know. Write "order pilaf for two", or press **Connect** in the settings, under
+"Food and shopping".
+
+1. Beside the chat, on the phone over it, a window opens with Yandex's own sign-in page. Enter your phone number there, or press
+   "QR code" and point the camera of the Yandex app at it. The window closes by itself. Closing it yourself puts the sign-in off
+   until the payment.
+2. The finished order opens in the same place, with the same page as on a computer.
+3. **Pay** opens Yandex's payment page there too. If you close it before paying, you are back at the order.
+
+The window is a browser on your own machine in the cloud. What you type in it passes through the cloud's server on its way
+there; it is not stored, logged or shown to the model. A payment that hands you over to your bank's app on the same phone will not
+find it from there: choose a card or a QR code. In Russia, Yandex may ask you to press "I'm not a robot" once.
+
 ## Which browser
 
 With the [Kvist bridge](browser-mcp.md) in Firefox, Waterfox or LibreWolf, everything opens in the browser you use. After updating
@@ -46,6 +61,8 @@ FreeBSD, OpenBSD and NetBSD; name one in an unusual place with `KVIST_FOOD_BROWS
 - **The kept sign-in opens your whole Yandex account**, mail and disk included: Yandex has no separate one for food. It lies in
   `~/.kvist/plugins/data/food/`, in a file only your user can read. Kvist sends it to the site of Yandex Eda and nowhere else, and
   the model never sees it. On a computer you share, or if that is too much, use **Go on without signing in**.
+- In Kvist Cloud the sign-in lies on your machine there, not in the cloud's database, and goes with the machine. **Disconnect** in the
+  settings deletes it, also when your hours are used up.
 - To delete the sign-in and the remembered address, type `/food` and choose it, or ask: "forget my Yandex sign-in". To end it at Yandex too, sign out of all
   devices in your Yandex ID.
 - After the sign-in Kvist reads your latest orders and saved addresses, to know where to deliver and whether an order went through.
@@ -56,7 +73,6 @@ FreeBSD, OpenBSD and NetBSD; name one in an unusual place with `KVIST_FOOD_BROWS
 - Yandex has no official interface for ordering, so Kvist uses the requests of its site. They may stop working when the site
   changes. Then Kvist says so, and you can order in the Yandex Go app.
 - Restaurants and shops, but not Yandex's own grocery (Alma Go, Lavka): it works in another way.
-- In Kvist Cloud, ordering is not available: your Yandex sign-in would have to lie on a server.
 - Kvist does not order alcohol, tobacco, vapes or other adult goods for someone she knows to be under 18 (in Uzbekistan and
   Kazakhstan under 21 for alcohol, tobacco and nicotine). She knows it only from what the person told her; she does not check documents.
 - Kvist cannot tell what a menu leaves out. With an allergy, ask the restaurant.

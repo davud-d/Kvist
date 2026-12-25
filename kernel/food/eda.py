@@ -194,6 +194,10 @@ class Eda:
     def forget_sign_in(self) -> None:
         self._site.forget()
 
+    def sign_in_cookies(self) -> list[dict[str, Any]]:
+        """The kept sign-in, for the window the person pays in; the model never gets it."""
+        return self._site.cookies()
+
     def sign_in_url(self) -> str:
         home = f"https://{self.country.host}/"
         return f"https://{self.country.passport}/auth?" + urlencode({"origin": self.country.host, "retpath": home, "backpath": home})

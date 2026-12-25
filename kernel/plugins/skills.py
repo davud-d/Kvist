@@ -34,6 +34,7 @@ from kernel.plugins.grants import GrantStore
 from kernel.plugins.host import RunnerHost, RunnerStartError, ServiceError
 from kernel.plugins.manifest import KIND_TOOLS, MAX_INSTRUCTIONS_BYTES, ManifestError, VIEW_PLACEHOLDER_RE, ToolDef, supports_platform
 from kernel import cloud_mail_mcp
+from kernel.food.connected import in_cloud
 from kernel.plugins.mcp import AttachedServer, McpClient, McpError, ServerConfig, load_servers, render_result, tools_digest, wire_tool_name
 from kernel.plugins.registry import CatalogEntry, RegistryError, SkillRegistry, reference_path
 from kernel.plugins.schema import validate
@@ -723,7 +724,8 @@ class SkillManager:
         from kernel.food.order import usual_language
 
         agent = self._agent
-        language = usual_language(words, self._language())
+        # The cloud's settings page names the language; a person writes words, or nothing.
+        language = words if words in ("ru", "en") else usual_language(words, self._language())
         ru = language != "en"
         # Stoppable from the first question on: a stop of an earlier turn must not count against this one.
         with agent.stoppable() as stopped:
@@ -736,17 +738,25 @@ class SkillManager:
                 return str(error)
             return agent.food.set_up(language, stopped)
 
+    def sign_in_to_shop(self, code: str, language: str = "") -> str:
+        """The settings page of Kvist Cloud: the sign-in to one shop, before anything is looked for."""
+        from kernel.market.purchase import Purchase
+
+        agent = self._agent
+        with agent.stoppable() as stopped:
+            if agent.market is None:
+                agent.market = Purchase(agent._ui, self._language)
+            return agent.market.connect(code, language or self._language(), stopped)
+
     def _allow_food(self, ru: bool) -> None:
         """The person's permission, asked once per computer, and the order object it is for."""
         from kernel.food.order import FoodOrder
 
         agent = self._agent
-        if os.environ.get("KVIST_CLOUD_WORKSPACE") == "1":
-            raise SkillUseError("Food is ordered from Kvist on the person's own computer, where their sign-in is kept. "
-                                "Here you can only help them choose.")
         if agent.is_helper or not agent.config.interactive or agent.unattended:
             raise SkillUseError("Ordering food needs the person at the screen: only they can pay.")
-        if self.grants.get("food", "sign-in", config_dir()) is None:
+        # In the cloud the sign-in window beside the chat asks by itself: it says what is kept, and closing it is a no.
+        if not in_cloud() and self.grants.get("food", "sign-in", config_dir()) is None:
             title, body = _food_question(ru)
             agent.control.awaiting_input(True)
             try:
@@ -785,11 +795,9 @@ class SkillManager:
             raise SkillUseError(f"The name {SERVER} is already used by a configured MCP server.")
         if SERVER in self.mcp_attached:
             return {"tools": _mcp_tool_list(self.mcp_attached[SERVER])}
-        if os.environ.get("KVIST_CLOUD_WORKSPACE") == "1":
-            raise SkillUseError("Ozon and Wildberries open in the browser on the person's own computer. Here you can only help them choose.")
         if agent.is_helper or not agent.config.interactive or agent.unattended:
             raise SkillUseError("Shopping needs the person at the screen: only they can pay.")
-        if self.grants.get("marketplace", "sign-in", config_dir()) is None:
+        if not in_cloud() and self.grants.get("marketplace", "sign-in", config_dir()) is None:
             agent.control.awaiting_input(True)
             try:
                 # The person alone, in auto mode too: it is their account.

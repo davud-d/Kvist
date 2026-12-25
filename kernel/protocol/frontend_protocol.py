@@ -270,7 +270,10 @@ class ScreenEvent:
     ``url`` for a browser tab. ``state``: starting, running, paused,
     unavailable, closed (URLs are empty once closed). ``control`` is "person"
     while the skill has handed the screen to the person: then ``input_url`` and
-    ``done_url`` take their input and their "done" (empty otherwise).
+    ``done_url`` take their input and their "done" (empty otherwise). Then too, when
+    the screen is a window opened for that alone (kernel/food/cloud_window.py):
+    ``purpose`` ("sign_in", "pay"), ``service``, the host in ``address`` and the
+    places that take words in ``fields`` (fractions of the picture and a kind).
     """
 
     screen_id: str
@@ -283,12 +286,35 @@ class ScreenEvent:
     control: str = "agent"
     input_url: str = ""
     done_url: str = ""
+    purpose: str = ""
+    service: str = ""
+    address: str = ""
+    fields: list[dict] = field(default_factory=list)
     type: ClassVar[str] = "screen"
 
     def to_dict(self) -> dict:
-        return {"type": self.type, "screen_id": self.screen_id, "skill": self.skill, "title": self.title,
-                "state": self.state, "url": self.url, "stream_url": self.stream_url, "frame_url": self.frame_url,
-                "control": self.control, "input_url": self.input_url, "done_url": self.done_url}
+        shown = {"type": self.type, "screen_id": self.screen_id, "skill": self.skill, "title": self.title,
+                 "state": self.state, "url": self.url, "stream_url": self.stream_url, "frame_url": self.frame_url,
+                 "control": self.control, "input_url": self.input_url, "done_url": self.done_url}
+        if self.purpose:
+            shown.update(purpose=self.purpose, service=self.service, address=self.address, fields=self.fields)
+        return shown
+
+
+@dataclass(slots=True)
+class OrderPageEvent:
+    """In Kvist Cloud: the page of a finished food order, on 127.0.0.1 behind its own secret path (kernel/food/page.py).
+
+    ``state``: open, closed (then ``url`` is empty). Elsewhere the page opens in the person's browser and this is not sent.
+    """
+
+    state: str
+    url: str = ""
+    page_id: str = "food"
+    type: ClassVar[str] = "order_page"
+
+    def to_dict(self) -> dict:
+        return {"type": self.type, "page_id": self.page_id, "state": self.state, "url": self.url}
 
 
 @dataclass(slots=True)

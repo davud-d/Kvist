@@ -457,13 +457,78 @@ def test_the_skill_brings_the_tools_and_asks_once(agent, monkeypatch, browser):
     assert browser.closed
 
 
-def test_a_refusal_and_the_cloud_open_nothing(agent, monkeypatch):
+def test_a_refusal_opens_nothing_and_the_cloud_asks_with_its_window(agent, monkeypatch):
     from kernel.plugins.skills import SkillUseError
 
     monkeypatch.setattr(agent._ui._ui, "confirm", lambda *_: False, raising=False)
     with pytest.raises(SkillUseError, match="did not allow"):
         agent.skills.attach("marketplace")
-    monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
-    with pytest.raises(SkillUseError, match="own computer"):
-        agent.skills.attach("marketplace")
     assert agent.market is None
+    monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
+    assert agent.skills.attach("marketplace")["tools"]
+
+
+# --- Kvist Cloud: a browser on a hidden screen, shown for the sign-in alone ---
+
+
+@pytest.fixture
+def cloud(browser, monkeypatch, tmp_path):
+    """Wildberries on a cloud machine; ``modes`` are the shapes of the windows that opened, ``person`` what they do."""
+    from kernel.food import cloud_window
+
+    browser.signed_in, browser.modes, browser.purposes, browser.given_up = False, [], [], False
+    browser.front = lambda: "t"
+    browser.quit = lambda: setattr(browser, "connected", False)
+
+    def window(_code, shape, _ui, _language):
+        assert not browser.modes or not browser.connected, "one profile serves one window at a time"
+        browser.modes.append("window" if shape is cloud_window.NARROW else "hidden")
+        browser.connected = browser.open = True
+        browser.host = "id.wb.ru" if browser.modes[-1] == "window" else "www.wildberries.ru"
+        return browser
+
+    browser.show = lambda purpose, expected: browser.purposes.append((purpose, expected))
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
+    monkeypatch.setattr(cloud_window, "shop_window", window)
+    browser.connected_file = tmp_path / "plugins" / "data" / "connected.json"
+    return browser
+
+
+def test_in_the_cloud_the_person_signs_in_beside_the_chat_once(market, cloud, monkeypatch):
+    person_signs_in(cloud, monkeypatch)
+    said = put(market, size="S")
+    assert cloud.modes == ["hidden", "window", "hidden"] and cloud.purposes == [("sign_in", "id.wb.ru")]
+    assert "Футболка" in said and json.loads(cloud.connected_file.read_text()) == {"wb": ""}
+    put(market, quantity=2, size="S")
+    assert len(cloud.modes) == 3
+
+    shown = market.call("show_cart", {"shop": "wb"})
+    assert "https://www.wildberries.ru/lk/basket" in shown and "link" in shown and "open in the person's browser" not in shown
+    market.call("forget_sign_in", {"shop": "wb"})
+    assert json.loads(cloud.connected_file.read_text()) == {}
+
+
+def test_the_settings_page_connects_a_shop_without_a_purchase(market, cloud, monkeypatch):
+    cloud.given_up = True
+    assert market.connect("wb", "ru", lambda: False).startswith("Вход в Wildberries не завершён.")
+    cloud.given_up = False
+    person_signs_in(cloud, monkeypatch)
+    assert market.connect("wb", "en", lambda: False).startswith("Wildberries is connected.")
+    assert not cloud.connected, "the browser takes no memory while nothing is looked for"
+
+
+def test_ozon_does_not_let_a_data_centre_in_and_that_is_said(market, cloud):
+    with pytest.raises(ShopError, match="web_search on ozon.ru") as refused:
+        market.call("search", {"shop": "ozon", "text": "чайник"})
+    assert "links" in str(refused.value) and not cloud.modes
+
+
+def test_a_page_that_did_not_load_gives_the_browser_back(market, cloud, monkeypatch):
+    def broken(_tab, _url):
+        raise DriverError("navigation failed: net::ERR_NAME_NOT_RESOLVED")
+
+    monkeypatch.setattr(cloud, "navigate", broken, raising=False)
+    with pytest.raises(ShopError, match="ERR_NAME_NOT_RESOLVED"):
+        market.call("search", {"shop": "wb", "text": "чайник"})
+    assert not cloud.connected, "else it would hold the profile until the task ends"

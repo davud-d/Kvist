@@ -806,16 +806,15 @@ def test_the_skill_brings_the_tools_and_asks_once(agent, monkeypatch):
     assert questions == ["Разрешить Kvist заказывать еду?"]
 
 
-def test_a_refusal_and_the_cloud_open_nothing(agent, monkeypatch):
+def test_a_refusal_opens_nothing_and_the_cloud_asks_with_its_window(agent, monkeypatch):
     from kernel.plugins.skills import SkillUseError
 
     monkeypatch.setattr(agent._ui._ui, "confirm", lambda *_: False, raising=False)
     with pytest.raises(SkillUseError):
         agent.skills.attach("food")
-    monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
-    with pytest.raises(SkillUseError, match="own computer"):
-        agent.skills.attach("food")
     assert agent.food is None
+    monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
+    assert agent.skills.attach("food")["tools"], "the sign-in window beside the chat is the question there"
 
 
 def test_the_answer_is_news_that_wakes_the_agent(agent):
@@ -828,7 +827,7 @@ def test_the_answer_is_news_that_wakes_the_agent(agent):
     assert "declined" in agent._state.job_note
 
 
-def test_the_command_is_the_cores_own_and_not_the_clouds(monkeypatch):
+def test_the_command_is_the_cores_own_everywhere(monkeypatch):
     from kernel.main import STDIO_COMMANDS
     from kernel.protocol.core_manifest import build_manifest
 
@@ -836,9 +835,9 @@ def test_the_command_is_the_cores_own_and_not_the_clouds(monkeypatch):
         return {entry["name"]: entry.get("via") for entry in build_manifest(commands=tuple(STDIO_COMMANDS))["slash_commands"]}
 
     monkeypatch.delenv("KVIST_CLOUD_WORKSPACE", raising=False)
-    assert offered()["food"] == "core"
+    assert offered()["food"] == "core" and "wildberries" not in offered(), "a shop's sign-in opens with the first cart"
     monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
-    assert "food" not in offered()
+    assert offered()["food"] == offered()["wildberries"] == "core"
 
 
 @pytest.fixture
@@ -978,3 +977,281 @@ def test_yandexs_own_grocery_is_left_out(web):
     web.answer = lambda _request: httpx.Response(200, json={"blocks": [{"type": "places", "payload": places}]})
     found = Eda(eda_module.COUNTRIES["kg"], "ru").search("кола", HOME)
     assert [place["slug"] for place in found] == ["a", "b"]
+
+
+# --- Kvist Cloud: the window and the page beside the chat --------------------
+
+
+class Window:
+    """kernel/food/cloud_window.py without a browser: ``person`` is what they do, asked at each look."""
+
+    def __init__(self, person=lambda window: None):
+        self.opened, self.purpose, self.expected, self.closed, self.given_up, self.jar, self.given = [], "", "", False, False, [], []
+        self.person = person
+        self.where = "eda.yandex.uz/orders/new"  # Yandex leads there once the order is taken
+
+    def front(self):
+        return "page"
+
+    def evaluate(self, _tab, _expression):
+        return self.where
+
+    def navigate(self, _tab, url):
+        self.opened.append(url)
+
+    def show(self, purpose, expected=""):
+        self.purpose, self.expected = purpose, expected
+
+    def cookies(self, _host):
+        self.person(self)
+        return self.jar
+
+    def set_cookies(self, cookies):
+        self.given = cookies
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def cloud(food, monkeypatch):
+    """The food order in Kvist Cloud. ``windows`` are those that opened, ``pages`` the order page's comings and goings."""
+    from kernel.food import cloud_window
+
+    monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
+    monkeypatch.setattr(order_module, "AFTER_CLOSING_SECONDS", 0.2)
+    monkeypatch.setattr(order_module, "LOOK_SECONDS", 0.05)
+    cloud = SimpleNamespace(windows=[], pages=[], asked=[], person=lambda _window: None)
+    monkeypatch.setattr(cloud_window, "food_window", lambda _shape, _ui, _language: cloud.windows.append(Window(cloud.person)) or cloud.windows[-1])
+    food._ui = SimpleNamespace(print_order_page=cloud.pages.append, person_is_asked=cloud.asked.append)
+    FakeEda.sign_in_cookies = lambda _self: COOKIES
+    yield cloud
+    del FakeEda.sign_in_cookies
+
+
+def test_in_the_cloud_the_window_closes_when_the_person_is_in(cloud):
+    taken = []
+    eda = SimpleNamespace(country=eda_module.COUNTRIES["kg"], sign_in_url=lambda: "https://passport.yandex.kg/auth?origin=x",
+                          take_sign_in=lambda cookies: taken.append(cookies) or True)
+
+    def person(window):
+        window.jar = COOKIES
+
+    cloud.person = person
+    # The real one: the fixture ``food`` forbids it.
+    import kernel.food.signin as real
+    assert real._sign_in_beside_chat(eda, None, "ru", lambda: False, lambda _s: None, True)
+    [window] = cloud.windows
+    assert window.opened == ["https://passport.yandex.kg/auth?origin=x&language=ru"]
+    assert (window.purpose, window.expected, window.closed, taken) == ("sign_in", "passport.yandex.kg", True, [COOKIES])
+
+
+@pytest.mark.parametrize("may_skip", [True, False])
+def test_closing_the_window_goes_on_without_the_sign_in_or_ends_it(cloud, may_skip):
+    eda = SimpleNamespace(country=eda_module.COUNTRIES["kg"], sign_in_url=lambda: "https://passport.yandex.kg/auth?origin=x")
+
+    def person(window):
+        window.given_up = True
+
+    cloud.person = person
+    if may_skip:
+        assert signin._sign_in_beside_chat(eda, None, "ru", lambda: False, lambda _s: None, True) is False
+    else:
+        with pytest.raises(signin.NotSignedIn) as refused:
+            signin._sign_in_beside_chat(eda, None, "ru", lambda: False, lambda _s: None, False)
+        assert "/food" not in refused.value.person["ru"], "nobody there has learned commands"
+    assert cloud.windows[0].closed
+
+
+def test_the_order_and_its_payment_stay_beside_the_chat(cloud, food):
+    fill(food)
+    food.call("check_address", {})
+    food._eda.signed_in = True
+    client, control, result = FoodClient(food), Control(), []
+    turn = threading.Thread(target=lambda: result.append(client.call_tool("request_confirmation", {}, control)))
+    turn.start()
+    until(lambda: food._page is not None and cloud.pages == [food._page.url])
+    assert not food.browser.opened, "a cloud machine has no browser of the person's"
+
+    # Pay, change one's mind, pay again.
+    post(food, "pay", round=state(food)["round"])
+    until(lambda: cloud.windows and cloud.windows[-1].purpose == "pay")
+    first = cloud.windows[-1]
+    assert "checkout" in first.opened[-1] and first.given == COOKIES, "a profile that lost the sign-in gets the kept one"
+    until(lambda: state(food)["phase"] == "paying")
+    first.given_up = True
+    until(lambda: state(food)["phase"] == "confirm")
+    assert first.closed and turn.is_alive() and cloud.asked[-1] is True
+    post(food, "pay", round=state(food)["round"])
+    until(lambda: len(cloud.windows) == 2 and state(food)["phase"] == "paying")
+    food._eda.placed = [{"id": "new", "restaurant": "Lavash", "date": "", "total": "57990", "status": "Accepted"}]
+    turn.join(5)
+    assert "placed the order" in result[0]["content"][0]["text"], "the turn itself waits: the core ends with its answer"
+    assert cloud.windows[1].closed and state(food)["phase"] == "ordered"
+    post(food, "close")
+    assert cloud.pages[-1] == ""
+
+
+PAID = {"id": "new", "restaurant": "Lavash", "date": "", "total": "57990", "status": "Accepted"}
+
+
+def test_whoever_closes_the_window_right_after_paying_has_ordered(cloud, food, monkeypatch):
+    monkeypatch.setattr(order_module, "AFTER_CLOSING_SECONDS", 5.0)
+    fill(food)
+    food.call("check_address", {})
+    food._eda.signed_in = True
+    food.call("request_confirmation", {})
+    post(food, "pay", round=state(food)["round"])
+    until(lambda: cloud.windows and state(food)["phase"] == "paying")
+    cloud.windows[0].given_up = True
+    until(lambda: cloud.windows[0].closed)
+    assert state(food)["phase"] == "paying", "the button to pay is not back while the order may still appear"
+    food._eda.placed = [PAID]
+    assert "placed the order" in notice(food)
+
+
+def paid_and_closed(cloud, food):
+    """The payment was opened and closed, and no order was seen: the order is in front of the person again."""
+    fill(food)
+    food.call("check_address", {})
+    food._eda.signed_in = True
+    food._eda.placed = [{**PAID, "id": "yesterday"}]
+    food.call("request_confirmation", {})
+    post(food, "pay", round=state(food)["round"])
+    until(lambda: cloud.windows and state(food)["phase"] == "paying")
+    cloud.windows[0].given_up = True
+    until(lambda: state(food)["phase"] == "confirm")
+
+
+def test_an_order_that_appeared_late_is_found_by_itself(cloud, food):
+    paid_and_closed(cloud, food)
+    food._eda.placed = [PAID, {**PAID, "id": "yesterday"}]  # Yandex took longer than Kvist waited
+    assert "placed the order" in notice(food) and state(food)["phase"] == "ordered"
+    assert len(cloud.windows) == 1, "no second payment page"
+
+
+def test_nothing_was_ordered_is_said_only_when_it_is_known(cloud, food, monkeypatch):
+    paid_and_closed(cloud, food)
+
+    def silent():
+        raise EdaError("Yandex Eda did not answer")
+
+    monkeypatch.setattr(food._eda, "orders", silent)
+    post(food, "wrong", round=state(food)["round"])
+    told = notice(food)
+    assert "not known whether the person paid" in told and "Nothing was ordered" not in told
+    assert state(food)["phase"] == "unknown"
+
+
+def test_the_next_kvist_knows_of_a_payment_whose_end_was_not_seen(cloud, food):
+    paid_and_closed(cloud, food)
+    post(food, "wrong", round=state(food)["round"])
+    assert "Nothing was ordered" in notice(food), "the account was asked and had no order"
+    # A cloud machine starts a new Kvist for the next message; the order is there by now.
+    again = FoodOrder(lambda: "ru", lambda: True, lambda: None, food._ui)
+    again._eda, again._address, again._place, again._menu, again._checked = food._eda, food._address, food._place, food._menu, food._checked
+    food._eda.placed = [PAID, {**PAID, "id": "yesterday"}]
+    with pytest.raises(EdaError, match="did go through.*Lavash"):
+        again.call("request_confirmation", {})
+    again.call("request_confirmation", {})  # another order, if they want one
+    again.drop()
+
+
+def test_a_paid_cart_that_is_empty_is_not_offered_again(cloud, food, monkeypatch):
+    fill(food)
+    food.call("check_address", {})
+    food._eda.signed_in = True
+    food.call("request_confirmation", {})
+    post(food, "pay", round=state(food)["round"])
+    until(lambda: cloud.windows and state(food)["phase"] == "paying")
+    food._eda.lines = {}
+    cloud.windows[0].given_up = True
+    assert "empty now, as it is after a payment" in notice(food) and state(food)["phase"] == "unknown"
+
+
+def test_the_window_stays_while_the_bank_asks_for_its_code(cloud, food):
+    fill(food)
+    food.call("check_address", {})
+    food._eda.signed_in = True
+    food.call("request_confirmation", {})
+    post(food, "pay", round=state(food)["round"])
+    until(lambda: cloud.windows and state(food)["phase"] == "paying")
+    [window] = cloud.windows
+    window.where = "3ds.bank.example/confirm"
+    food._eda.placed = [PAID]  # listed before it is paid
+    time.sleep(0.15)
+    assert not window.closed and state(food)["phase"] == "paying"
+    window.where = "eda.yandex.uz/orders/new"
+    assert "placed the order" in notice(food) and window.closed
+
+
+def test_a_window_that_cannot_open_is_said_and_not_taken_for_a_refusal(cloud, food, monkeypatch):
+    fill(food)
+    food.call("check_address", {})
+
+    def sign_in(*_args):
+        raise signin.NotSignedIn("The sign-in window did not open: busy", "", "")
+
+    monkeypatch.setattr(signin, "sign_in", sign_in)
+    food.call("request_confirmation", {})
+    post(food, "pay", round=state(food)["round"])
+    assert "did not open: busy" in notice(food) and state(food)["phase"] == "failed"
+
+
+def test_another_account_does_not_get_the_old_window_profile(cloud, food, tmp_path, monkeypatch):
+    from kernel.plugins.paths import make_private_data_dir
+
+    activate(food, country="kg")
+    profile = make_private_data_dir("food", "window")
+    seen = []
+    food._guest = False
+    monkeypatch.setattr(signin, "sign_in", lambda *_args: seen.append(profile.exists()) or False)
+    activate(food, sign_in_again=True)
+    assert seen == [False]
+
+
+def test_a_closed_sign_in_at_the_payment_leaves_the_order_there(cloud, food, monkeypatch):
+    fill(food)
+    food.call("check_address", {})
+
+    def sign_in(*_args):
+        raise signin._stopped()
+
+    monkeypatch.setattr(signin, "sign_in", sign_in)
+    food.call("request_confirmation", {})
+    before = state(food)["round"]
+    post(food, "pay", round=before)
+    until(lambda: state(food)["phase"] == "confirm" and state(food)["round"] > before)
+
+
+def test_the_cloud_command_asks_nothing_it_need_not(command, monkeypatch, tmp_path):
+    monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
+    said = command.type("ru")
+    assert command.asked == ["sign-in ru"] and not command.told, "no permission dialog before the window and none after it"
+    assert said.startswith("Яндекс Еда подключена.") and "Чуй 419, кв 5" in said and "/food" not in said
+    connected = tmp_path / "config" / "plugins" / "data" / "connected.json"
+    assert json.loads(connected.read_text()) == {"eda": "kg"}
+    assert command.type("en").startswith("Yandex Eda is connected.") and command.asked == ["sign-in ru"]
+    command.agent.food.call("forget_sign_in", {})
+    assert json.loads(connected.read_text()) == {}
+
+
+def test_the_country_in_the_cloud_is_the_persons_not_the_machines(monkeypatch):
+    monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
+    monkeypatch.setenv("TZ", "Europe/Moscow")
+    monkeypatch.setenv("KVIST_USER_TZ", "Asia/Bishkek")
+    assert order_module._local_country() == "kg"
+    monkeypatch.delenv("KVIST_USER_TZ")
+    assert order_module._local_country() == ""
+
+
+def test_a_sign_in_the_person_deleted_is_not_written_back(web, tmp_path):
+    import httpx
+
+    web.answer = lambda _request: httpx.Response(200, text='{"orders": []}', headers={"Set-Cookie": f"renewed={len(web.sent)}; Path=/"})
+    eda = Eda(eda_module.COUNTRIES["kg"], "ru")
+    assert eda.take_sign_in(COOKIES)
+    [kept] = (tmp_path / "config" / "plugins" / "data" / "food").glob("session-*.json")
+    kept.unlink()  # "Disconnect" on the cloud's settings page, while a task still runs
+    eda.orders()
+    assert not kept.exists()

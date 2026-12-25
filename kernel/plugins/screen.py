@@ -63,6 +63,8 @@ MAX_INPUT_EVENTS = 500
 MAX_KEY_NAME = 32
 MAX_TEXT_INPUT = 4000
 MAX_WHEEL_STEPS = 20
+MAX_WHEEL_PIXELS = 2000
+PIXELS_A_STEP = 100
 _BUTTONS = (1, 2, 3)
 
 
@@ -199,6 +201,8 @@ class ScreenViewer:
         self.state = "starting"
         self.detail = ""
         self.control = "agent"
+        # Whether whoever plays the input can scroll by pixels (a finger does); else they are rounded to notches.
+        self.takes_pixels = False
         self._input: deque[dict] = deque(maxlen=MAX_QUEUED_INPUT)
         self._done = False
         self._input_changed = threading.Condition()
@@ -416,7 +420,7 @@ poll();
 </script></body></html>"""
 
 
-def clean_input(raw: object) -> dict | None:
+def clean_input(raw: object, takes_pixels: bool = False) -> dict | None:
     """One input event in the only shapes the skill plays, or None. Positions are fractions of the screen (0..1),
     so a viewer showing a smaller picture needs no idea of the screen's size."""
     if not isinstance(raw, dict):
@@ -433,7 +437,13 @@ def clean_input(raw: object) -> dict | None:
                 return None
             event["button"] = button
         if kind == "wheel":
-            event["dx"], event["dy"] = _steps(raw.get("dx")), _steps(raw.get("dy"))
+            pixels = raw.get("px") is True
+            limit = MAX_WHEEL_PIXELS if pixels else MAX_WHEEL_STEPS
+            event["dx"], event["dy"] = _steps(raw.get("dx"), limit), _steps(raw.get("dy"), limit)
+            if pixels and takes_pixels:
+                event["px"] = True
+            elif pixels:
+                event["dx"], event["dy"] = round(event["dx"] / PIXELS_A_STEP), round(event["dy"] / PIXELS_A_STEP)
         return event
     if kind == "key":
         key = raw.get("key")
@@ -454,10 +464,10 @@ def _fraction(value: object) -> float | None:
     return float(value)
 
 
-def _steps(value: object) -> int:
+def _steps(value: object, limit: int) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
-    return int(min(max(value, -MAX_WHEEL_STEPS), MAX_WHEEL_STEPS))
+    return int(min(max(value, -limit), limit))
 
 
 def _bounded(values: list[str] | None, default: int, low: int, high: int) -> int:
@@ -541,7 +551,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         if not isinstance(raw, list) or len(raw) > MAX_INPUT_EVENTS:
             self._plain(HTTPStatus.BAD_REQUEST, f"send {{\"events\": [...]}} with at most {MAX_INPUT_EVENTS} events")
             return
-        events = [event for event in map(clean_input, raw) if event is not None]
+        events = [event for one in raw if (event := clean_input(one, self.owner.takes_pixels)) is not None]
         if not self.owner.push_input(events):
             self._plain(HTTPStatus.CONFLICT, "the agent controls this screen now; it is view only")
             return

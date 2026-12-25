@@ -32,6 +32,7 @@ from kernel.protocol.frontend_protocol import (
     HelperReasoningEvent,
     HelperEvent,
     ImageJobEvent,
+    OrderPageEvent,
     ScreenEvent,
     SkillEvent,
     TaskStateEvent,
@@ -496,8 +497,19 @@ class EventStreamUI:
             state=str(payload["state"]), url=str(payload.get("url") or ""),
             stream_url=str(payload.get("stream_url") or ""), frame_url=str(payload.get("frame_url") or ""),
             control=str(payload.get("control") or "agent"), input_url=str(payload.get("input_url") or ""),
-            done_url=str(payload.get("done_url") or ""),
+            done_url=str(payload.get("done_url") or ""), purpose=str(payload.get("purpose") or ""),
+            service=str(payload.get("service") or ""), address=str(payload.get("address") or ""),
+            fields=list(payload.get("fields") or []),
         ))
+
+    def person_is_asked(self, waiting: bool) -> None:
+        """The run waits for the person in a window of theirs, as it does for the answer to a question."""
+        if self._channel.on_waiting is not None:
+            self._channel.on_waiting(waiting)
+
+    def print_order_page(self, url: str) -> None:
+        """The page of a finished order for whoever shows it beside the chat; "" takes it away."""
+        self._channel.emit(OrderPageEvent("open" if url else "closed", url))
 
     def print_skill_status(self, payload: dict) -> None:
         self._channel.emit(SkillEvent(str(payload["skill"]), str(payload["version"]),

@@ -9,6 +9,11 @@ const GUARD_MS = 700;
 const LOST_AFTER = 3;
 const WORKING = ["signin", "paying", "ordered"];
 
+// In Kvist Cloud the page stands beside the chat, comes from the cloud itself and gets its data from this address there.
+const asked = new URLSearchParams(location.search).get("at") ?? "";
+const AT = /^\/api\/tasks\/\d+\/pages\/[a-z0-9_-]+\/$/.test(asked) ? asked : "";
+const HEADERS = { "Content-Type": "application/json", "X-Kvist-Client": "1" };
+
 const at = (id) => document.getElementById(id);
 let state = null, chosen = "", drawn = "", failures = 0;
 let asking = false, askedAt = 0, moving = false, refused = "", refusedAt = "", closing = 0, left = SECONDS_TO_CLOSE, typed = 0;
@@ -34,7 +39,7 @@ function row(name, value, className = "sum") {
 }
 
 async function send(name, body = {}) {
-  const reply = await fetch(name, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ round: state.round, ...body }) });
+  const reply = await fetch(AT + name, { method: "POST", headers: HEADERS, body: JSON.stringify({ round: state.round, ...body }) });
   if (!reply.ok) throw new Error(String(reply.status));
   return reply.json();
 }
@@ -131,7 +136,9 @@ function drawBill() {
   const text = words(), over = Number(state.total) - Number(state.budget);
   at("bill-title").textContent = text.bill;
   at("fees").replaceChildren(row(text.dishes, money(state.dishes)),
-    ...state.fees.map(([name, amount]) => (Number(amount) ? row(text.fee[name], money(amount)) : row(text.fee[name], text.free, "sum free"))),
+    // What takes off the sum is a discount, whatever else Yandex had no name for.
+    ...state.fees.map(([name, amount]) => (Number(amount) < 0 ? row(text.fee.discount, money(amount), "sum free")
+      : Number(amount) ? row(text.fee[name], money(amount)) : row(text.fee[name], text.free, "sum free"))),
     ...(state.budget && over > 0 ? [row(text.over, money(over))] : []));
   at("where").textContent = text.where;
   at("where").hidden = state.phase !== "confirm";
@@ -145,9 +152,9 @@ function drawTill() {
   at("page").classList.toggle("locked", working);
   at("page").classList.toggle("moving", moving);
   if (working) {
-    const [title, note] = text[state.phase];
+    const [title, note] = (AT && text.beside[state.phase]) || text[state.phase];
     at("said").textContent = title;
-    at("after").textContent = state.phase === "ordered" ? `${note(state.minutes)}\n${text.closes(left)}` : note;
+    at("after").textContent = state.phase !== "ordered" ? note : AT ? note(state.minutes) : `${note(state.minutes)}\n${text.closes(left)}`;
     return;
   }
   at("go").replaceChildren(...(asking ? [element("span", "", text.confirm)] : [element("span", "", text.pay), element("b", "sum", money(state.total))]));
@@ -166,8 +173,8 @@ function draw() {
   const now = JSON.stringify([state, language(), asking, moving, refused, refusedAt, left]);
   if (now === drawn) return;
   drawn = now;
-  const text = words(), last = text.over_[state.phase];
-  const shows = Boolean(state.lines?.length) && (state.phase === "confirm" || WORKING.includes(state.phase)) && !(state.phase === "ordered" && left <= 0);
+  const text = words(), last = (AT && state.phase !== "ordered" && text.beside[state.phase]) || text.over_[state.phase];
+  const shows = Boolean(state.lines?.length) && (state.phase === "confirm" || WORKING.includes(state.phase)) && !(state.phase === "ordered" && left <= 0 && !AT);
   document.documentElement.lang = language();
   at("language").value = language();
   at("page").hidden = !shows;
@@ -195,17 +202,21 @@ function closeSoon(seconds) {
     if (left > 0) return;
     clearInterval(closing);
     send("close").catch(() => {});
-    window.close();
+    if (AT) parent.postMessage({ kvistOrder: "over" }, location.origin);
+    else window.close();
   }, 1000);
 }
 async function refresh() {
   try {
-    const next = await (await fetch("state")).json();
+    const reply = await fetch(`${AT}state`, { headers: HEADERS });
+    if (!reply.ok) throw new Error(String(reply.status));
+    const next = await reply.json();
     failures = 0;
     if (next.phase === "confirm" && state && next.round !== state.round && !moving) asking = false;
     if (next.phase === "confirm" && closing) { clearInterval(closing); closing = 0; left = SECONDS_TO_CLOSE; }
     state = next;
-    if (state.phase === "ordered" || state.phase === "wrong") closeSoon(SECONDS_TO_CLOSE);
+    // Beside the chat there is nothing to read after "Something is wrong": Kvist asks right there.
+    if (state.phase === "ordered" || state.phase === "wrong") closeSoon(AT && state.phase === "wrong" ? 1 : SECONDS_TO_CLOSE);
   } catch {
     failures += 1;
     if (state && failures >= LOST_AFTER && !["ordered", "wrong"].includes(state.phase)) state = { ...state, phase: "lost" };
@@ -231,6 +242,10 @@ at("go").addEventListener("click", () => {
   draw();
 });
 // Kvist opens a new tab next time only when this one is gone.
-addEventListener("pagehide", () => navigator.sendBeacon("gone"));
+addEventListener("pagehide", () => {
+  if (AT) fetch(`${AT}gone`, { method: "POST", headers: HEADERS, body: "{}", keepalive: true }).catch(() => {});
+  else navigator.sendBeacon("gone");
+});
+document.documentElement.classList.toggle("beside", Boolean(AT));
 refresh();
 setInterval(() => { if (!moving) refresh(); }, POLL_MS);

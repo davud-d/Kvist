@@ -29,6 +29,22 @@ so find the thing first. Ozon uses the sign-in of the person's own browser.
    there. Two shops are two carts and two payments: show one, then the other
    when they are ready for it.
 
+## In Kvist Cloud
+
+When your context says that you run in Kvist Cloud, this is different:
+
+- **Wildberries**: the sign-in opens beside the chat, once, on a computer or a
+  phone. The finished cart does not open by itself: `show_cart` gives you its
+  link. Put it into your answer as a link they can press ("Open the cart"); on
+  a phone it may open in the Wildberries app.
+- **Ozon** does not let computers of a data centre in, and you work on one. Look
+  for the thing with `web_search` on ozon.ru, give two or three links with what
+  each one is and why, and name a price only if you saw it, as one that may have
+  changed. They put it into the cart themselves. Say this once, in a sentence,
+  and never as a failure of theirs.
+- When they named no shop, search Wildberries here and say that Ozon can be
+  looked at by links if they like.
+
 ## What matters along the way
 
 - **Nothing is ordered until they pay**, and nobody tells you when they do. Never

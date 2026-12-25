@@ -5342,8 +5342,14 @@ def _stdio_food(ctx: CommandContext) -> CommandResult:
     return CommandResult(True, ctx.session.agent.skills.sign_in_for_food(" ".join(ctx.args)))
 
 
+def _stdio_wildberries(ctx: CommandContext) -> CommandResult:
+    """The sign-in to the shop from the settings page of Kvist Cloud, which names the language."""
+    return CommandResult(True, ctx.session.agent.skills.sign_in_to_shop("wb", ctx.args[0] if ctx.args else ""))
+
+
 STDIO_COMMANDS: dict[str, CommandHandler] = {
     "food": _stdio_food,
+    "wildberries": _stdio_wildberries,
     "gmail": lambda ctx: _stdio_service_login(ctx, "gmail"),
     "telegram": lambda ctx: _stdio_service_login(ctx, "telegram"),
     "commit-message": _stdio_commit_message,

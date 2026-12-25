@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "food",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "plugin_api": 1,
   "kind": "instructions",
   "name": {"en": "Food order", "ru": "Заказ еды"},
@@ -11,6 +11,6 @@
   },
   "instructions": "SKILL.md",
   "platforms": ["linux", "darwin", "win32", "freebsd", "openbsd", "netbsd"],
-  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.5.0"},
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.6.0"},
   "capabilities": {"required": []}
 }
