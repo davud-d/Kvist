@@ -964,8 +964,8 @@ async def stream(socket: WebSocket, task_id: RowId, after: Offset = 0) -> None:
                 if row.seq >= joined_at:
                     unfinished = _still_unfinished(unfinished, row.payload)
         await socket.send_json({"type": "history_end"})
-        for event in unfinished:
-            await socket.send_json({"type": "event", "seq": None, "event": event})
+        for pending in unfinished:
+            await socket.send_json({"type": "event", "seq": None, "event": pending})
         # Screens are live only: a page that joins late is told which are open (owner only, checked above).
         for view in app.state.screens.views(task_id):
             await socket.send_json({"type": "event", "seq": None, "event": view})
