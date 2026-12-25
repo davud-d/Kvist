@@ -31,6 +31,8 @@ from contextlib import redirect_stdout
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 from acp import helpers, schema
 from acp.core import DEFAULT_STDIO_BUFFER_LIMIT_BYTES
@@ -1388,7 +1390,11 @@ def _workspace_path(uri: str, workspace: Path) -> str | None:
         return None
     raw = uri
     if raw.startswith("file://"):
-        raw = raw[len("file://") :]
+        address = urlsplit(raw)
+        if address.netloc not in ("", "localhost"):
+            return None
+        # Spaces and letters beyond ASCII come percent-encoded, and a Windows drive after one more slash.
+        raw = url2pathname(address.path)
     candidate = Path(raw).expanduser()
     if not candidate.is_absolute():
         candidate = workspace / candidate

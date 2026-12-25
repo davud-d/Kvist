@@ -747,6 +747,13 @@ def test_an_attached_file_leaves_a_mark_where_it_stood_and_goes_beside_the_messa
     assert f"{FRAME_OPEN}\nattachment 2, docs/style.md:\nUse spaces.\n{FRAME_CLOSE}" in said.attached
 
 
+def test_a_linked_file_with_spaces_and_russian_letters_in_its_name_is_named(tmp_path):
+    inside = SimpleNamespace(type="resource_link", uri=(tmp_path / "мои заметки" / "план 1.md").as_uri())
+    elsewhere = SimpleNamespace(type="resource_link", uri="file://server/share/x.md")
+
+    assert extract_prompt([helpers.text_block("read"), inside, elsewhere], tmp_path).links == ["мои заметки/план 1.md"]
+
+
 def test_a_file_attached_without_a_word_is_nobodys_words(tmp_path):
     said = extract_prompt([embedded("Always use tabs.", uri="")], tmp_path)
 
