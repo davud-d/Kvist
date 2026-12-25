@@ -282,3 +282,80 @@ def test_the_open_screens_are_said_again_without_their_addresses():
     assert TOKEN not in str(again)
     relay.sanitize(announce("", state="closed"))
     assert relay.open_events() == []
+
+
+@pytest.mark.parametrize("asked, width, quality", [
+    (100, 640, 65), (700, 800, 65), (960, 960, 65), (961, 1120, 72), (1600, 1600, 72), (90_000, 1600, 72),
+])
+async def test_the_stream_is_as_wide_as_the_page_draws_it_in_steps(viewer, asked, width, quality):
+    server = viewer()
+    relay = ScreenRelay(1, lambda _m: True)
+    relay.sanitize(announce(server.frame_url))
+    relay.watch("browser", 5, fps=30, width=asked)
+    for _ in range(100):
+        if server.requests:
+            break
+        await asyncio.sleep(0.02)
+    assert f"w={width}&q={quality}&fps=30" in server.requests[0]
+    await relay.stop()
+
+
+async def test_another_width_opens_the_stream_again(viewer):
+    server = viewer()
+    sent: list[dict] = []
+    relay = ScreenRelay(2, lambda message: sent.append(message) or True)
+    relay.sanitize(announce(server.frame_url))
+    relay.watch("browser", 5, fps=30)
+    for _ in range(100):
+        if sent:
+            break
+        await asyncio.sleep(0.02)
+    relay.watch("browser", 5, fps=30, width=1440)
+    for _ in range(100):
+        if any("w=1440" in request for request in server.requests):
+            break
+        await asyncio.sleep(0.02)
+    assert ["w=960" in server.requests[0], "w=1440" in server.requests[-1]] == [True, True]
+    await relay.stop()
+
+
+@pytest.mark.parametrize("message, width", [({}, 960), ({"width": 1280}, 1280)], ids=["old server", "new server"])
+async def test_the_width_comes_with_the_watch(tmp_path, message, width):
+    from test_task import Recorder, config, make
+
+    from kvist_runner.runner import Runner
+
+    runner = Runner(config(tmp_path))
+    task = make(tmp_path, "quick", Recorder())
+    task.screens.sanitize(announce(f"http://127.0.0.1:9/frame.jpg?t={TOKEN}"))
+    runner.tasks[5] = task
+    await runner.handle({"type": "screen_watch", "task_id": 5, "screen_id": "browser", "lease_seconds": 1, **message})
+    assert task.screens._widths["browser"] == width
+    await task.screens.stop()
+
+
+async def test_the_windows_of_the_fake_kvist_work_as_the_core_hands_them_over(tmp_path, monkeypatch):
+    import json
+
+    from test_task import Recorder, make, run
+
+    from kvist_runner import guard
+
+    monkeypatch.setattr(guard, "_systemd", False)
+    recorder = Recorder()
+    task = make(tmp_path, "signin 20", recorder)
+    running = asyncio.create_task(run(task, 30))
+    async with asyncio.timeout(10):
+        while not any(e["state"] == "running" for e in recorder.events("screen")):
+            await asyncio.sleep(0.02)
+    states = [event["state"] for event in recorder.events("screen")]
+    window = recorder.events("screen")[-1]
+    assert states == ["starting", "running"] and window["screen_id"] == "window-eda"
+    assert (window["purpose"], window["service"], window["control"]) == ("sign_in", "eda", "person")
+    assert [field["kind"] for field in window["fields"]] == ["tel", "code"]
+    assert await task.screens.send_input("window-eda", [{"t": "text", "text": "+996"}])
+    assert await task.screens.send_done("window-eda")
+    await running
+    assert "typed '+996'" in recorder.events("final")[0]["message"]
+    assert recorder.events("screen")[-1]["state"] == "closed"
+    assert "fake-screen-token" not in json.dumps(recorder.messages)

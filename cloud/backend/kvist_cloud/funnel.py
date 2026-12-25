@@ -44,7 +44,7 @@ LEGACY = {"github_login": "signed_in"}
 PAGE_STEPS = ("paywall_shown", "starter_used")
 DETAIL_MAX = 40
 PAYWALL_REASONS = ("trial_out", "hours_out", "trial_days")
-OCCUPATIONS = ("accounting", "clinic", "shop", "business")
+OCCUPATIONS = ("accounting", "clinic", "shop", "business", "home")
 # A person's page reports a handful of events a day; more is a script filling the table.
 PAGE_STEPS_PER_DAY = 200
 VISITOR_COOKIE = "kc_visitor"

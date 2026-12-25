@@ -15,7 +15,7 @@ from pydantic import Field
 from sqlalchemy import event, func, select, update
 from sqlalchemy.orm import Session
 
-from . import images, ledger
+from . import commands, images, ledger
 from .auth import ban_active, current_user, session_value, user_from_cookie
 from .config import Settings
 from .db import get_db, lock_account, releases_lock, session_scope, utcnow
@@ -109,6 +109,11 @@ def apply_event(task: Task, event: dict) -> None:
     if (task.status in (TaskStatus.QUEUED, TaskStatus.STARTING) and (task.pending_text or task.resume_requested)
             and kind != "hello" and event.get("state") not in ("running", "resuming")):
         return  # the last words of the run before: the one asked for begins with its hello
+    if kind == "command_result" and event.get("name") not in commands.RUNNER_ONLY:
+        # A command ends with this, not with a final: without it a run that was only a command reads as failed.
+        task.final_message = str(event.get("message", ""))
+        task.outcome = "replied" if event.get("ok") else ""
+        return
     if kind == "hello":
         if task.status in (TaskStatus.STARTING, TaskStatus.PAUSED):
             task.status = TaskStatus.RUNNING
@@ -280,9 +285,10 @@ def ingest_event(app: FastAPI, db: Session, task: Task, event: dict) -> str:
     # Second line of defence after the runner's own scrub: every secret this process has seen.
     event = redact_obj(event)
     kind = str(event.get("type", ""))
-    if kind == "screen":
+    if kind in ("screen", "order_page"):
         # Live only, and only the whitelisted view with our own address: never the machine's URL or token.
-        view = app.state.screens.apply(task.id, event)
+        store = app.state.screens if kind == "screen" else app.state.pages
+        view = store.apply(task.id, event)
         if view is not None:
             app.state.hub.publish(task.id, {"type": "event", "seq": None, "event": view})
         return task.status
@@ -307,6 +313,7 @@ def ingest_event(app: FastAPI, db: Session, task: Task, event: dict) -> str:
     app.state.hub.publish(task.id, event_message(seq, event, at))
     if task.status != before and task.status in TaskStatus.FINISHED:
         app.state.screens.forget_task(task.id)
+        app.state.pages.forget_task(task.id)
     if task.status != before or task.title != previous_title:
         app.state.hub.publish(task.id, {"type": "task", "task": task_view(db, task)})
     if task.status != before and task.status == TaskStatus.DONE:
@@ -472,12 +479,33 @@ def task_payload(db: Session, task: Task) -> dict[str, object]:
     return view
 
 
+def task_machine(app: FastAPI, db: Session, user: User) -> Machine:
+    """The machine a new task goes to, with the account locked: making one commits and lets the lock go."""
+    machine = _machine_for_task(app, db, user)
+    lock_account(db, user.id)
+    return machine
+
+
+async def launch(app: FastAPI, db: Session, user: User, task: Task, said: str) -> dict[str, object]:
+    """What every new task goes through: a slot or the queue, the person's line in its history, the start."""
+    from .limits import admit
+
+    first = not db.scalar(select(func.count()).select_from(Task).where(Task.user_id == user.id))
+    db.add(task)
+    db.flush()
+    admit(db, task)
+    record_user(app, db, task, said)
+    if first:
+        record_step(db, "first_task_started", user_id=user.id)
+    db.commit()
+    await _dispatch(app, task.machine_id)
+    return task_payload(db, task)
+
+
 @router.post("/api/tasks", status_code=201)
 async def create_task(
     payload: TaskIn, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
-    from .limits import admit
-
     app = request.app
     # First of all and cheapest: a photo that is not one is refused before a machine is woken for it.
     prepared = prepare_text(payload.goal.strip())
@@ -497,9 +525,7 @@ async def create_task(
     prepared = prepare_with_files(db, user, project, prepared, payload.files)
     if repo_problem(repo_url, app.state.settings.allow_local_endpoints):
         raise ApiError(400, "bad_repo", "That is not a repository link. / Это не ссылка на репозиторий.")
-    machine = _machine_for_task(app, db, user)
-    lock_account(db, user.id)
-    first = not db.scalar(select(func.count()).select_from(Task).where(Task.user_id == user.id))
+    machine = task_machine(app, db, user)
     task = Task(
         user_id=user.id,
         machine_id=machine.id,
@@ -509,15 +535,7 @@ async def create_task(
         repo_url=repo_url,
         project_id=project.id if project is not None else None,
     )
-    db.add(task)
-    db.flush()
-    admit(db, task)
-    record_user(app, db, task, prepared.stored)
-    if first:
-        record_step(db, "first_task_started", user_id=user.id)
-    db.commit()
-    await _dispatch(app, task.machine_id)
-    return task_payload(db, task)
+    return await launch(app, db, user, task, prepared.stored)
 
 
 async def _dispatch(app: FastAPI, machine_id: int) -> None:
@@ -966,8 +984,8 @@ async def stream(socket: WebSocket, task_id: RowId, after: Offset = 0) -> None:
         await socket.send_json({"type": "history_end"})
         for pending in unfinished:
             await socket.send_json({"type": "event", "seq": None, "event": pending})
-        # Screens are live only: a page that joins late is told which are open (owner only, checked above).
-        for view in app.state.screens.views(task_id):
+        # Screens and order pages are live only: a page that joins late is told which are open (owner only, as above).
+        for view in (*app.state.screens.views(task_id), *app.state.pages.views(task_id)):
             await socket.send_json({"type": "event", "seq": None, "event": view})
         receiver = asyncio.create_task(_drain_browser(socket))
         try:

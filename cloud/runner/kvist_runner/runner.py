@@ -3,9 +3,11 @@
 
 Messages to the server: hello, heartbeat, event (a Kvist event, unchanged, with its task id),
 task_reason, task_exit, export_done, message_undelivered, screen_frame (a picture of the agent's screen, only
-while the owner watches). From the server: start_task, message, input_response, control, export, screen_watch,
+while the owner watches), page_answer (what an order page said), connections (the sites the person is signed in to,
+connections.py). From the server: start_task, message, input_response, control, export, screen_watch,
 screen_input and screen_done (the owner's pointer, keys and "done" while Kvist handed them its browser),
-chatgpt_access, upload_chunk (a file the person uploaded; answered with upload_done). Updates in place
+page_call (the owner's order page, pages.py), forget_connection, chatgpt_access,
+upload_chunk (a file the person uploaded; answered with upload_done). Updates in place
 (release.py): from the server update (stage a release) and apply_release; to it update_ready and update_failed.
 """
 from __future__ import annotations
@@ -19,7 +21,7 @@ from collections import deque
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
-from . import release, screens
+from . import connections, release, screens
 from .chatgpt import AccessError, lend
 from .config import RunnerConfig
 from .export import run_export
@@ -30,11 +32,15 @@ from .workspace import WorkspaceError, prepare
 log = logging.getLogger("kvist_runner")
 VERSION = "0.1.0"
 # What this runner can do that older ones cannot; the server asks before it sends a message an old runner would drop.
-FEATURES = ["upload"]
+FEATURES = ["upload", "connections", "pages"]
 OUTBOX_LIMIT = 20_000
 FRAME_BACKLOG_LIMIT = 100
 MAX_MESSAGE_BYTES = 32 * 1024 * 1024
 RECONNECT_MAX_SECONDS = 30.0
+# What may have changed which sites the person is signed in to.
+SIGN_IN_EVENTS = frozenset({"turn_end", "command_result", "screen"})
+# Kvist's own commands that sign the person in (the server starts a task with one).
+CONNECT_GOALS = {"/food": "eda", "/wildberries": "wb"}
 # A running Kvist gets this long to stop on its own before it is killed for a switch to a new release; its
 # session is kept on disk either way, and the next run continues it.
 SWITCH_GRACE_SECONDS = 5.0
@@ -60,6 +66,12 @@ class Runner:
         self.preview_lock = asyncio.Lock()
         self.exporter = run_export
         self.incoming = Incoming(config.work_dir)
+        # What the server was last told the person is signed in to.
+        self._connections: list[dict] = []
+        # A site forgotten while tasks were running is forgotten again as each of them ends: service -> those tasks.
+        self._forget_again: dict[str, set[asyncio.Task]] = {}
+        # Both sites' lines are in one file: two deletions at once would bring one of them back.
+        self._forgetting = asyncio.Lock()
 
     # -- outgoing -------------------------------------------------------------------------
 
@@ -67,6 +79,26 @@ class Runner:
         """Queued in order; kept while the connection is down and sent after it is back."""
         self._outbox.append(message)
         self._wakeup.set()
+        self._watch_connections(message)
+
+    def _watch_connections(self, message: dict) -> None:
+        if message.get("type") == "task_exit":
+            self._report_connections()
+            return
+        event = message.get("event") if message.get("type") == "event" else None
+        if not isinstance(event, dict) or event.get("type") not in SIGN_IN_EVENTS:
+            return
+        if event.get("purpose") == "sign_in":
+            # The person is signing in anew: what they disconnected earlier must not be deleted under them.
+            self._forget_again.pop(str(event.get("service")), None)
+        self._report_connections()
+
+    def _report_connections(self, *, always: bool = False) -> None:
+        current = connections.read(self.config)
+        if current == self._connections and not always:
+            return
+        self._connections = current
+        self.emit({"type": "connections", "connections": current})
 
     def emit_frame(self, message: dict) -> bool:
         """A screen picture is worth nothing late: never queued behind a dead connection or a backlog."""
@@ -122,21 +154,24 @@ class Runner:
     async def _session(self, socket: ClientConnection) -> None:
         await asyncio.to_thread(self.incoming.reset)
         self._connected = True
-        # Whatever was queued for the old connection that is a heartbeat is stale now.
-        self._outbox = deque((m for m in self._outbox if m.get("type") != "heartbeat"), maxlen=OUTBOX_LIMIT)
+        # A heartbeat queued for the old connection is stale now, and so is a list of sign-ins: hello carries it.
+        self._outbox = deque((m for m in self._outbox if m.get("type") not in ("heartbeat", "connections")),
+                             maxlen=OUTBOX_LIMIT)
+        self._connections = connections.read(self.config)
         await socket.send(
             json.dumps(
                 {
                     "type": "hello",
                     "runner_version": VERSION,
                     "features": FEATURES,
+                    "connections": self._connections,
                     "release": release.current(self.config),
                     "tasks": [{"task_id": task_id, "running": task.running} for task_id, task in self.tasks.items()],
                 }
             )
         )
         for task_id, task in self.tasks.items():
-            for event in task.screens.open_events():
+            for event in (*task.screens.open_events(), *task.pages.open_events()):
                 await socket.send(json.dumps({"type": "event", "task_id": task_id, "event": event}))
         self.heartbeat_now()
         workers = [
@@ -208,11 +243,17 @@ class Runner:
             await self._message(task_id, str(message.get("text") or ""), bool(message.get("command")))
         elif kind == "screen_watch" and task is not None:
             task.screens.watch(str(message.get("screen_id", "")), float(message.get("lease_seconds") or 0),
-                               float(message.get("fps") or screens.DEFAULT_FPS))
+                               float(message.get("fps") or screens.DEFAULT_FPS),
+                               int(message.get("width") or screens.FRAME_WIDTH))
         elif kind == "screen_input" and task is not None:
             await task.screens.send_input(str(message.get("screen_id", "")), message.get("events") or [])
         elif kind == "screen_done" and task is not None:
             await task.screens.send_done(str(message.get("screen_id", "")))
+        elif kind == "page_call":
+            # Spawned: the page can take half a minute, and other messages must not wait behind it.
+            self._spawn(self._page_call(task, message))
+        elif kind == "forget_connection":
+            self._spawn(self._forget(str(message.get("service", ""))))
         elif kind == "upload_chunk":
             reply = await asyncio.to_thread(self.incoming.chunk, message)
             if reply is not None:
@@ -228,6 +269,33 @@ class Runner:
             log.info("message for a task this runner does not have: %s", kind)
         else:
             log.warning("unknown message from the server: %r", kind)
+
+    async def _page_call(self, task: TaskProcess | None, message: dict) -> None:
+        status, data = 404, None
+        if task is not None:
+            status, data = await task.pages.call(str(message.get("page_id", "")), str(message.get("name", "")),
+                                                 message.get("body"))
+        self.emit({"type": "page_answer", "task_id": message.get("task_id"), "call_id": message.get("call_id"),
+                   "status": status, "data": data})
+
+    async def _forget(self, service: str) -> None:
+        """Deletes a sign-in and says what is left. A browser still open writes its files back when it closes, so the
+        same is done again as each task running now ends."""
+        running = {run for task_id in self.tasks if (run := self._runs.get(task_id)) is not None and not run.done()}
+        if running:
+            self._forget_again[service] = set(running)
+        await self._delete_sign_in(service)
+        self._report_connections(always=True)
+        while running:
+            _done, running = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+            if service not in self._forget_again:
+                return  # signed in again meanwhile
+            await self._delete_sign_in(service)
+            self._report_connections()
+
+    async def _delete_sign_in(self, service: str) -> None:
+        async with self._forgetting:
+            await asyncio.to_thread(connections.forget, self.config, service)
 
     async def _stage(self, message: dict) -> None:
         """Install a release beside the running one. Tasks are untouched; the server decides when to switch."""
@@ -333,6 +401,8 @@ class Runner:
         )
         # The message carried the key; nothing here keeps it past the task's own copy.
         message.pop("env", None)
+        if task.command:
+            self._forget_again.pop(CONNECT_GOALS.get(task.goal.split(" ")[0], ""), None)
         self.tasks[task_id] = task
         run = self._spawn(self._run_task(task))
         self._runs[task_id] = run

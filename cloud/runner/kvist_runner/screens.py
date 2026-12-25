@@ -10,8 +10,8 @@ hands them only to the person who owns the task (kvist_cloud/screens.py).
 Frames are pulled only while someone is watching: the server renews a short lease for as long as
 the owner's page asks for pictures, and the pump stops by itself when the lease runs out. The lease
 also says how many frames a second the owner's connection carries (60, 30 or 15 for a live page, a
-couple for one that polls): the pump reads the viewer's own MJPEG stream at that rate and a smaller
-size, so only frames that changed are made at all, and sends the newest one it has.
+couple for one that polls) and how wide the page draws the picture: the pump reads the viewer's own MJPEG
+stream at that rate and size, so only frames that changed are made at all, and sends the newest one it has.
 
 While Kvist has handed the browser to the person (``control: "person"``), their pointer and keys
 come back from the server (``screen_input``, ``screen_done``) and are posted to the same viewer,
@@ -24,6 +24,7 @@ import base64
 import http.client
 import json
 import logging
+import math
 import threading
 import time
 import urllib.error
@@ -43,6 +44,10 @@ REFRESH_STATIC_SECONDS = 4.0
 # A smaller picture than the 1920 px one Kvist makes for a local window: this one crosses the internet.
 FRAME_WIDTH = 960
 FRAME_QUALITY = 65
+# A page that draws the picture larger than the usual width asks for more, and gets finer letters with it.
+MIN_WIDTH, MAX_WIDTH = 640, 1600
+WIDTH_STEP = 160
+SHARP_QUALITY = 72
 # The server refuses anything bigger, so there is no point reading it.
 MAX_FRAME_BYTES = 1024 * 1024
 FETCH_TIMEOUT_SECONDS = 3.0
@@ -52,8 +57,11 @@ ADDRESS_FIELDS = ("url", "stream_url", "frame_url", "input_url", "done_url")
 
 
 def is_loopback(url: str) -> bool:
-    parts = urlsplit(url)
-    return parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS and parts.port is not None
+    try:
+        parts = urlsplit(url)
+        return parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS and parts.port is not None
+    except ValueError:  # a port that is not a number, a bracket that does not close
+        return False
 
 
 class ScreenRelay:
@@ -67,6 +75,7 @@ class ScreenRelay:
         self._control_urls: dict[str, tuple[str, str]] = {}
         self._leases: dict[str, float] = {}
         self._fps: dict[str, float] = {}
+        self._widths: dict[str, int] = {}
         self._pumps: dict[str, asyncio.Task] = {}
         # screen_id -> the last event of each open screen, as the server got it.
         self._open: dict[str, dict] = {}
@@ -111,12 +120,13 @@ class ScreenRelay:
             return False
         return await asyncio.to_thread(_post, urls[1], {})
 
-    def watch(self, screen_id: str, lease_seconds: float, fps: float = DEFAULT_FPS) -> None:
+    def watch(self, screen_id: str, lease_seconds: float, fps: float = DEFAULT_FPS, width: int = FRAME_WIDTH) -> None:
         if screen_id not in self._frame_urls:
             return
         lease = min(max(lease_seconds, 1.0), MAX_LEASE_SECONDS)
         self._leases[screen_id] = time.monotonic() + lease
         self._fps[screen_id] = min(max(fps, 1.0), MAX_FPS)
+        self._widths[screen_id] = math.ceil(min(max(width, MIN_WIDTH), MAX_WIDTH) / WIDTH_STEP) * WIDTH_STEP
         pump = self._pumps.get(screen_id)
         if pump is None or pump.done():
             self._pumps[screen_id] = asyncio.create_task(self._pump(screen_id))
@@ -127,6 +137,7 @@ class ScreenRelay:
         self._control_urls.clear()
         self._leases.clear()
         self._fps.clear()
+        self._widths.clear()
         self._pumps.clear()
         self._open.clear()
         for pump in pumps:
@@ -139,6 +150,7 @@ class ScreenRelay:
         self._control_urls.pop(screen_id, None)
         self._leases.pop(screen_id, None)
         self._fps.pop(screen_id, None)
+        self._widths.pop(screen_id, None)
         pump = self._pumps.pop(screen_id, None)
         if pump is not None:
             pump.cancel()
@@ -150,11 +162,12 @@ class ScreenRelay:
         last = b""
         sent_at = 0.0
         while self._watched(screen_id):
-            fps = self._fps.get(screen_id, DEFAULT_FPS)
-            reader = _StreamReader(stream_address(self._frame_urls[screen_id], fps), asyncio.get_running_loop())
+            wanted = self._fps.get(screen_id, DEFAULT_FPS), self._widths.get(screen_id, FRAME_WIDTH)
+            reader = _StreamReader(stream_address(self._frame_urls[screen_id], *wanted), asyncio.get_running_loop())
             try:
-                # One stream per rate: the owner's connection got faster or slower, so it is opened again.
-                while self._watched(screen_id) and self._fps.get(screen_id) == fps and reader.alive:
+                # One stream per rate and size: when either changes, it is opened again.
+                while (self._watched(screen_id) and reader.alive
+                       and (self._fps.get(screen_id), self._widths.get(screen_id)) == wanted):
                     frame = await reader.next(timeout=0.5)
                     if frame is None or (frame == last and time.monotonic() - sent_at < REFRESH_STATIC_SECONDS):
                         continue
@@ -170,11 +183,12 @@ class ScreenRelay:
         self._pumps.pop(screen_id, None)
 
 
-def stream_address(frame_url: str, fps: float) -> str:
-    """The same viewer's MJPEG stream (same token), smaller and at the owner's rate."""
+def stream_address(frame_url: str, fps: float, width: int = FRAME_WIDTH) -> str:
+    """The same viewer's MJPEG stream (same token), at the owner's size and rate."""
     base, _, query = frame_url.partition("?")
     stream = base.rsplit("/", 1)[0] + "/stream.mjpeg"
-    params = "&".join(part for part in (query, f"w={FRAME_WIDTH}", f"q={FRAME_QUALITY}", f"fps={round(fps)}") if part)
+    quality = SHARP_QUALITY if width > FRAME_WIDTH else FRAME_QUALITY
+    params = "&".join(part for part in (query, f"w={width}", f"q={quality}", f"fps={round(fps)}") if part)
     return f"{stream}?{params}"
 
 

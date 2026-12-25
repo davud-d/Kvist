@@ -16,6 +16,7 @@ What the person's agent does on its screen is as private as their files. The rul
   same Origin): each one as soon as it arrives, at 60, 30 or 15 frames a second, whichever the
   owner's connection carries (``Pace``). The page acknowledges each picture it drew; pictures it
   could not take in time are what slows the rate down. Polling ``frame.jpg`` stays for older pages.
+* A live page also says how wide it draws the picture (``width:<px>``), so a large window gets a sharper one.
 * While Kvist has handed its browser to the person (``control: "person"``, to sign in to their own
   account), the owner's pointer and keys go the same way back: ``POST .../input`` and ``.../done``
   answer the owner alone, only while control is theirs, and are relayed, never stored or logged.
@@ -40,12 +41,18 @@ from .auth import ban_active, current_user, session_value, user_from_cookie
 from .db import get_db, session_scope
 from .errors import ApiError
 from .models import Task, User
-from .validation import RowId
+from .validation import SERVICES, RowId
 
 router = APIRouter()
 
 SCREEN_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 STATES = frozenset({"starting", "running", "paused", "unavailable", "closed"})
+# What a window Kvist shows the person is for, and the site's host name shown above the picture.
+PURPOSES = ("sign_in", "pay")
+HOST_NAME = re.compile(r"[a-z0-9.-]{1,100}")
+# Where the page takes words, so that a phone opens the right keyboard at the touch.
+FIELD_KINDS = ("text", "tel", "email", "number", "password", "search", "code")
+MAX_FIELDS = 40
 MAX_FRAME_BYTES = 1024 * 1024
 # One owner watching two screens of two tasks is the normal worst case; a bigger set is evicted oldest first.
 MAX_FRAMES = 64
@@ -62,6 +69,12 @@ POLL_FPS = 2
 POLL_CONTROL_FPS = 7
 TIERS = (15, 30, 60)
 START_FPS = 30
+# How wide the machine is asked to make its pictures: in steps, so a window being resized does not reopen the stream
+# at every pixel.
+DEFAULT_WIDTH = 960
+MIN_WIDTH, MAX_WIDTH = 640, 1600
+WIDTH_STEP = 160
+WIDTH_TEXT = re.compile(r"width:([0-9]{1,5})")
 # Pictures sent and not yet drawn may stand for at most this much time: beyond it the link is behind.
 MAX_LAG_SECONDS = 0.25
 
@@ -147,7 +160,41 @@ def public_view(task_id: int, event: dict) -> dict | None:
         "stream_url": "",
         "frame_url": frame_path(task_id, screen_id) if state != "closed" else "",
         "control": "person" if state != "closed" and event.get("control") == "person" else "agent",
+        "purpose": _one_of(event.get("purpose"), PURPOSES, ""),
+        "service": _one_of(event.get("service"), SERVICES, ""),
+        "address": _host_name(event.get("address")),
+        "fields": _fields(event.get("fields")),
     }
+
+
+def _one_of(value: object, allowed: tuple[str, ...], otherwise: str) -> str:
+    return value if isinstance(value, str) and value in allowed else otherwise
+
+
+def _host_name(value: object) -> str:
+    return value if isinstance(value, str) and HOST_NAME.fullmatch(value) else ""
+
+
+def _fields(raw: object) -> list[dict]:
+    if not isinstance(raw, list):
+        return []
+    return [field for field in map(_field, raw[:MAX_FIELDS]) if field is not None]
+
+
+def _field(item: object) -> dict | None:
+    """One input of the page as fractions of the picture, cut to the part that is on it; None when it is nonsense."""
+    if not isinstance(item, dict):
+        return None
+    box = [item.get(name) for name in ("x", "y", "w", "h")]
+    # The range also refuses NaN, infinity and numbers too big to add up.
+    if not all(isinstance(value, int | float) and not isinstance(value, bool) and -1 <= value <= 2 for value in box):
+        return None
+    x, y, width, height = box
+    left, top, right, bottom = max(x, 0), max(y, 0), min(x + width, 1), min(y + height, 1)
+    if right <= left or bottom <= top:
+        return None
+    return {"x": round(left, 4), "y": round(top, 4), "w": round(right - left, 4), "h": round(bottom - top, 4),
+            "kind": _one_of(item.get("kind"), FIELD_KINDS, "text")}
 
 
 class ScreenStore:
@@ -162,6 +209,8 @@ class ScreenStore:
         self._arrived: dict[tuple[int, str], asyncio.Event] = {}
         # Rate each live page asked for, by connection; the machine is asked for the highest.
         self._live: dict[tuple[int, str], dict[int, int]] = {}
+        # And the width each one draws at, for those that said.
+        self._widths: dict[tuple[int, str], dict[int, int]] = {}
 
     def apply(self, task_id: int, event: dict) -> dict | None:
         """Take a ``screen`` event; returns what may be shown (None: not a usable event)."""
@@ -218,8 +267,19 @@ class ScreenStore:
         pages = self._live.setdefault((task_id, screen_id), {})
         if fps is None:
             pages.pop(connection, None)
+            self._widths.get((task_id, screen_id), {}).pop(connection, None)
         else:
             pages[connection] = fps
+
+    def set_width(self, task_id: int, screen_id: str, connection: int, width: int) -> None:
+        stepped = math.ceil(min(max(width, MIN_WIDTH), MAX_WIDTH) / WIDTH_STEP) * WIDTH_STEP
+        self._widths.setdefault((task_id, screen_id), {})[connection] = stepped
+
+    def wanted_width(self, task_id: int, screen_id: str) -> int:
+        """The widest any live page draws; a page that never said draws the usual width."""
+        said = self._widths.get((task_id, screen_id), {})
+        pages = self._live.get((task_id, screen_id), {})
+        return max((said.get(connection, DEFAULT_WIDTH) for connection in pages), default=DEFAULT_WIDTH)
 
     def wanted_fps(self, task_id: int, screen_id: str) -> int:
         live = self._live.get((task_id, screen_id))
@@ -243,9 +303,12 @@ class ScreenStore:
         self._renewed[key] = now
         return True
 
+    def task_ids(self) -> set[int]:
+        return set(self._views)
+
     def forget_task(self, task_id: int) -> None:
         self._views.pop(task_id, None)
-        for mapping in (self._seq, self._live):
+        for mapping in (self._seq, self._live, self._widths):
             for key in [key for key in mapping if key[0] == task_id]:
                 del mapping[key]
         for key in [key for key in self._frames if key[0] == task_id]:
@@ -367,14 +430,16 @@ async def post_done(
     return await _relay_control(request, task_id, screen_id, user, db, {"type": "screen_done", "body": {}})
 
 
-async def _watch(app, machine_id: int, task_id: int, screen_id: str) -> None:
-    """Tells the machine someone looks, and at which rate."""
+async def _watch(app, machine_id: int, task_id: int, screen_id: str) -> int:
+    """Tells the machine someone looks, at which rate and how large; returns the width it was told."""
     fps = app.state.screens.wanted_fps(task_id, screen_id)
+    width = app.state.screens.wanted_width(task_id, screen_id)
     await app.state.gateway.send(
         machine_id,
         {"type": "screen_watch", "task_id": task_id, "screen_id": screen_id, "lease_seconds": LEASE_SECONDS,
-         "fps": fps},
+         "fps": fps, "width": width},
     )
+    return width
 
 
 def _same_origin(socket: WebSocket, public_url: str) -> bool:
@@ -423,15 +488,18 @@ async def _feed(socket: WebSocket, app, store: ScreenStore, machine_id: int, tas
         # The page leaving ends this task, and with it the feed.
         with contextlib.suppress(WebSocketDisconnect, RuntimeError):
             while True:
-                if await socket.receive_text() == "ack":
+                said = await socket.receive_text()
+                if said == "ack":
                     undrawn = max(0, undrawn - 1)
-                    drawn.set()
+                elif found := WIDTH_TEXT.fullmatch(said):
+                    store.set_width(task_id, screen_id, connection, int(found[1]))
+                drawn.set()
 
     receiver = asyncio.create_task(acknowledgements())
     try:
         store.set_live(task_id, screen_id, connection, pace.fps)
         store.renew_due(task_id, screen_id, force=True)
-        await _watch(app, machine_id, task_id, screen_id)
+        width = await _watch(app, machine_id, task_id, screen_id)
         await socket.send_json({"type": "pace", "fps": pace.fps})
         seen = sent = 0
         next_send = 0.0
@@ -452,10 +520,10 @@ async def _feed(socket: WebSocket, app, store: ScreenStore, machine_id: int, tas
             if pace.tick(now):
                 store.set_live(task_id, screen_id, connection, pace.fps)
                 store.renew_due(task_id, screen_id, force=True)
-                await _watch(app, machine_id, task_id, screen_id)
+                width = await _watch(app, machine_id, task_id, screen_id)
                 await socket.send_json({"type": "pace", "fps": pace.fps})
-            elif store.renew_due(task_id, screen_id):
-                await _watch(app, machine_id, task_id, screen_id)
+            elif store.renew_due(task_id, screen_id, force=store.wanted_width(task_id, screen_id) != width):
+                width = await _watch(app, machine_id, task_id, screen_id)
             # Ready to send but early: wake at the next slot. Otherwise a new picture or a drawn one wakes it.
             ready = sent < seen and undrawn < pace.lag_limit()
             wait = max(0.002, next_send - time.monotonic()) if ready else 0.5

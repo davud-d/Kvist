@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """WebSocket for runners. The machine dials out; it never accepts a connection.
 
-Runner → server: hello, heartbeat, event, task_reason, task_exit, export_done, upload_done.
-Server → runner: start_task, input_response, control, export, chatgpt_access, upload_chunk.
+Runner → server: hello, heartbeat, event, task_reason, task_exit, export_done, upload_done, page_answer, connections.
+Server → runner: start_task, input_response, control, export, chatgpt_access, upload_chunk, page_call,
+forget_connection.
 """
 from __future__ import annotations
 
@@ -24,11 +25,13 @@ from . import (
     ledger,
     limits,
     mail,
+    pages,
     plans,
     projects,
     regions,
     screens,
     search,
+    services,
     tasks,
     updates,
     uploads,
@@ -72,6 +75,10 @@ class Gateway:
         self.features: dict[int, frozenset[str]] = {}
         # Uploads waiting for a runner's acknowledgement: upload id -> (machine id, future).
         self.upload_waiters: dict[str, tuple[int, asyncio.Future]] = {}
+        # Order page calls waiting for their page_answer: call id -> (machine id, task id, future).
+        self.page_waiters: dict[str, tuple[int, int, asyncio.Future]] = {}
+        # Requests waiting for a site to be forgotten: future -> (machine id, service).
+        self.forget_waiters: dict[asyncio.Future, tuple[int, str]] = {}
 
     async def responsive(self, machine_id: int) -> bool:
         nonce, reply = secrets.token_hex(12), asyncio.Event()
@@ -101,6 +108,12 @@ class Gateway:
             for owner, waiter in self.upload_waiters.values():
                 if owner == machine_id and not waiter.done():
                     waiter.set_result({"ok": False, "error": "disconnected"})
+            for owner, _task_id, waiter in self.page_waiters.values():
+                if owner == machine_id and not waiter.done():
+                    waiter.set_result(None)
+            for waiter, (owner, _service) in self.forget_waiters.items():
+                if owner == machine_id and not waiter.done():
+                    waiter.set_result(False)
             return True
         return False
 
@@ -173,6 +186,8 @@ def start_message(app: FastAPI, db: Session, task: Task, chatgpt_access: dict | 
         session = f"task-{task.id}"
     else:
         session = tasks.core_session(db, task) if task.pending_text else ""
+    # A task the server made to connect a site begins with Kvist's own command (services.py).
+    connecting = not task.pending_text and task.start_envelope in services.CONNECT_STARTS
     return {
         "type": "start_task",
         "task_id": task.id,
@@ -181,8 +196,8 @@ def start_message(app: FastAPI, db: Session, task: Task, chatgpt_access: dict | 
         "folder": project.folder if project is not None else "",
         "session": session,
         "follow_up": bool(task.pending_text),
-        # The pending text is a slash command for Kvist, not a message (tasks.post_command).
-        "command": bool(task.pending_text) and task.pending_command,
+        # A slash command for Kvist, not a message: one the person ran (tasks.post_command), or the sign-in above.
+        "command": connecting or (bool(task.pending_text) and task.pending_command),
         # Kvist starts without what the cloud runs itself or the plan does not include (commands.py).
         "commands_off": commands.commands_off(plan.id),
         "repo_url": task.repo_url,
@@ -366,6 +381,11 @@ async def _hello(app: FastAPI, machine_id: int, message: dict) -> None:
                 tasks.apply_exit(task, "machine_restarted")
                 tasks.start_what_followed_the_stop(db, task)
                 app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
+        # Nor are its windows and order pages there any more.
+        shown = app.state.screens.task_ids() | app.state.pages.task_ids()
+        for task_id in db.scalars(select(Task.id).where(Task.machine_id == machine_id, Task.id.in_(shown - known))):
+            app.state.screens.forget_task(task_id)
+            app.state.pages.forget_task(task_id)
         # A runner that no longer has a task ended its process, queued turns and all.
         app.state.queued_turns -= set(db.scalars(select(Task.id).where(
             Task.machine_id == machine_id, Task.id.not_in(known))))
@@ -373,6 +393,8 @@ async def _hello(app: FastAPI, machine_id: int, message: dict) -> None:
         if machine is not None:
             # Slots the server freed while this runner was away (a release that counts them differently, say).
             limits.promote(db, machine.user_id)
+    if "connections" in message:  # an older runner says nothing: what was known stays
+        services.on_connections(app, machine_id, message["connections"])
     await updates.on_hello(app, machine_id, message)
     await dispatch(app, machine_id, known)
     # After dispatch, which would send a second start for what this one starts.
@@ -526,6 +548,9 @@ def _exit(app: FastAPI, machine_id: int, message: dict) -> int | None:
         if task is None:
             return None
         app.state.queued_turns.discard(task.id)
+        # The process is gone, and with it every window and order page it showed.
+        app.state.screens.forget_task(task.id)
+        app.state.pages.forget_task(task.id)
         cancelled = task.status_reason == "cancelled"
         if not cancelled and _was_the_run_before(task, message):
             if task.resume_requested and "said_hello" not in message:
@@ -557,8 +582,6 @@ def _exit(app: FastAPI, machine_id: int, message: dict) -> int | None:
         tasks.apply_exit(task, reason)
         if tasks.start_what_followed_the_stop(db, task):
             spawn(app, dispatch(app, machine_id))
-        if task.status in TaskStatus.FINISHED:
-            app.state.screens.forget_task(task.id)
         if task.status != before:
             app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
         # A payment that landed while the pause was on its way found nothing paused to resume: do it now. Only then:
@@ -601,6 +624,10 @@ async def handle(app: FastAPI, machine_id: int, message: dict) -> None:
         exports.on_export_done(app, machine_id, message)
     elif kind == "upload_done":
         uploads.on_upload_done(app, machine_id, message)
+    elif kind == "page_answer":
+        pages.on_page_answer(app, machine_id, message)
+    elif kind == "connections":
+        services.on_connections(app, machine_id, message.get("connections"))
     elif kind == "update_ready":
         await updates.on_ready(app, machine_id, message)
     elif kind == "update_failed":

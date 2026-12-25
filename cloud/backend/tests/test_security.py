@@ -141,6 +141,7 @@ FIELDS = [
     ("PATCH", "/api/tasks/1", {"title": "safe"}, "title"),
     *[("POST", "/api/tasks", {"goal": "safe"}, k) for k in ("goal", "repo_url", "project_id", "files")],
     *[("POST", "/api/tasks/1/messages", {"text": "safe"}, k) for k in ("text", "files")],
+    ("POST", "/api/services/eda/connect", {"language": "ru"}, "language"),
     ("POST", "/api/tasks/1/estimate", {}, "bucket"),
     *[("POST", "/api/funnel/step", {"step": "starter_used", "detail": "accounting.2"}, k) for k in ("step", "detail")],
     ("POST", "/api/tasks/1/export", {"paths": ["notes.txt"]}, "slides"),
@@ -270,6 +271,7 @@ def test_body_field_matrix_covers_every_api_input(app_factory):
     schema = app_factory().openapi()
     for path, operations in schema["paths"].items():
         normalized = path.replace("{task_id}", "1").replace("{dispute_id}", "1").replace("{user_id}", "1")
+        normalized = normalized.replace("{service}", "eda")
         for method, operation in operations.items():
             body = operation.get("requestBody", {}).get("content", {}).get("application/json")
             if body is None:

@@ -72,6 +72,9 @@ def test_the_workspace_page_is_served_and_may_show_pictures_it_fetched(client_fa
     policy = page.headers["content-security-policy"]
     assert "img-src 'self' data: blob: https://avatars.githubusercontent.com" in policy
     assert "script-src 'self';" in policy and "paddle" not in policy
+    # Framed beside the chat: the HTML example and the order page, nothing else; the pictures are the frame's own.
+    assert "frame-src http://127.0.0.1:8740/html-preview http://127.0.0.1:8740/order/;" in policy
+    assert "yandex" not in policy
 
 
 def test_the_old_new_task_page_leads_to_the_workspace(client_factory, dist):
@@ -145,3 +148,29 @@ def test_the_landing_page_names_the_prices_this_server_charges(client_factory, d
     charged = {**PLATEGA, "PLATEGA_PRICE_START": "1490", "PLATEGA_PRICE_MAX": "9900.50"}
     page = client_factory(FRONTEND_DIST=str(dist), **charged).get("/", headers={"Accept-Language": "ru"}).text
     assert "1\u00a0490 9\u00a0900,50" in page
+
+
+SHOP_PICTURES = ("https://eda.yandex.ru", "https://eda.yandex.kz", "https://eda.yandex.by", "https://eda.yandex.uz",
+                 "https://eda.yandex.kg", "https://eats.yandex.com", "https://avatars.mds.yandex.net")
+
+
+def test_the_order_page_is_served_with_a_policy_of_its_own(client_factory, dist):
+    (dist / "order").mkdir()
+    (dist / "order" / "index.html").write_text("<!doctype html><title>order</title>")
+    (dist / "order" / "app.js").write_text("export {};")
+    client = client_factory(FRONTEND_DIST=str(dist))
+    page = client.get("/order/?at=/api/tasks/1/pages/food/")
+    assert "<title>order</title>" in page.text and page.headers["cache-control"] == "no-cache"
+    assert page.headers["content-security-policy"] == (
+        "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; "
+        f"img-src {' '.join(SHOP_PICTURES)}; frame-ancestors 'self' vscode-webview: vscode-file: file:; "
+        "base-uri 'none'; form-action 'none'")
+    script = client.get("/order/app.js")
+    assert script.status_code == 200 and "default-src 'none'" in script.headers["content-security-policy"]
+    # The shop's pictures are for that page alone.
+    assert "yandex" not in client.get("/").headers["content-security-policy"]
+
+
+def test_without_a_built_order_page_there_is_none(client_factory, dist):
+    client = client_factory(FRONTEND_DIST=str(dist))
+    assert client.get("/order/").status_code == 404

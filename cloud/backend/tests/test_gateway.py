@@ -72,6 +72,21 @@ def beat(ws, engine, clock: Clock, at: float, running: list[int]) -> None:
     eventually(lambda: read(engine, Machine, 1).last_beat_second == int(at))
 
 
+@pytest.mark.parametrize("envelope, command", [
+    ("/food ru", True), ("/food en", True), ("/wildberries ru", True), ("/wildberries en", True),
+    ("/food", False), ("/food de", False), ("/food ru please", False), ("/full-reset", False),
+])
+def test_only_the_servers_own_connect_start_is_a_command(client_factory, engine, envelope, command):
+    task_id = seed(engine, goal="Connect")
+    with session_scope(make_session_factory(engine)) as db:
+        db.get(Task, task_id).start_envelope = envelope
+    client = client_factory()
+    with connect(client) as ws:
+        ws.send_json({"type": "hello", "tasks": []})
+        start = ws.receive_json()
+    assert (start["goal"], start["command"]) == (envelope, command)
+
+
 def test_unknown_machine_is_refused(client_factory, engine):
     seed(engine)
     client = client_factory()

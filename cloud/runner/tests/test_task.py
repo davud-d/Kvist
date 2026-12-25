@@ -400,3 +400,12 @@ async def test_migration_probe_does_not_start_or_stop_a_task(tmp_path):
     await runner.handle({"type": "migration_ping", "nonce": "round-trip"})
     assert list(runner._outbox) == [{"type": "migration_pong", "nonce": "round-trip"}]
     assert not runner.tasks
+
+
+def test_a_command_is_known_in_the_words_for_the_person_too():
+    from kvist_runner.task import _runs_a_command
+
+    assert _runs_a_command({"type": "step", "tool": {"kind": "terminal", "target": "sleep 9"}})
+    assert _runs_a_command({"type": "step", "action_type": "run_shell"})
+    assert not _runs_a_command({"type": "step", "tool": {"kind": "read", "name": {"en": "Read"}}})
+    assert not _runs_a_command({"type": "step", "user_message": "words only"})

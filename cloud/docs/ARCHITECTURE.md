@@ -214,7 +214,7 @@ the machine, behind a secret token. What the agent does there is as private as i
    starts afresh at 30 when seen again. While the page is connected the server renews a 10 s lease
    on the machine (`screen_watch`) carrying the highest rate any live page of that screen asked for.
    The runner reads its loopback viewer's own MJPEG stream at that rate, 960 px wide at JPEG quality
-   65, so only changed frames are made at all, and sends the newest as `screen_frame` over the
+   65 (up to 1600 px at 72 when a page says it draws the picture larger: `width:<px>`), so only changed frames are made at all, and sends the newest as `screen_frame` over the
    machine's one authenticated socket. At most one picture per screen waits in its queue, so a slow
    link shows the newest picture rather than a backlog. Measured on a 1280x800 screen that changes
    every frame: 58.9, 30.0 and 15.1 frames a second, about 75 KB each (36 Mbit/s at 60). An older
@@ -242,6 +242,30 @@ the machine, behind a secret token. What the agent does there is as private as i
 Tests: `backend/tests/test_screens.py` (isolation between accounts, admin, signed-out, stream,
 storage, limits, owner's input, live pace) and `runner/tests/test_screens.py` (address stripped, loopback-only fetch, lease,
 input only while the browser is the owner's).
+
+### Signing in to a site, the order page and connections
+
+Kvist orders food (Yandex Eda, `eda`) and shops (Wildberries, `wb`) for the person. They sign in and pay themselves, in a
+phone-shaped browser window on their own machine (`kernel/food/cloud_window.py`).
+
+* **The window is a screen** of the kind above with `control: "person"`: the same route, the same owner check, the same
+  `input` and `done`. The event also says what it is for, whose page is on it and where that page takes words, so a phone opens the
+  right keyboard at the touch; the server whitelists all of it. What the person types passes through the server to the machine and
+  is neither stored nor logged.
+* **The order page** (`backend/kvist_cloud/pages.py`, `runner/kvist_runner/pages.py`) is served by the core on loopback. Its address and
+  secret stay on the machine. The browser loads the page's files from the cloud (`/order/`, copied from `kernel/food/page_files` by the
+  frontend's build), because HTML and script of a customer's machine must never run on our origin; only JSON crosses, asked for with
+  `page_call` and answered with `page_answer`, owner only, and the state is rebuilt from a whitelist (`clean_state`).
+* **What is connected** is what the machine says: the core notes it in `plugins/data/connected.json`, the runner reports it in `hello`
+  and `connections`, the server keeps `machines.connections` for the settings page. The sign-ins themselves never leave the machine.
+  `POST /api/services/{service}/connect` starts a task that runs the core's own `/food` or `/wildberries`: no model takes part, and
+  waiting for the person costs no hours. `DELETE /api/services/{service}` has the runner delete the sign-in, waking a sleeping
+  machine; it needs no hours left. A browser still open in a running task would write its files back, so they are deleted
+  again when that task ends.
+* Ozon is not connected: it turns away addresses of data centres, and Kvist does not disguise itself.
+
+Tests: `backend/tests/test_pages.py`, `test_services.py`, `runner/tests/test_pages.py`, `test_connections.py`,
+`kernel/tests/test_cloud_window.py`, and "Connect answers at once", "an order is paid" in `mobile/tests/browser/impatient.mjs`.
 
 ## Hours ledger rules
 

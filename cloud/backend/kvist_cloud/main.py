@@ -39,11 +39,13 @@ from . import (
     machines,
     mail,
     notifications,
+    pages,
     projects,
     questions,
     review,
     screens,
     search,
+    services,
     tasks,
     updates,
     uploads,
@@ -56,6 +58,7 @@ from .db import make_engine, make_session_factory, session_scope, upgrade
 from .errors import ApiError, api_error_handler, unhandled_error_handler, validation_error_handler
 from .events import EventHub
 from .gateway import Gateway
+from .pages import PageStore
 from .providers import MachineProvider, RemoteProvider, make_provider
 from .providers.fleet import Fleet
 from .providers.rebalance import Rebalancer
@@ -129,6 +132,7 @@ def create_app(
     app.state.hub = EventHub()
     app.state.updates = updates.UpdateState()
     app.state.screens = ScreenStore()
+    app.state.pages = PageStore()
     # Finished tasks whose Kvist went on to the next queued message (gateway._follow_queued_turn).
     app.state.queued_turns = set()
     # The ledger's clock; tests move it by hand.
@@ -171,6 +175,8 @@ def create_app(
     app.include_router(questions.router)
     app.include_router(commands.router)
     app.include_router(screens.router)
+    app.include_router(pages.router)
+    app.include_router(services.router)
     app.include_router(billing.router)
     app.include_router(wallet.router)
     app.include_router(finik.router)

@@ -164,7 +164,8 @@ async def provision(app: FastAPI, spec: MachineSpec) -> None:
     await wake(app, spec.machine_id)
 
 
-async def wake(app: FastAPI, machine_id: int) -> None:
+async def wake(app: FastAPI, machine_id: int, *, for_work: bool = True) -> None:
+    """``for_work=False``: for a moment and not for the person's tasks, so it takes no hours to have (services.py)."""
     with session_scope(app.state.session_factory) as db:
         machine = db.get(Machine, machine_id)
         if machine is None or machine.status in (MachineStatus.CREATING, MachineStatus.DELETED):
@@ -175,7 +176,7 @@ async def wake(app: FastAPI, machine_id: int) -> None:
             machine.status = MachineStatus.AWAKE
             machine.last_active_at = utcnow()
             return
-        if not app.state.settings.dev_billing and not ledger.has_hours(db, machine.user_id):
+        if for_work and not app.state.settings.dev_billing and not ledger.has_hours(db, machine.user_id):
             return
         ref, provider = machine.provider_ref, provider_of(app, machine.provider)
         machine.status = MachineStatus.WAKING

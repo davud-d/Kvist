@@ -137,7 +137,7 @@ def _erase_work(app: FastAPI, db: Session, user_id: int) -> None:
     db.execute(update(Dispute).where(Dispute.user_id == user_id).values(message="", resolution=""))
     db.execute(update(FunnelEvent).where(FunnelEvent.user_id == user_id).values(user_id=None))
     db.execute(update(Machine).where(Machine.user_id == user_id)
-               .values(status=MachineStatus.DELETED, connected=False, provider_ref=""))
+               .values(status=MachineStatus.DELETED, connected=False, provider_ref="", connections=[]))
     db.execute(update(Subscription).where(Subscription.user_id == user_id,
                                           Subscription.status != SubscriptionStatus.CANCELLED)
                .values(status=SubscriptionStatus.CANCELLED, cancel_at_period_end=False))

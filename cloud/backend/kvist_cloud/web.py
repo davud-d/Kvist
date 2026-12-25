@@ -23,6 +23,7 @@ from .db import session_scope, utcnow
 from .errors import ApiError
 from .funnel import record_pricing_view
 from .models import Task, User
+from .pages import PICTURE_HOSTS
 
 router = APIRouter()
 LEGAL_DIR = Path(__file__).resolve().parents[2] / "legal"
@@ -56,11 +57,20 @@ def is_phone_app(path: str) -> bool:
 IDE_FRAME_ANCESTORS = "'self' vscode-webview: vscode-file: file:"
 
 
+def order_csp() -> str:
+    """Kvist's order page (kernel/food/page_files), shown in a frame beside the chat: only its own files and our API,
+    and the shop's pictures. Every ancestor of a frame is checked, and the phone page may itself sit in an IDE panel."""
+    pictures = " ".join(f"https://{host}" for host in PICTURE_HOSTS)
+    return (f"default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; "
+            f"img-src {pictures}; frame-ancestors {IDE_FRAME_ANCESTORS}; base-uri 'none'; form-action 'none'")
+
+
 def csp(public_url: str, google_pay: bool = False, ide_frame: bool = False, preview: bool = False) -> str:
+    """``preview``: a page where one works with Kvist, which frames HTML examples and order pages."""
     socket = public_url.replace("https://", "wss://").replace("http://", "ws://")
     frames = [GOOGLE_PAY_SCRIPT] if google_pay else []
     if preview:
-        frames.append(f"{public_url}/html-preview")
+        frames += [f"{public_url}/html-preview", f"{public_url}/order/"]
     return "; ".join(
         [
             "default-src 'self'",
@@ -122,6 +132,10 @@ def install(app: FastAPI) -> None:
         app.add_api_route("/pixel", old_workspace_address, methods=["GET"], include_in_schema=False)
         app.add_api_route("/pixel/{rest:path}", old_workspace_address, methods=["GET"], include_in_schema=False)
         app.mount("/workspace", StaticFiles(directory=workspace, html=True), name="workspace")
+    # The order page of a food order; its data comes from the person's machine (pages.py).
+    order = dist / "order"
+    if order.is_dir():
+        app.mount("/order", StaticFiles(directory=order, html=True), name="order")
     # The phone app: one page at every address of a session or a project, the files beside it.
     mobile = dist / "mobile"
     if mobile.is_dir():
@@ -158,7 +172,8 @@ def install(app: FastAPI) -> None:
         phone_app = is_phone_app(request.url.path)
         google_pay = settings.wallet is not None and phone_app
         preview = phone_app or request.url.path.startswith("/workspace/")
-        policy = csp(settings.public_url, google_pay, ide_frame=phone_app, preview=preview)
+        ordering = request.url.path == "/order" or request.url.path.startswith("/order/")
+        policy = order_csp() if ordering else csp(settings.public_url, google_pay, ide_frame=phone_app, preview=preview)
         response.headers.setdefault("Content-Security-Policy", policy)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")

@@ -267,7 +267,7 @@ def test_a_live_page_gets_each_picture_pushed_and_the_machine_is_asked_for_its_r
         with client.websocket_connect(live_url, headers=browser_headers(client)) as page:
             assert page.receive_json() == {"type": "pace", "fps": 30}
             watch = next(m for m in iter(machine.receive_json, None) if m["type"] == "screen_watch")
-            assert watch["fps"] == 30 and watch["screen_id"] == "desktop"
+            assert watch["fps"] == 30 and watch["screen_id"] == "desktop" and watch["width"] == 960
             machine.send_json(frame_message(task_id))
             assert page.receive_bytes() == JPEG
             page.send_text("ack")
@@ -282,3 +282,94 @@ def test_a_live_page_gets_each_picture_pushed_and_the_machine_is_asked_for_its_r
         ) as page:
             page.receive_bytes()
         assert refused.value.code == 4401
+
+
+WINDOW = {**RAW_SCREEN, "screen_id": "window-eda", "skill": "window", "control": "person", "purpose": "sign_in",
+          "service": "eda", "address": "passport.yandex.kg"}
+
+
+def test_a_window_says_what_it_is_for_and_where_it_takes_words():
+    fields = [
+        {"x": 0.081234, "y": 0.42, "w": 0.84, "h": 0.08, "kind": "tel", "value": TOKEN},
+        {"x": -0.1, "y": 0.95, "w": 1.3, "h": 0.2, "kind": "<b>"},  # partly off the picture: cut to it
+    ]
+    view = screens.public_view(3, {**WINDOW, "fields": fields})
+    assert (view["purpose"], view["service"], view["address"]) == ("sign_in", "eda", "passport.yandex.kg")
+    assert view["fields"] == [{"x": 0.0812, "y": 0.42, "w": 0.84, "h": 0.08, "kind": "tel"},
+                              {"x": 0, "y": 0.95, "w": 1, "h": 0.05, "kind": "text"}]
+    assert TOKEN not in json.dumps(view)
+
+
+def test_an_older_core_gives_the_new_fields_empty():
+    view = screens.public_view(3, RAW_SCREEN)
+    assert (view["purpose"], view["service"], view["address"], view["fields"]) == ("", "", "", [])
+
+
+@pytest.mark.parametrize("name, value", [
+    ("purpose", "steal"), ("purpose", ["pay"]), ("service", "gmail"), ("service", {}),
+    ("address", "evil.example/path"), ("address", f"127.0.0.1:41999/?t={TOKEN}"), ("address", "a" * 101),
+    ("address", "host\n"), ("address", "Passport.Yandex.ru<script>"), ("address", 7),
+])
+def test_what_is_not_one_of_the_known_values_is_dropped(name, value):
+    assert screens.public_view(3, {**WINDOW, name: value})[name] == ""
+
+
+@pytest.mark.parametrize("field", [
+    "text", None, [], {}, {"x": 0.1, "y": 0.1, "w": 0.1}, {"x": "0", "y": 0, "w": 1, "h": 1},
+    {"x": True, "y": 0, "w": 1, "h": 1}, {"x": float("nan"), "y": 0, "w": 1, "h": 1},
+    {"x": float("inf"), "y": 0, "w": 1, "h": 1}, {"x": 10**400, "y": 0, "w": 1, "h": 1},
+    {"x": 1.5, "y": 0, "w": 0.2, "h": 0.2}, {"x": 0, "y": 0, "w": 0, "h": 0.2},
+    {"x": 0, "y": 0, "w": -0.5, "h": 0.2},
+])
+def test_a_field_that_makes_no_sense_is_dropped(field):
+    assert screens.public_view(3, {**WINDOW, "fields": [field]})["fields"] == []
+
+
+def test_the_fields_are_bounded():
+    one = {"x": 0.1, "y": 0.1, "w": 0.1, "h": 0.1, "kind": "text"}
+    assert len(screens.public_view(3, {**WINDOW, "fields": [one] * 1000})["fields"]) == screens.MAX_FIELDS
+    assert screens.public_view(3, {**WINDOW, "fields": "none"})["fields"] == []
+
+
+def test_the_width_is_stepped_and_the_widest_page_wins():
+    store = screens.ScreenStore()
+    assert store.wanted_width(1, "desktop") == 960
+    store.set_live(1, "desktop", 1, 30)
+    for asked, told in ((1, 640), (700, 800), (961, 1120), (1600, 1600), (99999, 1600)):
+        store.set_width(1, "desktop", 1, asked)
+        assert store.wanted_width(1, "desktop") == told, asked
+    store.set_width(1, "desktop", 1, 640)
+    assert store.wanted_width(1, "desktop") == 640
+    # A page that never says draws the usual width.
+    store.set_live(1, "desktop", 2, 30)
+    assert store.wanted_width(1, "desktop") == 960
+    store.set_width(1, "desktop", 2, 1280)
+    assert store.wanted_width(1, "desktop") == 1280
+    store.set_live(1, "desktop", 2, None)
+    assert store.wanted_width(1, "desktop") == 640
+    store.set_live(1, "desktop", 1, None)
+    assert store.wanted_width(1, "desktop") == 960
+    store.forget_task(1)
+    assert store._widths == {}
+
+
+def test_a_page_that_draws_larger_gets_the_machine_told_at_once(client_factory, engine, fake_provider):
+    client = signed_in(client_factory, engine)
+    task_id = client.post("/api/tasks", json={"goal": "go"}).json()["id"]
+    with runner(client, fake_provider) as machine:
+        relay(machine, task_id, RAW_SCREEN)
+        eventually(lambda: client.get(f"/api/tasks/{task_id}/screens").json())
+        url = f"/api/tasks/{task_id}/screens/desktop/live"
+        with client.websocket_connect(url, headers=browser_headers(client)) as page:
+            page.receive_json()
+
+            def watched() -> int:
+                return next(m for m in iter(machine.receive_json, None) if m["type"] == "screen_watch")["width"]
+
+            assert watched() == 960
+            for junk in ("width:", "width:abc", "width:-5", "width:" + "9" * 9, "width:²", "height:1000"):
+                page.send_text(junk)
+            page.send_text("width:1500")
+            assert watched() == 1600
+            page.send_text("width:400")
+            assert watched() == 640

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from . import release
 from .config import RunnerConfig
 from .guard import provider_trouble, scrub, with_machine_limits
+from .pages import PageRelay
 from .screens import ScreenRelay
 from .slides import recent_decks
 from .workspace import WorkspaceError, prepare
@@ -62,6 +63,12 @@ class Limits:
             provider_outage_seconds=float(raw.get("provider_outage_seconds", 300.0)),
             allow_local_repos=bool(raw.get("allow_local_repos", False)),
         )
+
+
+def _runs_a_command(step: dict) -> bool:
+    """Kvist names a call for the person (docs/TOOL_VIEW.md); one from before that names its action."""
+    tool = step.get("tool")
+    return tool.get("kind") == "terminal" if isinstance(tool, dict) else step.get("action_type") == "run_shell"
 
 
 class TaskProcess:
@@ -108,6 +115,7 @@ class TaskProcess:
         self.background_deadline: float | None = None
         self._stdin_closed = False
         self.screens = ScreenRelay(task_id, send_frame)
+        self.pages = PageRelay(task_id)
         # A task is a conversation: a run after the first starts by switching back into the session the
         # first run opened (`session`), and only then takes its message (`_after_switch`).
         self.session = session
@@ -159,6 +167,7 @@ class TaskProcess:
             await self._run()
         finally:
             await self.screens.stop()
+            self.pages.stop()
             # The key goes with the process.
             self._secrets.clear()
             self._model_env = None
@@ -291,6 +300,8 @@ class TaskProcess:
             return
         if event.get("type") == "screen":
             event = self.screens.sanitize(event)
+        elif event.get("type") == "order_page":
+            event = self.pages.sanitize(event)
         if event.get("type") == "turn_end":
             now = time.time_ns()
             decks = await asyncio.to_thread(recent_decks, self._workdir, self._deck_since)
@@ -351,7 +362,7 @@ class TaskProcess:
                 return
             self.stop_reason = self.stop_reason or "resume_failed"
             await self._turn_ended()
-        elif kind == "step" and event.get("action_type") == "run_shell":
+        elif kind == "step" and _runs_a_command(event):
             self.commands[str(event.get("call_id") or event.get("step"))] = now
         elif kind == "action_result":
             self.commands.pop(str(event.get("call_id") or event.get("step")), None)

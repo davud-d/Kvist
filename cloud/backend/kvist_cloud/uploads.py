@@ -290,8 +290,9 @@ def _sleeps(app: FastAPI, machine_id: int) -> bool:
                 and machine.status in (MachineStatus.ASLEEP, MachineStatus.ERROR))
 
 
-async def _machine_ready(app: FastAPI, user_id: int) -> int:
-    """The id of the person's machine once its runner is connected and knows the upload message."""
+async def machine_ready(app: FastAPI, user_id: int, feature: str, *, for_work: bool = True) -> int:
+    """The id of the person's machine once its runner is connected and can do ``feature``; woken if it sleeps, for
+    which work needs hours."""
     with session_scope(app.state.session_factory) as db:
         machine = live_machine(db, user_id)
         if machine is None:
@@ -301,7 +302,7 @@ async def _machine_ready(app: FastAPI, user_id: int) -> int:
         _require_not_suspended(machine)
         if gateway.connected(machine.id):
             machine.last_active_at = utcnow()  # not idle: the sweep must not put it to sleep under this file
-        else:
+        elif for_work:
             _require_hours(app, db, user_id)
         machine_id = machine.id
     # Its hello, not its connection: what the runner can do is known a moment after it dials in.
@@ -313,12 +314,12 @@ async def _machine_ready(app: FastAPI, user_id: int) -> int:
                     # Looked at each time: one that is only now falling asleep can be woken when it has.
                     if not woken and not gateway.connected(machine_id) and _sleeps(app, machine_id):
                         woken = True
-                        spawn(app, wake(app, machine_id))
+                        spawn(app, wake(app, machine_id, for_work=for_work))
                     await asyncio.sleep(0.2)
         except TimeoutError as error:
             raise ApiError(409, "machine_waking", "The machine is waking up, try again in a minute. "
                                                   "/ Машина просыпается, повторите через минуту.") from error
-    if FEATURE not in gateway.features.get(machine_id, ()):
+    if feature not in gateway.features.get(machine_id, ()):
         raise ApiError(409, "runner_update_needed", "The machine is being updated, try again later. "
                                                     "/ Машина обновляется, повторите позже.")
     return machine_id
@@ -449,7 +450,7 @@ async def upload_file(
         try:
             db.commit()  # no database connection is held while the machine wakes and the bytes travel
             app = request.app
-            machine_id = await _machine_ready(app, user_pk)
+            machine_id = await machine_ready(app, user_pk, FEATURE)
             meta = {"folder": folder, "incoming": prefix, "path": path, "size": len(data), "make_folder": make_folder}
             answer = await _send(app, machine_id, secrets.token_hex(8), meta, data)
             if not answer.get("ok"):

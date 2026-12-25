@@ -250,6 +250,8 @@ class Machine(Base):
     last_active_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     # The release of Kvist and the runner it reported last (updates.py); empty for what the disk image came with.
     runner_release: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    # The sites the person is signed in to on it: [{"service", "country"}], as its runner says (services.py).
+    connections: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     user: Mapped[User] = relationship(back_populates="machines")
 
