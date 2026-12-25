@@ -117,7 +117,11 @@ async function openPage(profile, server, { host = true, pay = "ok", signin = "ap
   const page = await context.newPage();
   await patient(page);
   const problems = [];
-  page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
+  page.on("pageerror", (error) => {
+    // WebKit reports a request that a reload cut off in these words, though it went to the page's own server.
+    if (error.message.includes(new URL(server.url).host) && /due to access control checks/.test(error.message)) return;
+    problems.push(`pageerror: ${error.message}`);
+  });
   page.on("console", (message) => {
     // The 401 before signing in is how the page learns it has to; anything else at error level is a bug.
     if (message.type() === "error" && !/401 \(Unauthorized\)|net::ERR_FAILED|Viewport argument key/.test(message.text())) problems.push(`console: ${message.text()}`);
