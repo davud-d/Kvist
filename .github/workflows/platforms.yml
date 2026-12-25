@@ -45,7 +45,9 @@ jobs:
               {"label": "ubuntu-22.04 (bare server)", "os": "ubuntu-22.04", "python-version": "3.11", "bubblewrap": False},
               {"label": "ubuntu-22.04 (with Bubblewrap)", "os": "ubuntu-22.04", "python-version": "3.12", "bubblewrap": True},
               {"label": "macos-latest", "os": "macos-latest", "python-version": "3.12", "bubblewrap": False},
-              {"label": "windows-latest", "os": "windows-latest", "python-version": "3.12", "bubblewrap": False},
+              # Three machines side by side: one needs 47 minutes for the default suite alone (conftest.py takes the part).
+              *({"label": f"windows-latest ({part}/3)", "os": "windows-latest", "python-version": "3.12", "bubblewrap": False,
+                 "part": f"{part}/3"} for part in (1, 2, 3)),
           ]
           print("os=" + json.dumps(systems))
           print("python=" + json.dumps([leg for leg in python_legs if leg["os"] in systems]))
@@ -55,8 +57,9 @@ jobs:
     name: Python tests on ${{ matrix.label }}
     needs: plan
     runs-on: ${{ matrix.os }}
-    # Windows takes 27 minutes for the default suite alone, and the slow tests come after it.
     timeout-minutes: 60
+    env:
+      KVIST_TEST_PART: ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
