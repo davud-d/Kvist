@@ -2,13 +2,13 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { CLASSIC_COMMAND, COMMANDS, routeOf, sessionArgs } from "../commands.js"
+import { keyedOption } from "../approval.js"
 import {
   DIALOG_ROWS,
   choiceWindow,
   counterLabel,
   filterOptions,
   initialChoice,
-  keyedOption,
   pasteChoice,
   pasteLine,
   stepChoice,

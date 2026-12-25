@@ -2,7 +2,7 @@
 // which choices exist, how keys and mouse reports map onto them. No terminal
 // access here, so all of it is testable.
 
-import type { InputRequest } from "./protocol.js"
+import type { InputOption, InputRequest } from "./protocol.js"
 
 // Declared here rather than taken from dialog.ts: that would pull the editor
 // and its string-width into the OpenCode package, which imports this file but
@@ -55,6 +55,14 @@ export function approvalOptions(request: InputRequest): ApprovalOption[] {
   if (subjectOf(request)?.kind === "overwrite" || !pattern) return [yes, no]
   return [yes, { decision: "remember", label: `Yes, and don't ask again for: ${pattern}` }, no]
 }
+
+// The option whose own key was pressed; the same key on a Russian layout counts too.
+// Here rather than in dialog.ts for the same reason as ApprovalKey.
+export function keyedOption(options: readonly InputOption[], input: string): InputOption | undefined {
+  const pressed = input.toLowerCase()
+  return options.find((option) => option.key && (pressed === option.key || pressed === CYRILLIC_KEYS[option.key]))
+}
+const CYRILLIC_KEYS: Record<string, string> = { c: "с" }
 
 export interface ApprovalModel {
   selected: number

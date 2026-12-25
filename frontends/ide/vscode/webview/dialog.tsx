@@ -1,4 +1,4 @@
-import { keyedOption } from "../../../tui/ink/dialog"
+import { keyedOption } from "../../../tui/ink/approval"
 import { useEffect, useRef, useState } from "preact/hooks"
 
 import { approvalOptions, subjectOf } from "../../../tui/ink/approval"
