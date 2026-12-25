@@ -168,7 +168,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y rpm rpm2cpio cpio makepkg fakeroot libarchive-tools zstd
+          # makepkg looks pacman up at start and dies without it; the Ubuntu package does not depend on it.
+          sudo apt-get install -y rpm rpm2cpio cpio makepkg pacman-package-manager fakeroot libarchive-tools zstd
           mkdir assets
           for folder in binaries/binary-*; do
             cp "$folder"/kvist* "assets/${folder#binaries/binary-}"
