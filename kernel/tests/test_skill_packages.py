@@ -11,7 +11,11 @@ import pytest
 from kernel.plugins.host import RunnerStartError, check_description
 from kernel.plugins.manifest import PLATFORMS, ManifestError, load_manifest, package_digest, parse_manifest
 from kernel.plugins.registry import RegistryError, SkillRegistry
+from kernel.plugins.sandbox import runner_unavailable_reason
 from kernel.tests.skill_fixtures import ECHO_TOOL, install, requires_skill_platform, write_skill
+
+# Without its sandbox a machine runs no skill with code, so none is ever "available" there.
+requires_skill_sandbox = pytest.mark.skipif(bool(runner_unavailable_reason()), reason="the skill sandbox is unavailable")
 
 
 def _registry(tmp_path):
@@ -215,6 +219,7 @@ def _count_hashing(monkeypatch) -> list[str]:
     return hashed
 
 
+@requires_skill_sandbox
 def test_an_unchanged_package_is_not_hashed_again(tmp_path, monkeypatch):
     registry = _registry(tmp_path)
     install(registry, write_skill(tmp_path / "src"))
@@ -227,6 +232,7 @@ def test_an_unchanged_package_is_not_hashed_again(tmp_path, monkeypatch):
     assert hashed == []
 
 
+@requires_skill_sandbox
 def test_a_changed_byte_with_the_same_size_and_restored_mtime_is_still_found(tmp_path):
     registry = _registry(tmp_path)
     install(registry, write_skill(tmp_path / "src"))
@@ -247,6 +253,7 @@ def test_a_changed_byte_with_the_same_size_and_restored_mtime_is_still_found(tmp
     assert "changed after installation" in entry.reason
 
 
+@requires_skill_sandbox
 def test_a_damaged_digest_cache_is_ignored(tmp_path, monkeypatch):
     registry = _registry(tmp_path)
     install(registry, write_skill(tmp_path / "src"))

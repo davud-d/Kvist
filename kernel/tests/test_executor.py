@@ -19,6 +19,7 @@ from kernel.tests.conftest import AllowAllApprovals, adopt_kvist, make_command, 
 from kernel.sandbox import executor as executor_module
 from kernel.sandbox import terminal as terminal_module
 from kernel.sandbox.executor import UNTRUSTED_CONTENT_NOTICE, ExecutorError, SafeExecutor
+from kernel.sandbox.sandbox import bubblewrap_available
 from kernel.sandbox.terminal import TerminalError, TerminalResult
 
 
@@ -1607,7 +1608,10 @@ def test_overwrite_gate_shows_the_whole_diff_and_marks_a_cut(tmp_path, monkeypat
     assert bodies[1].endswith("\n\\ patch truncated")
 
 
-@pytest.mark.parametrize("mode", ["workspace", "bubblewrap"])
+@pytest.mark.parametrize("mode", [
+    "workspace",
+    pytest.param("bubblewrap", marks=pytest.mark.skipif(not bubblewrap_available(), reason="bubblewrap not installed")),
+])
 def test_a_delegated_command_runs_the_way_run_shell_runs_it(tmp_path, monkeypatch, mode):
     monkeypatch.setenv("AGENT_SANDBOX_MODE", mode)
     monkeypatch.setenv("AGENT_SANDBOX_NET", "allow")
