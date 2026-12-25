@@ -592,7 +592,7 @@ session by its id (the file name without `.json`).
 
 An ordinary request is close to 40,000 tokens before the task itself. A small local
 model cannot follow that much, and reading it takes minutes. `KVIST_LITE=1` makes the
-whole request about 1,500 tokens:
+whole request about 1,700 tokens:
 
 ```bash
 KVIST_LITE=1 kvist
@@ -620,7 +620,7 @@ are added to the request as the work goes on.
 | `AGENT_MAX_STEPS` | Steps before Kvist asks whether to continue (default 150000) |
 | `AGENT_MAX_CONTEXT_TOKENS` | Pins the prompt budget |
 | `AGENT_NATIVE_TOOLS` | `0` forces the JSON protocol |
-| `KVIST_LITE` | `1` for small local models: a request of about 1,500 tokens and ten tools |
+| `KVIST_LITE` | `1` for small local models: a request of about 1,700 tokens and ten tools |
 | `AGENT_SANDBOX_MODE`, `AGENT_SANDBOX_NET` | Sandbox type and network policy |
 | `AGENT_VISION_MODEL` | Image-understanding model on the same provider |
 | `AGENT_VOICE_MODE` | `1` for a voice frontend: short spoken answers and a narrator while the strong model thinks |
