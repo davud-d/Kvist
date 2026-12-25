@@ -345,7 +345,29 @@ fn replace_from_temporary(mut file: File, temporary: &Path, path: &Path, content
         file.sync_all()?;
     }
     drop(file);
-    fs::rename(temporary, path)
+    replace_path(temporary, path)
+}
+
+#[cfg(not(windows))]
+fn replace_path(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::rename(source, destination)
+}
+
+/// Windows replaces no file that somebody reads right now (another window, an antivirus); a moment later it does.
+/// The same patience as `_replace_path` in `durable_json.py`.
+#[cfg(windows)]
+fn replace_path(source: &Path, destination: &Path) -> io::Result<()> {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match fs::rename(source, destination) {
+            Err(error)
+                if (error.kind() == io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+                    && std::time::Instant::now() < deadline => {}
+            result => return result,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 fn atomic_replace_bytes(path: &Path, content: &[u8], sync: bool) -> Result<()> {

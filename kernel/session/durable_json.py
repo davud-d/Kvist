@@ -17,6 +17,8 @@ from typing import Any, Callable, Iterator
 
 
 DEFAULT_MAX_BYTES = 32 * 1024 * 1024
+# On other systems a refusal is about rights, and waiting changes nothing.
+_REPLACE_PATIENCE_SECONDS = 2.0 if os.name == "nt" else 0.0
 PRIVATE_FILE_MODE = 0o600
 PRIVATE_DIRECTORY_MODE = 0o700
 
@@ -982,7 +984,16 @@ def _atomic_replace_bytes(path: Path, content: bytes, *, sync: bool = True) -> N
 
 
 def _replace_path(source: Path, destination: Path) -> None:
-    os.replace(source, destination)
+    """Windows replaces no file that somebody reads right now (another window, an antivirus); a moment later it does."""
+    deadline = time.monotonic() + _REPLACE_PATIENCE_SECONDS
+    while True:
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(0.01)
 
 
 def _backup_path(path: Path) -> Path:

@@ -60,6 +60,7 @@ from kernel.session.durable_json import (
     read_json_object,
     read_private_bytes,
     _fsync_directory,
+    _replace_path,
     update_json_object,
     validate_storage_path,
 )
@@ -205,7 +206,7 @@ def _write_blobs(workspace: Path, pending: dict[str, bytes]) -> None:
         while unclosed:
             os.close(unclosed.pop())
         for _, temp, target in staged:
-            os.replace(temp, target)
+            _replace_path(Path(temp), target)
         staged.clear()
         _fsync_directory(folder)
     except OSError as error:

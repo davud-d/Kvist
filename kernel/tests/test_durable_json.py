@@ -452,10 +452,34 @@ def test_a_read_does_not_chmod_what_is_already_private(tmp_path, monkeypatch):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
+def test_a_file_somebody_reads_for_a_moment_is_replaced_after_it(tmp_path: Path, monkeypatch) -> None:
+    refusals = iter([PermissionError(13, "in use")] * 2)
+    real = os.replace
+
+    def busy_twice(source, destination):
+        refusal = next(refusals, None)
+        if refusal is not None:
+            raise refusal
+        real(source, destination)
+
+    monkeypatch.setattr(durable_json, "_REPLACE_PATIENCE_SECONDS", 2.0)
+    monkeypatch.setattr(os, "replace", busy_twice)
+    boundary = tmp_path / "root"
+    boundary.mkdir(mode=0o700)
+
+    durable_json.write_json_object(boundary / "a.json", {"kept": True}, boundary=boundary)
+
+    assert next(refusals, None) is None
+    assert durable_json.read_json_object(boundary / "a.json", boundary=boundary) == {"kept": True}
+
+
 def test_sync_barrier_defers_appends_and_flushes_each_file_once(tmp_path: Path, monkeypatch) -> None:
     boundary = tmp_path / "root"
     boundary.mkdir(mode=0o700)
     first, second = boundary / "a.jsonl", boundary / "b.jsonl"
+    # The first append also makes the file's lock, which Windows flushes once.
+    for path in (first, second):
+        durable_json.append_private_bytes(path, b"{}\n", boundary=boundary)
     barrier = durable_json.SyncBarrier()
     flushed: list[int] = []
     real = os.fsync
