@@ -66,13 +66,13 @@ class _Agent:
         return f"done {user_goal}"
 
 
-def _serve(commands, agent=None):
+def _serve(commands, agent=None, reader=None, out=None):
     channel = FrontendChannel()
     ui = EventStreamUI(channel)
     agent = agent or _Agent()
     session = EventSession(channel, agent)
-    reader = _ScriptedReader()
-    out = _Collector()
+    reader = reader or _ScriptedReader()
+    out = out or _Collector()
     thread = threading.Thread(
         target=event_stdio.serve_session_multi,
         kwargs={
@@ -186,6 +186,32 @@ def test_command_during_a_running_turn_is_refused_without_disturbing_it():
     out.wait_for(lambda e: e["type"] == "turn_end")
     reader.push(_command("ping"))
     out.wait_for(lambda e: e["type"] == "command_result" and e["ok"] is True)
+    _finish(reader, thread)
+
+
+class _Answering(_Collector):
+    """A frontend that sends its next line the moment ``ending`` arrives, while the core is still writing it."""
+
+    def __init__(self, reader: _ScriptedReader, ending: str, line: str) -> None:
+        super().__init__()
+        self._reader, self._ending, self._line = reader, ending, line
+
+    def write(self, chunk: str) -> None:
+        super().write(chunk)
+        if self._line and json.loads(chunk)["type"] == self._ending:
+            line, self._line = self._line, ""
+            self._reader.push(line)
+            time.sleep(0.2)
+
+
+@pytest.mark.parametrize(("first", "ending"), [(_command("ping"), "command_result"), ("a goal", "turn_end")])
+def test_a_command_that_answers_the_last_event_is_run_not_refused(first, ending):
+    reader = _ScriptedReader()
+    out = _Answering(reader, ending, _command("second"))
+    commands = {name: lambda ctx: CommandResult(True, "done") for name in ("ping", "second")}
+    _agent, _reader, _out, thread = _serve(commands, reader=reader, out=out)
+    reader.push(first)
+    assert _result(out, "second")["ok"] is True
     _finish(reader, thread)
 
 

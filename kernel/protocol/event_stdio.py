@@ -370,13 +370,16 @@ class _Gate:
     The reader sets ``busy`` when it queues a goal or command and the loop
     clears it once that work (and every refusal that raced its end) is written.
     ``turn``: what occupies it is a turn of the agent, so ``run_live`` may serve
-    some commands beside it. ``left``: the frontend is gone.
+    some commands beside it. ``closing``: its last event is going out, so a
+    command that answers that event waits its turn instead of being refused.
+    ``left``: the frontend is gone.
     """
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.busy = False
         self.turn = False
+        self.closing = False
         self.left = False
         # Starts a command on the side lane; False when it is not one for a running turn.
         self.run_live: Callable[[_Command], bool] | None = None
@@ -612,7 +615,7 @@ def _queue_command(
             return
         if gate.turn and gate.run_live is not None and gate.run_live(_Command(name, args)):
             return
-        if gate.busy:
+        if gate.busy and not gate.closing:
             session.emit(
                 _rejected(
                     name,
@@ -647,11 +650,19 @@ def _live_runner(
     return run
 
 
+def _end_turn(gate: _Gate, out_stream) -> None:
+    with gate.lock:
+        gate.closing = True
+    out_stream.write(json.dumps({"type": "turn_end"}) + "\n")
+    out_stream.flush()
+
+
 def _run_command(
     session: EventSession,
     command: _Command,
     handlers: dict[str, CommandHandler],
     context: CommandContext,
+    gate: _Gate,
     out_stream,
 ) -> None:
     """Serve one command: its dialogs stream as events, then ``command_result``."""
@@ -666,6 +677,8 @@ def _run_command(
         session.submit_call(lambda: _guarded(handler, context))
         _stream_events(session, out_stream)
         result = session.result
+    with gate.lock:
+        gate.closing = True
     _write_event(
         CommandResultEvent(command.name, result.ok, result.message, result.effects),
         out_stream,
@@ -674,7 +687,7 @@ def _run_command(
         _write_manifest(out_stream, session.agent, commands=sorted(handlers))
 
 
-def _run_turn_command(session: EventSession, command: _Command, out_stream) -> None:
+def _run_turn_command(session: EventSession, command: _Command, gate: _Gate, out_stream) -> None:
     """Serve a command that is a turn (``/council``): its events, ``turn_end``, then ``command_result``.
 
     ``turn_end`` comes first because that is what ends a turn for a frontend; the ``command_result`` after it is
@@ -684,8 +697,7 @@ def _run_turn_command(session: EventSession, command: _Command, out_stream) -> N
     question = " ".join(command.args).strip()
     session.submit_call(lambda: run_turn(agent, command.name, question), turn=True)
     _stream_events(session, out_stream)
-    out_stream.write(json.dumps({"type": "turn_end"}) + "\n")
-    out_stream.flush()
+    _end_turn(gate, out_stream)
     result = session.result
     if isinstance(result, TurnResult):
         event = CommandResultEvent(command.name, result.ok, result.message, result.effects)
@@ -703,7 +715,7 @@ def _resumable_session(agent) -> str | None:
     return agent._find_resumable_session()
 
 
-def _run_resume(session: EventSession, out_stream) -> None:
+def _run_resume(session: EventSession, gate: _Gate, out_stream) -> None:
     """Continue an interrupted run as an ordinary turn (events, then turn_end).
 
     From a session end_session closed the core answers the resume itself with
@@ -715,8 +727,7 @@ def _run_resume(session: EventSession, out_stream) -> None:
         return
     session.submit_resume()
     _stream_events(session, out_stream)
-    out_stream.write(json.dumps({"type": "turn_end"}) + "\n")
-    out_stream.flush()
+    _end_turn(gate, out_stream)
 
 
 def _announce_resume(session: EventSession, out_stream) -> bool:
@@ -777,8 +788,7 @@ def _run_wake(session: EventSession, gate: _Gate, out_stream) -> None:
     out_stream.flush()
     session.submit_call(session.agent.wake, turn=True)
     _stream_events(session, out_stream)
-    out_stream.write(json.dumps({"type": "turn_end"}) + "\n")
-    out_stream.flush()
+    _end_turn(gate, out_stream)
 
 
 def _next_item(session: EventSession, goal_queue: queue.Queue, out_stream, wake: bool):
@@ -843,6 +853,8 @@ def _serve_items(
                 session.agent.wait_for_session_title()
                 _stream_events(session, out_stream)
             return
+        with gate.lock:
+            gate.closing = False
         if isinstance(item, (CommandResultEvent, PathsEvent, CompactionContextEvent, WireEvent)):
             _write_event(item, out_stream)
         elif item is _FLUSH:
@@ -851,28 +863,29 @@ def _serve_items(
             _write_event(item, out_stream)
         elif item is _RESUME:
             _take_turn(session, gate)
-            _run_resume(session, out_stream)
+            _run_resume(session, gate, out_stream)
         elif item is _WAKE:
             if not gate.left:
                 _run_wake(session, gate, out_stream)
         elif isinstance(item, _Command) and item.name in TURN_COMMANDS:
             _take_turn(session, gate)
-            _run_turn_command(session, item, out_stream)
+            _run_turn_command(session, item, gate, out_stream)
         elif isinstance(item, _Command):
-            _run_command(session, item, commands, context, out_stream)
+            _run_command(session, item, commands, context, gate, out_stream)
         else:
             _take_turn(session, gate)
             session.submit(item, routed_role=context.routed_role)
             _stream_events(session, out_stream)
             # A chat reply ends without `final`, so the stream alone cannot
             # tell a frontend the turn is over.
-            out_stream.write(json.dumps({"type": "turn_end"}) + "\n")
-            out_stream.flush()
+            _end_turn(gate, out_stream)
         # Before anything queued meanwhile: the person said yes to this, so it is the next turn.
         follow_up = take_follow_up(session.agent)
         if follow_up is not None and not gate.left:
+            with gate.lock:
+                gate.closing = False
             name, question = follow_up
-            _run_turn_command(session, _Command(name, [question]), out_stream)
+            _run_turn_command(session, _Command(name, [question]), gate, out_stream)
         _finish_live(session, gate, lane, out_stream)
         with gate.lock:
             # Refusals emitted while this item ran may have missed its
@@ -884,7 +897,7 @@ def _serve_items(
             if wake and session.agent.wake_due():
                 goal_queue.put(_WAKE)
             else:
-                gate.busy = False
+                gate.busy = gate.closing = False
 
 
 def _finish_live(session: EventSession, gate: _Gate, lane: LiveLane, out_stream) -> None:

@@ -869,7 +869,8 @@ counts as yes, anything else (`false`, no answer, EOF) does nothing.
 
 - A command runs **between turns**. While a turn (or another command) is
   running the core answers at once with `ok:false` and does not run it, except for
-  the **live** commands below.
+  the **live** commands below. A command sent on the last event of that work (`turn_end`, `command_result`) is
+  not refused: it runs next.
 - **Live commands** run during a turn too: `effort`, `models`, `mode`, `catalog`,
   `changes`, `context` (and `compact`, which is queued). The manifest marks them
   with `live: true` in `slash_commands`; an older core marks none. They are served
