@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { freePort, patient } from "./common.mjs";
+
 const pw = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const here = fileURLToPath(new URL(".", import.meta.url));
 const SERVER = join(here, "..", "server.py");
@@ -22,7 +24,7 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
 async function startServer(extra = []) {
   const data = mkdtempSync(join(tmpdir(), "kvist-mobile-"));
-  const port = 20000 + Math.floor(Math.random() * 20000);
+  const port = await freePort();
   const child = spawn(process.env.PYTHON || "python3", ["-u", SERVER, "--port", String(port), "--data", data, ...extra], { stdio: ["ignore", "pipe", "pipe"] });
   let log = "";
   child.stderr.on("data", (chunk) => (log += chunk));
@@ -113,6 +115,7 @@ async function openPage(profile, server, { host = true, pay = "ok", signin = "ap
   const context = await browser.newContext({ ...pw.devices[profile.device], locale, ...(viewport ? { viewport } : {}) });
   if (host) await context.addInitScript(bridge, { platform: platform ?? profile.platform, wallet: profile.wallet, pay, signin, store });
   const page = await context.newPage();
+  await patient(page);
   const problems = [];
   page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
   page.on("console", (message) => {
@@ -233,13 +236,18 @@ scenario("first run: sign in, terms, trial, key, project, first task", async (pa
   assert.ok([3, 4].includes(await page.locator(".starter").count())); // four with the holiday line of the New Year days
   assert.equal(await page.locator(".title-btn").isDisabled(), true, "no folders to pick from yet");
   await shot(page, "home-first");
-  // A line puts its words in the box and selects what stands in brackets, ready to be typed over.
-  await page.locator(".roles .role", { hasText: "Business" }).click();
-  await page.locator(".starter", { hasText: "Compare 5 CRMs" }).first().click();
-  const box = await page.locator(".composer-input").evaluate((el) => ({ value: el.value, picked: el.value.slice(el.selectionStart, el.selectionEnd) }));
-  assert.match(box.value, /^Compare 5 CRMs/);
-  assert.equal(box.picked, "[your country]");
-  await page.locator(".composer-input").fill("");
+  // A line puts its words in the box and selects what stands in brackets, ready to be typed over. Where the plan's banner
+  // leaves too little room for the lines (an iPhone with Safari's bars), only the question is shown (css/app.css, .starters).
+  const room = await page.locator(".home-wrap").evaluate((el) => el.clientHeight);
+  assert.equal(await page.locator(".roles").isVisible(), room > 420, `the lines at ${room} px`);
+  if (room > 420) {
+    await page.locator(".roles .role", { hasText: "Business" }).click();
+    await page.locator(".starter", { hasText: "Compare 5 CRMs" }).first().click();
+    const box = await page.locator(".composer-input").evaluate((el) => ({ value: el.value, picked: el.value.slice(el.selectionStart, el.selectionEnd) }));
+    assert.match(box.value, /^Compare 5 CRMs/);
+    assert.equal(box.picked, "[your country]");
+    await page.locator(".composer-input").fill("");
+  }
   assert.match(await page.locator(".banner").innerText(), /plan/i, "what is missing is said above the field");
   await shot(page, "home-setup");
   // This server starts no trial with the terms, so the plan is picked here; the model key is asked for next.
@@ -490,11 +498,11 @@ scenario("a file sent while Kvist's computer is still being made says so", async
   assert.deepEqual(page.problems.filter((p) => !/409/.test(p)), []);
 });
 
-scenario("the sign-in screen: Google first on Android, Apple first on an iPhone's browser", async (page) => {
+scenario("the sign-in screen: Google first on Android, Apple first on an iPhone's browser", async (page, profile) => {
   await page.goto(`${page.base}/m/`);
   await page.locator(".btn.google").waitFor();
   const order = await page.locator(".gate .btn.google, .gate .btn.apple").evaluateAll((nodes) => nodes.map((n) => n.classList.contains("apple") ? "apple" : "google"));
-  assert.deepEqual(order.filter((x, i) => order.indexOf(x) === i)[0], "google");
+  assert.equal(order[0], profile.name === "iphone" ? "apple" : "google");
 });
 
 scenario("in the app, signing in is handed to the app (GitHub's page will not run in a web view)", async (page) => {

@@ -8,10 +8,11 @@
 //   ONLY='<regex over probe names>'   runs a subset;   OUT=<dir>   keeps screenshots
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { freePort, patient } from "./common.mjs";
 
 const pw = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const SERVER = fileURLToPath(new URL("../server.py", import.meta.url));
@@ -19,13 +20,6 @@ const OUT = process.env.OUT;
 const ONLY = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
 if (OUT) mkdirSync(OUT, { recursive: true });
 const shot = (page, name) => OUT && page.screenshot({ path: join(OUT, name) });
-/** A port nobody holds right now, as the system gives it. */
-const freePort = () => new Promise((resolve, reject) => {
-  const probe = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
-    const { port } = probe.address();
-    probe.close(() => resolve(port));
-  });
-});
 
 async function startServer() {
   const data = mkdtempSync(join(tmpdir(), "kvist-probe-"));
@@ -108,7 +102,8 @@ const refuse = (page, glob, method, status) => page.route(glob, (route) => route
 // -- probes: return {bug: boolean, saw: string} ------------------------------------------------------------------
 const probes = [];
 const both = (name, fn) => { probes.push({ name: `mobile: ${name}`, kind: "m", fn }); probes.push({ name: `web: ${name}`, kind: "w", fn }); };
-// `fresh`: the account is not signed in yet; `init`: [script, argument] put into the page before its own code.
+// `fresh`: the account is not signed in yet; `init`: [script, argument] put into the page before its own code;
+// `onDisk`: an ordinary profile. The usual one here is a private window, where WebKit stores no files at all.
 const only = (kind, name, fn, options = {}) => probes.push({ name: `${kind === "m" ? "mobile" : "web"}: ${name}`, kind, fn, ...options });
 
 both("a double press on send on a slow network", async (page, ui) => {
@@ -756,7 +751,7 @@ only("m", "a photo, a file and words, and then the page is loaded again", async 
   await page.waitForTimeout(700);
   const [photos, files, words] = [await page.locator(".thumb").count(), await page.locator(".filechip").count(), await page.locator(ui.field).inputValue()];
   return { bug: photos !== 1 || files !== 1 || words !== "put these together", saw: `${photos} photos, ${files} files, ${JSON.stringify(words)}` };
-});
+}, { onDisk: true });
 
 only("m", "a file that fails while another chat is open does not lock the box", async (page, ui) => {
   const task = await make(page, "quick");
@@ -779,6 +774,8 @@ only("m", "a file that fails while another chat is open does not lock the box", 
 });
 
 only("m", "a starter line never eats the person's own words", async (page, ui) => {
+  // The whole screen of an installed app: with Safari's bars a second line in the field already hides the starters.
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(page.base + ui.home);
   await page.locator(ui.field).fill("my own long words");
   await page.locator(".starter").first().dblclick();
@@ -1124,21 +1121,25 @@ only("m", "a file refused for want of time is not sent again until there is more
 
 // -- run ------------------------------------------------------------------------------------------------------------
 const ENGINE = process.env.ENGINE || "chromium";
-const browser = await pw[ENGINE].launch(ENGINE === "chromium" && process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {});
+const LAUNCH = ENGINE === "chromium" && process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {};
+const browser = await pw[ENGINE].launch(LAUNCH);
 const results = [];
 async function run(probe) {
-  let server, context;
+  let server, context, profile;
   const started = Date.now();
   const row = { name: probe.name };
   try {
     server = await startServer();
-    context = await browser.newContext(probe.kind === "m" ? { ...pw.devices[ENGINE === "webkit" ? "iPhone 14" : "Pixel 7"], locale: "en-US" } : { viewport: { width: 1280, height: 800 }, locale: "en-US" });
+    const options = probe.kind === "m" ? { ...pw.devices[ENGINE === "webkit" ? "iPhone 14" : "Pixel 7"], locale: "en-US" } : { viewport: { width: 1280, height: 800 }, locale: "en-US" };
+    if (probe.onDisk) profile = mkdtempSync(join(tmpdir(), "kvist-profile-"));
+    context = profile ? await pw[ENGINE].launchPersistentContext(profile, { ...LAUNCH, ...options }) : await browser.newContext(options);
     await context.addInitScript(holdSockets);
     if (probe.init) await context.addInitScript(...probe.init);
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.setDefaultTimeout(12000);
+    await patient(page);
     page.base = server.url;
     if (!probe.fresh) await prepare(page, server.url);
     Object.assign(row, await probe.fn(page, UI[probe.kind]));
@@ -1148,6 +1149,7 @@ async function run(probe) {
   } finally {
     await context?.close().catch(() => {});
     await server?.stop();
+    if (profile) rmSync(profile, { recursive: true, force: true });
   }
   row.ms = Date.now() - started;
   results.push(row);
