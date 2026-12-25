@@ -11,10 +11,8 @@ skipped without it.
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
-import pty
 import re
 import signal
 import subprocess
@@ -29,6 +27,10 @@ from kernel.session import native
 
 if sys.platform == "win32":
     pytest.skip("the native launcher is for Unix systems", allow_module_level=True)
+
+# Windows has neither module, so they come after the skip.
+import fcntl  # noqa: E402
+import pty  # noqa: E402
 
 
 @pytest.fixture
