@@ -186,11 +186,13 @@ def _write_blobs(workspace: Path, pending: dict[str, bytes]) -> None:
     first = validate_storage_path(folder / next(iter(pending)), workspace)
     _ensure_private_parents(first, workspace)
     staged: list[tuple[int, str, Path]] = []
+    unclosed: list[int] = []
     try:
         for digest, data in pending.items():
             target = validate_storage_path(folder / digest, workspace)
             descriptor, temp = tempfile.mkstemp(prefix=f".{digest}.", suffix=".tmp", dir=folder)
             staged.append((descriptor, temp, target))
+            unclosed.append(descriptor)
             view = memoryview(data)
             while view:
                 view = view[os.write(descriptor, view):]
@@ -199,6 +201,9 @@ def _write_blobs(workspace: Path, pending: dict[str, bytes]) -> None:
         else:
             for descriptor, _, _ in staged:
                 os.fsync(descriptor)
+        # Windows renames no file that is still open.
+        while unclosed:
+            os.close(unclosed.pop())
         for _, temp, target in staged:
             os.replace(temp, target)
         staged.clear()
@@ -206,8 +211,9 @@ def _write_blobs(workspace: Path, pending: dict[str, bytes]) -> None:
     except OSError as error:
         raise JsonStorageError("Cannot write the change journal's texts") from error
     finally:
-        for descriptor, temp, _ in staged:
+        for descriptor in unclosed:
             os.close(descriptor)
+        for _, temp, _ in staged:
             try:
                 os.unlink(temp)
             except OSError:
