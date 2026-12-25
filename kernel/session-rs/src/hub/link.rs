@@ -44,7 +44,7 @@ pub fn private_folder(folder: &Path) -> bool {
 }
 
 /// Whether the process at the other end is this user's.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn peer_is_this_user(stream: &UnixStream) -> bool {
     let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
     let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
@@ -54,7 +54,7 @@ pub fn peer_is_this_user(stream: &UnixStream) -> bool {
     result == 0 && credentials.uid == unsafe { libc::geteuid() }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 pub fn peer_is_this_user(stream: &UnixStream) -> bool {
     let (mut user, mut group) = (0, 0);
     let result = unsafe { libc::getpeereid(stream.as_raw_fd(), &raw mut user, &raw mut group) };
