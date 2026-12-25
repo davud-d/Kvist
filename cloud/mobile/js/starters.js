@@ -33,11 +33,20 @@ export const STARTERS = [
   },
   {
     id: "business",
-    label: { ru: "Свой бизнес", en: "Business" },
+    label: { ru: "Бизнес", en: "Business" },
     lines: [
       { ru: "Сравни 5 CRM для небольшой компании: цена, есть ли русский язык, работает ли в [Кыргызстане]. Таблица со ссылками", en: "Compare 5 CRMs for a small company: price, language support, availability in [your country]. Table with links", photo: false },
       { ru: "Сделай в Excel финансовый план [кофейни] на год: аренда, зарплаты, закупки, выручка, когда выйдем в ноль", en: "Make a one-year financial plan for a [coffee shop] in Excel: rent, salaries, supplies, revenue, break-even month", photo: false },
       { ru: "Напиши коммерческое предложение для клиента по моему описанию и оформи в Word: [что продаёте, кому, цена]", en: "Write a sales proposal for a client from my notes and format it in Word: [what you sell, to whom, price]", photo: false },
+    ],
+  },
+  {
+    id: "home",
+    label: { ru: "Дом", en: "Home" },
+    lines: [
+      { ru: "Закажи на ужин [плов на двоих], не дороже [1500]", en: "Order dinner: [pilaf for two], up to [1500]", photo: false },
+      { ru: "Найди на Wildberries [электрический чайник] до [2000] рублей и положи в корзину", en: "Find [an electric kettle] up to [2000] roubles on Wildberries and put it into the cart", photo: false },
+      { ru: "Составь меню на неделю на [троих] и список продуктов, в Word, чтобы распечатать", en: "Plan a week of meals for [three] with a shopping list, as a Word file to print", photo: false },
     ],
   },
 ];
@@ -48,6 +57,7 @@ export const AFTER_UPLOAD = {
   clinic: { ru: "Из этой выгрузки записей посчитай, сколько пациентов не пришли в декабре, по врачам", en: "From this export of appointments, count how many patients did not show up in December, by doctor" },
   shop: { ru: "Найди в этом остатке товары, которые не продавались 60 дней", en: "Find the items in this stock list that have not sold in 60 days" },
   business: { ru: "Прочитай этот договор и выпиши сроки, штрафы и что мы обязаны сделать", en: "Read this contract and list the deadlines, penalties and what we are obliged to do" },
+  home: { ru: "Разбери эти квитанции за квартиру: за что сколько и что выросло", en: "Go through these utility bills: what each part costs and what went up" },
 };
 
 /** The part to type over, brackets included: the first [..] of a starter line, else the end. */

@@ -69,6 +69,9 @@ const ICONS = {
   reset: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4 4.5v4h4"/>',
   lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
   min: '<path d="M5 12h14"/>',
+  expand: '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
+  shrink: '<path d="M19 11h-6V5M13 11l7-7M5 13h6v6M11 13l-7 7"/>',
+  bag: '<path d="M5.5 8h13l1 10.5a2 2 0 0 1-2 2.2h-11a2 2 0 0 1-2-2.2z"/><path d="M8.5 10.5V7a3.5 3.5 0 0 1 7 0v3.5"/>',
   max: '<rect x="5" y="5" width="14" height="14" rx="2.5"/>',
 };
 

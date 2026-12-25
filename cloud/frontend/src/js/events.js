@@ -1,7 +1,10 @@
 // Kvist's Mode B events folded into what the task screen shows: one group per step of the agent
 // (one model response: what it thought, what it said, the calls it made and their results).
 // Pure: no DOM, so node --test covers it.
+import { inToolWords } from "../../../workspace/js/tool-words.js";
 
+// The page's language as the page says it: the texts themselves (i18n.js) are not needed here, nor in the tests.
+const language = () => (globalThis.document?.documentElement.lang === "ru" ? "ru" : "en");
 const TERMINAL_ACTIONS = new Set(["final_answer", "report_to_user", "refuse"]);
 
 /** A group with nothing to show (a response that only answered) is not drawn. */
@@ -43,7 +46,9 @@ function touch(group) {
 }
 
 /** Apply one event; returns the group that changed (or null when only the feed's top changed). */
-export function apply(feed, event) {
+export function apply(feed, sent) {
+  // Kvist names a call for the person; this page, like the workspace, was drawn for the core's own names.
+  const event = sent && inToolWords(sent, language());
   const type = event && event.type;
   switch (type) {
     case "reasoning_start": {

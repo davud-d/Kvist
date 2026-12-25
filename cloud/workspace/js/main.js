@@ -2,7 +2,7 @@
 // Two screens share the stage: home (start work, see what changed) and one task in focus; the rail is the only
 // thing always there, and details open in the side sheet on request.
 
-import { activate, goHome, onNeedKey, onNeedModel, openTask, startListening, syncAddress } from "./actions.js";
+import { activate, connectService, goHome, onNeedKey, onNeedModel, openTask, startListening, syncAddress } from "./actions.js";
 import { markSeen } from "./attention.js";
 import { openExternal } from "./bridge.js";
 import { letItSnow } from "./season.js";
@@ -144,6 +144,12 @@ async function boot() {
     url.searchParams.delete("settings");
     history.replaceState(history.state, "", url);
     asked();
+  }
+  const service = url.searchParams.get("connect");
+  if (service) {
+    url.searchParams.delete("connect");
+    history.replaceState(history.state, "", url);
+    await connectService(service);
   }
   settled = true;
 }

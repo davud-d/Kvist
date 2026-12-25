@@ -13,6 +13,9 @@ const SRC = new URL("./src/", import.meta.url);
 const DIST = new URL("./dist/", import.meta.url);
 const WORKSPACE = new URL("../workspace/", import.meta.url);
 const MOBILE = new URL("../mobile/", import.meta.url);
+// The page of a food order: the same files Kvist serves on a person's own computer. Beside the chat they come from here, and
+// only the order's data from the person's machine.
+const ORDER_PAGE = new URL("../../kernel/food/page_files/", import.meta.url);
 const BUDGET_BYTES = 100 * 1024;
 // pyftsubset ../workspace/fonts/GolosText.woff2 --no-hinting --flavor=woff2 --output-file=src/fonts/golos-ui.woff2
 //   --unicodes=U+0020-007E,U+00A0-00BF,U+0401,U+0410-044F,U+0451,U+2116,U+2000-206F,U+20AC,U+20BD,U+2212
@@ -80,6 +83,7 @@ async function buildOnce() {
   cpSync(WORKSPACE, new URL("workspace/", DIST), { recursive: true, filter: (from) => !/\/(tests|node_modules)(\/|$)/.test(from) });
   // The phone app is plain files too, served under /m.
   cpSync(MOBILE, new URL("mobile/", DIST), { recursive: true, filter: (from) => !/\/(tests|node_modules|package(-lock)?\.json)(\/|$)/.test(from) });
+  cpSync(ORDER_PAGE, new URL("order/", DIST), { recursive: true });
   const styles = await css();
   const { metafile } = await build({
     metafile: true,

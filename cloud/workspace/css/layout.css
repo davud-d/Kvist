@@ -67,8 +67,8 @@
   #sheet { left: var(--s3); width: auto; }
 }
 
-/* Keep the conversation and the agent's display visible together, including approval questions. */
-#app.has-screen { --screen-width: min(60vw, calc(100vw - 530px)); }
+/* Kvist's screen, the person's window and an order stand beside the conversation, never over it. */
+#app.has-screen { --screen-width: clamp(420px, calc(var(--screen-share, 0.56) * 100vw), calc(100vw - 500px)); }
 #app.has-screen #stage { padding-right: var(--screen-width); }
 #app.has-screen #sheet {
   inset: 0 0 0 auto;
@@ -79,8 +79,17 @@
   box-shadow: none;
 }
 #app.has-screen .sheet-body { padding: 0; gap: 0; }
-#app.has-screen .screen-bar, #app.has-screen .privacy { padding-inline: var(--s4); }
+/* The window is as wide as a phone, and the order is a column: neither gains from more room. */
+#app.has-window { --screen-width: 480px; }
+#app.screen-wide { --screen-width: calc(100vw - 76px); }
+#app.screen-wide #stage { visibility: hidden; }
+#app.sizing { cursor: col-resize; user-select: none; }
+#app.sizing #stage { transition: none; }
+#app.sizing iframe { pointer-events: none; }
 @media (max-width: 900px) {
-  #app.has-screen #stage { padding-right: 0; padding-bottom: 40dvh; }
-  #app.has-screen #sheet { inset: auto 0 0; width: 100%; height: 40dvh; border-left: 0; border-top: 1px solid var(--line); }
+  #app.has-screen #stage { padding-right: 0; padding-bottom: 46dvh; }
+  #app.has-screen #sheet { inset: auto 0 0; width: 100%; height: 46dvh; border-left: 0; border-top: 1px solid var(--line); }
+  /* Signing in and paying need the whole page here. */
+  #app.has-window #stage { padding-bottom: 0; }
+  #app.has-window #sheet, #app.screen-wide #sheet { inset: 0; height: auto; border-top: 0; }
 }

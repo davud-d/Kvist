@@ -3,15 +3,15 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { AFTER_UPLOAD, STARTERS } from "../../js/starters.js";
 
-test("four occupations, three lines each, both languages, the right ones about a picture", () => {
-  assert.deepEqual(STARTERS.map((s) => s.id), ["accounting", "clinic", "shop", "business"]);
+test("five occupations, three lines each, both languages, the right ones about a picture", () => {
+  assert.deepEqual(STARTERS.map((s) => s.id), ["accounting", "clinic", "shop", "business", "home"]);
   for (const group of STARTERS) {
     assert.ok(group.label.ru && group.label.en);
     assert.equal(group.lines.length, 3, group.id);
     for (const line of group.lines) assert.ok(line.ru.trim() && line.en.trim() && typeof line.photo === "boolean");
   }
   assert.deepEqual(STARTERS.map((s) => s.lines.map((l) => l.photo)),
-    [[true, false, false], [false, false, true], [true, false, false], [false, false, false]]);
+    [[true, false, false], [false, false, true], [true, false, false], [false, false, false], [false, false, false]]);
 });
 
 test("brackets pair up in both languages, so there is always one part to replace", () => {

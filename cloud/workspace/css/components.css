@@ -144,7 +144,11 @@ button.drawer-project { cursor: pointer; }
 
 /* -- the side sheet ----------------------------------------------------------------------------------------- */
 .sheet-head { display: flex; align-items: center; gap: var(--s3); padding: 14px 14px 10px 22px; }
-.sheet-title { flex: 1; margin: 0; font-size: var(--t-title); font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-names { flex: 1; min-width: 0; }
+.sheet-sub { display: flex; align-items: center; gap: 5px; margin: 2px 0 0; font-size: var(--t-sm); color: var(--dim); }
+.sheet-sub:empty, .sheet-tools:empty { display: none; }
+.sheet-tools { display: flex; align-items: center; gap: var(--s1); }
+.sheet-title { margin: 0; font-size: var(--t-title); font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 22px 24px; display: flex; flex-direction: column; gap: var(--s4); }
 .sheet-body > p { margin: 0; }
 .sheet-part { display: flex; flex-direction: column; gap: var(--s3); }
@@ -202,8 +206,8 @@ details[open] > summary { color: var(--text); }
 .toast::before { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--ok); }
 .toast.error::before { background: var(--err); }
 
-/* -- helpers, background commands, the agent's screen (inside the sheet) ------------------------------------ */
-.helper, .job, .screen-card { display: flex; flex-direction: column; gap: 8px; padding-bottom: var(--s4); border-bottom: 1px solid var(--line); }
+/* -- helpers, background commands (inside the sheet) ------------------------------------ */
+.helper, .job { display: flex; flex-direction: column; gap: 8px; padding-bottom: var(--s4); border-bottom: 1px solid var(--line); }
 .helper-head { display: flex; align-items: center; gap: 8px; }
 .helper-task { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .helper.done .helper-task { opacity: 0.6; }
@@ -213,8 +217,6 @@ details[open] > summary { color: var(--text); }
 .activity { display: flex; align-items: center; gap: 8px; font-size: var(--t-sm); }
 .activity-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .activity-summary { color: var(--dim); }
-.screen-bar { display: flex; align-items: center; gap: 8px; }
-.screen-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* A meter is one continuous track. */
 .meter-track { position: relative; display: block; width: 72px; height: 6px; border-radius: var(--r-pill); background: var(--raise); overflow: hidden; }

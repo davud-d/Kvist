@@ -34,6 +34,7 @@ import { keySheet } from "./sheets/key.js";
 import { projectSheet } from "./sheets/project.js";
 import { reloadIfOutdated } from "./update.js";
 import { askRows, noticeDrawer } from "./questions.js";
+import { createBeside } from "./beside.js";
 import { nextEnd, stillOpen, takesWords, watchLeftQuestions } from "/workspace/js/questions.js";
 import { arrive, rise, sink } from "/workspace/js/states.js";
 import { showSky } from "./stars.js";
@@ -88,7 +89,9 @@ export function startShell(root, { go, onAuth }) {
   const note = h("p", { class: "dock-note" });
   // What the finished task did, and (after a few) one question about how long it would have taken the person.
   const doneEl = h("div", { class: "done-slot" });
-  const dock = h("footer", { class: "dock" }, bannerEl, dialogEl, doneEl, composer.node, note);
+  const besideEl = h("div", { class: "banner-slot" });
+  const beside = createBeside(besideEl, { onAuth, onStop: () => view.task && post(`/api/tasks/${view.task.id}/cancel`).catch((error) => toast(error.localized, "error")) });
+  const dock = h("footer", { class: "dock" }, bannerEl, besideEl, dialogEl, doneEl, composer.node, note);
 
   const title = h("div", { class: "t1" });
   const chevron = icon("chevron-down", 16);
@@ -306,6 +309,7 @@ export function startShell(root, { go, onAuth }) {
     opening += 1;
     view.stream?.close();
     view.stream = null;
+    beside.clear();
     chat.reset();
   }
 
@@ -401,6 +405,7 @@ export function startShell(root, { go, onAuth }) {
         if (!live()) return;
         const finished = view.task?.status !== next.status;
         view.task = next;
+        if (["done", "failed", "cancelled", "paused"].includes(next.status)) beside.ended();
         if (finished) sayTimeUp(next);
         const listed = account.tasks.find((item) => item.id === next.id);
         if (listed && listed.title !== next.title) {
@@ -415,6 +420,8 @@ export function startShell(root, { go, onAuth }) {
         }
       },
       onAuth,
+      onBeside: (event) => live() && beside.event(event),
+      onAgain: () => live() && beside.again(),
       onLink: (state) => {
         if (!live()) return;
         view.link = state;
@@ -422,6 +429,7 @@ export function startShell(root, { go, onAuth }) {
       },
     });
     view.stream = stream;
+    beside.begin();
     sayTimeUp(task);
   }
 

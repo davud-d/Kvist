@@ -236,7 +236,7 @@ scenario("first run: sign in, terms, trial, key, project, first task", async (pa
   // On the New Year days a greeting stands before it (js/season.js).
   assert.match((await page.locator(".home h1").innerText()).trim(), /What can I do for you\?$/);
   assert.equal(await page.locator(".sheet").count(), 0, "no sheet opens on its own");
-  assert.equal(await page.locator(".roles .role").count(), 4);
+  assert.equal(await page.locator(".roles .role").count(), 5);
   assert.ok([3, 4].includes(await page.locator(".starter").count())); // four with the holiday line of the New Year days
   assert.equal(await page.locator(".title-btn").isDisabled(), true, "no folders to pick from yet");
   await shot(page, "home-first");

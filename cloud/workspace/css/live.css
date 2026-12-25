@@ -1,0 +1,9 @@
+/* The live picture of a screen (js/live-screen.js), on the workspace and on the phone page: no variables of either page here. */
+.live { position: relative; display: grid; min-width: 0; min-height: 0; }
+.live-picture { display: block; max-width: 100%; max-height: 100%; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; outline: none; }
+.live-picture[hidden] { display: none; }
+.live:not(.driving) .live-picture { pointer-events: none; }
+.live.driving .live-picture { touch-action: none; }
+.live.covered { opacity: 0; }
+/* The field a phone's keyboard types into: over the real one on the picture, and unseen. 16px keeps iOS from zooming in. */
+.live-keys { position: absolute; margin: 0; padding: 0; border: 0; outline: 0; background: transparent; color: transparent; caret-color: transparent; font-size: 16px; opacity: 0.01; pointer-events: none; }

@@ -6,6 +6,7 @@ import { h, modal, replace, skeleton } from "../dom.js";
 import { plansOpen, shortDate } from "../format.js";
 import { locale, rememberLocale, setLocale, t } from "../i18n.js";
 import { gmailCard } from "../gmail.js";
+import { servicesCard } from "../services.js";
 import { resetMachineDialog } from "../machinereset.js";
 import { errorBox } from "../ui.js";
 
@@ -70,8 +71,8 @@ export async function settingsScreen(root, { me, navigate }) {
     return;
   }
   replace(root, skeleton(5));
-  const [view, machines] = await Promise.all([
-    api("/api/billing/subscription"), api("/api/machines"),
+  const [view, machines, services] = await Promise.all([
+    api("/api/billing/subscription"), api("/api/machines"), api("/api/services"),
   ]);
   const planBox = h("div.stack", { "aria-live": "polite" });
   const drawPlan = (current) => {
@@ -146,6 +147,7 @@ export async function settingsScreen(root, { me, navigate }) {
     appearanceCard(),
     h("section.card", { id: "language" }, h("h2.h3", {}, t("settings.langTitle")), language),
     h("section.card", { id: "plan" }, h("h2.h3", {}, t("settings.planTitle")), planBox),
+    servicesCard(services),
     gmailCard(me?.gmail, me?.gmail_read),
     // Both windows belong to the workspace, which opens them by this address.
     h("section.card", { id: "keys" }, h("h2.h3", {}, t("settings.keysTitle")),

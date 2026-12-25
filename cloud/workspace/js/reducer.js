@@ -7,6 +7,8 @@
 
 import { isDeck } from "./file-kinds.js";
 import { FINISHED } from "./cloud.js";
+import { lang } from "./i18n.js";
+import { inToolWords } from "./tool-words.js";
 import { parseImageGoal } from "./views/attachments.js";
 
 const MAX_ACTIVITY = 30;
@@ -44,6 +46,9 @@ export function createAgent(id, workspace, session = "") {
     // Every screen the agent has open (browser, desktop), by screen_id; `screen` is the latest of them.
     screens: new Map(),
     screenDismissed: false,
+    // The page of a finished food order: {address, closed}. It stays a moment after Kvist closes it, for "The order is placed".
+    order: null,
+    orderDismissed: false,
     // The cloud task behind this agent ({id, goal, status, reason, used_seconds}); null while it is a draft.
     cloud: null,
     // The id in the session's address (/workspace/s/<publicId>), known once the cloud has told about the task.
@@ -283,7 +288,13 @@ function arrived(agent, goal) {
 }
 
 /** Folds one core event into the agent. `replay` marks journal events. */
-export function reduce(agent, ev, { replay = false } = {}) {
+/** A window that was on its way (live-screen.js, comingWindow) and is not going to open: signed in already, or stopped. */
+function dropComing(agent) {
+  for (const [id, view] of agent.screens) if (view.purpose && !view.frame_url) agent.screens.delete(id);
+}
+
+export function reduce(agent, sent, { replay = false } = {}) {
+  const ev = inToolWords(sent, lang.current);
   agent.rev++;
   switch (ev.type) {
     case "hello":
@@ -317,10 +328,7 @@ export function reduce(agent, ev, { replay = false } = {}) {
       agent.observer = ev.role === "observer" ? (ev.notice ?? "") : null;
       return;
     case "remote_state": {
-      if (ev.state === "reconnecting") {
-        agent.screens.clear();
-        agent.screen = null;
-      }
+      // What is open beside the chat stays: the person may be typing a code there. What closed meanwhile is told later (bridge.js).
       const words = [ev.reason || ev.host];
       if (ev.state === "reconnecting" && typeof ev.retry_in === "number") words.push(`${Math.round(ev.retry_in)} s`);
       agent.remote = ev.state === "connected" ? null : { state: ev.state, text: words.join(" · ") };
@@ -410,7 +418,7 @@ export function reduce(agent, ev, { replay = false } = {}) {
     case "call_stream": {
       let call = agent.calls.get(ev.call_id);
       if (!call) {
-        call = push(agent, { kind: kindOf(ev.tool), callId: ev.call_id, step: 0, actionType: ev.tool, label: ev.path || ev.tool, args: { path: ev.path }, phase: "run", summary: "", output: "", stream: {} });
+        call = push(agent, { kind: kindOf(ev.tool), callId: ev.call_id, step: 0, actionType: ev.tool, label: ev.description || ev.path || ev.tool, args: { path: ev.path }, phase: "run", summary: "", output: "", stream: {} });
         agent.calls.set(ev.call_id, call);
       }
       if (!call.stream || call.phase !== "run") return;
@@ -572,20 +580,26 @@ export function reduce(agent, ev, { replay = false } = {}) {
       agent.screen = [...agent.screens.values()].at(-1) ?? null;
       if (!agent.screen) agent.screenDismissed = false;
       return;
+    case "order_page":
+      if (replay) return;
+      if (ev.state === "open") {
+        // Shown again after a change: the person has to see it, even if they closed it before.
+        agent.order = { address: ev.address, closed: false };
+        agent.orderDismissed = false;
+      } else if (agent.order) agent.order = { ...agent.order, closed: true };
+      return;
     case "cloud_task":
       if (FINISHED.has(ev.task.status)) {
+        if (agent.order) agent.order = { ...agent.order, closed: true };
         settleStreams(agent);
         agent.screens.clear();
         agent.screen = null;
         agent.screenDismissed = false;
-      }
+      } else if (ev.task.status === "paused") dropComing(agent);
       agent.cloud = ev.task;
       agent.publicId = ev.task.public_id ?? agent.publicId;
       if (!agent.title) agent.title = String(ev.task.goal ?? "").trim().split("\n")[0].slice(0, 120);
       if (!replay) agent.state = taskState(ev.task.status, agent.state);
-      return;
-    case "skill":
-      addNote(agent, `skill ${ev.name || ev.skill} ${ev.state}`);
       return;
     case "artifact":
       push(agent, { kind: "artifact", name: ev.name, mime: ev.mime, caption: ev.caption, preview: ev.preview ?? "", path: ev.path });
@@ -595,6 +609,7 @@ export function reduce(agent, ev, { replay = false } = {}) {
       return;
     case "command_result":
       agent.command = { name: ev.name, ok: ev.ok, message: ev.message, effects: ev.effects ?? {} };
+      dropComing(agent);
       applyEffects(agent, ev.name, ev.effects);
       // What a person's command answered stands under it in the conversation; the cloud's own session switching
       // (new, session, resume) is not something the person asked for.

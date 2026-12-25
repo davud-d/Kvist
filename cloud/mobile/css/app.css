@@ -483,8 +483,8 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 10px; z
 
 /* Plain words in a row and plain lines under them: no boxes, no outlines. The one chosen is the one in full colour. */
 /* One row on the narrowest phones too: the words share the width and shrink a little before they would wrap. */
-.roles { display: flex; justify-content: center; gap: 0 2px; margin-top: 8px; }
-.role { min-height: 44px; flex: 0 1 auto; min-width: 0; padding: 0 8px; color: var(--text3); font-size: clamp(13px, 4vw, 15px); white-space: nowrap; transition: color .14s; }
+.roles { display: flex; flex-wrap: wrap; justify-content: center; margin-top: 8px; }
+.role { min-height: 44px; padding: 0 5px; color: var(--text3); font-size: clamp(13px, 3.6vw, 15px); white-space: nowrap; transition: color .14s; }
 .role[aria-pressed="true"] { color: var(--text); font-weight: 600; }
 .starters { display: grid; margin-top: 8px; text-align: left; }
 .starters-label { padding: 0 4px 4px; color: var(--text3); font-size: 13px; }
@@ -522,3 +522,20 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 10px; z
 .estimate-row button:active { color: var(--text3); }
 
 code.wrap { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; color: var(--text); }
+
+/* -- beside the conversation, as sheets (js/beside.js): the window to sign in or pay in, Kvist's browser, the order -------- */
+.sheet.window-sheet, .sheet.order-sheet { height: calc(var(--app-h, 100dvh) - env(safe-area-inset-top) - 8px); max-height: none; }
+.sheet.live-sheet .sheet-body { gap: 10px; padding-inline: 0; }
+.sheet.live-sheet .sheet-body > :not(.live-frame) { margin: 0 16px; }
+/* Whose page it is stands right under the title. */
+.sheet-address { display: flex; align-items: center; gap: 5px; margin-top: -6px !important; color: var(--text3); font-size: 14px; }
+.live-frame { position: relative; display: grid; background: var(--s2); aspect-ratio: 1.6; }
+.window-sheet .live-frame { width: 100%; aspect-ratio: 420 / 760; }
+.live-frame > * { grid-area: 1 / 1; }
+.live-frame .live, .live-frame .live-picture { width: 100%; height: 100%; }
+.live-frame .live-picture { object-fit: contain; }
+.live-wait { place-self: center; color: var(--text2); }
+.live-lost { place-self: end center; margin-bottom: 16px; padding: 8px 14px; border-radius: 10px; background: var(--text); color: #000; font-size: 14px; }
+.live-lost[hidden], .sheet-address[hidden] { display: none; }
+.sheet.order-sheet .sheet-body { flex: 1; min-height: 0; display: flex; padding: 0; overflow: hidden; }
+.order-frame { flex: 1; width: 100%; border: 0; background: #fcfbf8; }

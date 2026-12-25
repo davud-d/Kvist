@@ -91,3 +91,12 @@ test("markdown blocks and inline code", () => {
   ]);
   assert.deepEqual(inline("run `pytest` now"), [["text", "run "], ["code", "pytest"], ["text", " now"]]);
 });
+
+test("a call named for the person is shown by that name, with its data", () => {
+  const feed = initialFeed();
+  apply(feed, { type: "step", step: 1, call_id: "c1", tool: { kind: "write", name: { en: "Create file", ru: "Создание файла" }, target: "a.md", input: { path: "a.md", content: "x" } } });
+  const [item] = feed.groups.at(-1).actions;
+  assert.equal(item.type, "write_file");
+  assert.equal(item.description, "Create file: a.md");
+  assert.equal(item.args.path, "a.md");
+});

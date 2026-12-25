@@ -15,7 +15,7 @@ import { arrive, sink } from "../states.js";
 import { lang, t } from "../i18n.js";
 import { enter, popIn } from "../motion.js";
 import { summary } from "../reducer.js";
-import { active, setSheet, store, subscribe } from "../store.js";
+import { active, ownScreens, setSheet, store, subscribe } from "../store.js";
 import { makeDialog } from "./dialogs.js";
 import { Folds } from "../folds.js";
 import { closingTurn, fadeRows, makeItem, makeTurn, makeWork, paintItem, paintTurn, paintWork, showTurn, wakeWork } from "./items.js";
@@ -155,13 +155,14 @@ export function mountChat(root) {
     const helpers = [...agent.helpers.values()].filter((x) => LIVE_HELPERS.has(x.state)).length;
     const jobs = [...agent.jobs.values()].filter((job) => job.state === "running").length;
     const running = agent.state === "running";
-    const shape = [agent.id, Boolean(agent.session), store.sheet?.kind, Boolean(agent.screen), agent.helpers.size, helpers, agent.jobs.size, jobs, canResume(agent.cloud), running, lang.current].join("|");
+    const shape = [agent.id, Boolean(agent.session), store.sheet?.kind, ownScreens(agent).length, Boolean(agent.order), agent.helpers.size, helpers, agent.jobs.size, jobs, canResume(agent.cloud), running, lang.current].join("|");
     if (paintHeader.shape === shape) return;
     paintHeader.shape = shape;
     // Only what this task has: the agent's screen, its helpers, its background commands.
     const tool = (kind, iconName, label, count) => h("button", { class: `btn flat${store.sheet?.kind === kind ? " on" : ""}`, type: "button", onclick: () => setSheet({ kind }) }, icon(iconName, 16), h("span", {}, label), count ? h("span", { class: "count" }, String(count)) : null);
     fill(tools,
-      agent.screen ? tool("screen", "eye", t("screen"), 0) : null,
+      ownScreens(agent).length ? tool("screen", "eye", t("screen"), 0) : null,
+      agent.order ? tool("order", "bag", t("order"), 0) : null,
       agent.helpers.size ? tool("helpers", "bot", t("helpers"), helpers) : null,
       agent.jobs.size ? tool("jobs", "term", t("jobs"), jobs) : null);
 

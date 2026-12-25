@@ -25,6 +25,7 @@ const HOLIDAY_LINES = {
   clinic: { ru: "Напиши пациентам поздравление с Новым годом и часы работы клиники в праздники: [дни и часы]", en: "Write our patients a New Year greeting with the clinic's holiday hours: [days and hours]" },
   shop: { ru: "Сделай в Word объявление на дверь: поздравление с Новым годом и часы работы магазина в праздники: [дни и часы]", en: "Make a door notice in Word: a New Year greeting and the shop's holiday hours: [days and hours]" },
   business: { ru: "Напиши 5 коротких поздравлений с Новым годом для клиентов, без пафоса. Мы занимаемся: [чем]", en: "Write 5 short, plain New Year greetings for our clients. We do: [what you do]" },
+  home: { ru: "Составь новогодний стол на [6] человек: меню, список продуктов и что приготовить заранее, в Word", en: "Plan a New Year dinner for [6] people: menu, shopping list and what to cook ahead, in Word" },
 };
 
 /** The occupation's holiday line, or null on any other day. */

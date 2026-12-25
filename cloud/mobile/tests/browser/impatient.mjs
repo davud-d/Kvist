@@ -1119,6 +1119,156 @@ only("m", "a file refused for want of time is not sent again until there is more
   return { bug: before !== 1 || tries !== 2, saw: `${before} uploads over 4 returns to the page, ${tries} once there was time` };
 });
 
+// -- food and shopping: the window to sign in, the order, the payment ---------------------------------------------------
+
+const WINDOW = { m: ".sheet.window-sheet", w: ".window" };
+const picture = (page, ui) => page.locator(`${ui === UI.m ? WINDOW.m : WINDOW.w} .live-picture:not([hidden])`);
+const closeWindow = (page, ui) => page.locator(ui === UI.m ? `${WINDOW.m} .sheet-head .icon-btn` : ".sheet-head > .icon-only:last-of-type").click();
+/** "Connect" where the person finds it: the settings page, or the account's sheet on the phone. */
+async function pressConnect(page, ui, times = 1) {
+  if (ui === UI.m) {
+    await page.goto(page.base + ui.home);
+    await page.locator(".bar .glass-btn").first().click();
+    await page.locator(".drawer button").last().click();
+    await page.getByRole("button", { name: "Food and shopping" }).click();
+    const button = page.locator(".service .btn").first();
+    for (let i = 0; i < times; i += 1) await button.click({ force: i > 0, timeout: 900 }).catch(() => {});
+    return;
+  }
+  await page.goto(`${page.base}/settings`);
+  await page.locator("#services a.btn").first().click();
+}
+
+both("Connect answers at once, takes the sign-in and leaves the person where the first order is written", async (page, ui) => {
+  await pressConnect(page, ui, 2);
+  const pressed = Date.now();
+  await page.locator(ui === UI.m ? WINDOW.m : WINDOW.w).waitFor();
+  const panel = Date.now() - pressed;
+  await picture(page, ui).waitFor();
+  // Whose page it is comes with the page itself.
+  const address = await page.getByText("passport.yandex.kg").waitFor({ timeout: 4000 }).then(() => 1, () => 0);
+  await page.waitForTimeout(400);
+  await shot(page, `connect-${ui === UI.m ? "m" : "w"}.png`);
+  await closeWindow(page, ui);
+  const said = await page.getByText(/connected|signing in|Яндекс/i).last().innerText().catch(() => "");
+  await page.locator(ui === UI.m ? WINDOW.m : WINDOW.w).waitFor({ state: "detached" }).catch(() => {});
+  const left = await page.locator(ui === UI.m ? WINDOW.m : "#app.has-sheet").count();
+  const tasks = (await call(page, "/api/tasks")).length;
+  const canWrite = await page.locator(ui.field).isVisible();
+  return { bug: panel > 4000 || !address || left > 0 || tasks !== 1 || !canWrite, saw: `panel after ${panel} ms, address shown ${address}, left open ${left}, ${tasks} task, can write ${canWrite}, said ${JSON.stringify(said.slice(0, 80))}` };
+});
+
+both("an order is paid from the button that is always on the screen, and nothing of it is left over the conversation", async (page, ui) => {
+  const task = await make(page, "order 40", null);
+  await open(page, ui, task);
+  const order = page.frameLocator(".order-frame");
+  const pay = async () => {
+    await order.locator(".till[data-state=ready] #go").click();
+    await page.waitForTimeout(800); // the guard against a double press
+    await order.locator(".till[data-state=asking] #go").click();
+  };
+  const shown = await order.locator("#go").isVisible().catch(() => false) || await order.locator("#go").waitFor().then(() => true);
+  const box = await order.locator("#go").boundingBox();
+  const onScreen = box && box.y + box.height <= page.viewportSize().height + 1;
+  await pay();
+  await picture(page, ui).waitFor();
+  await order.locator(".till[data-state=paid]").waitFor({ state: "attached" });
+  await page.locator(ui === UI.m ? ".sheet.order-sheet" : ".order-frame").waitFor({ state: "detached", timeout: 15000 });
+  const left = await page.locator(ui === UI.m ? ".sheet" : "#app.has-sheet").count();
+  return { bug: !shown || !onScreen || left > 0, saw: `the button on the screen: ${onScreen}, left open ${left}` };
+});
+
+both("a window that closed while the link was down is not left on the screen", async (page, ui) => {
+  const task = await make(page, "signin 6", null);
+  await open(page, ui, task);
+  await picture(page, ui).waitFor();
+  // The phone goes to the messages for the code: every link drops, and none comes up for a while.
+  await page.evaluate(() => {
+    const Real = window.WebSocket;
+    window.WebSocket = class extends Real { constructor(url, ...rest) { super(url.replace("/api/", "/nowhere/"), ...rest); } };
+    window.__back = () => { window.WebSocket = Real; };
+    window.__sockets.forEach((socket) => socket.close());
+  });
+  await page.waitForTimeout(7000);
+  const during = await page.locator(ui === UI.m ? WINDOW.m : WINDOW.w).count();
+  await page.evaluate(() => { window.__back(); window.dispatchEvent(new Event("online")); });
+  await page.locator(ui === UI.m ? WINDOW.m : "#app.has-sheet").waitFor({ state: "detached", timeout: 12000 }).catch(() => {});
+  const left = await page.locator(ui === UI.m ? WINDOW.m : "#app.has-sheet").count();
+  return { bug: left > 0, saw: `on the screen while offline ${during}, after ${left}` };
+});
+
+both("a cross that did not reach the machine does not lose the window", async (page, ui) => {
+  const task = await make(page, "signin 40", null);
+  await open(page, ui, task);
+  await picture(page, ui).waitFor();
+  await page.route("**/done", (route) => route.abort());
+  await closeWindow(page, ui);
+  await page.waitForTimeout(900);
+  // On the phone a line over the message box brings it back; the web keeps it where it is.
+  if (ui === UI.m) await page.locator(".banner-action", { hasText: "Show" }).click();
+  await picture(page, ui).waitFor();
+  await page.unroute("**/done");
+  await page.waitForTimeout(500);
+  await closeWindow(page, ui);
+  const said = await page.getByText(/Done was pressed/).first().innerText();
+  return { bug: !said, saw: said };
+});
+
+only("w", "Kvist's browser is alive again after a look at the start screen", async (page, ui) => {
+  const task = await make(page, "screen 40", null);
+  await open(page, ui, task);
+  const seen = page.locator(".viewer .live-picture:not([hidden])");
+  await seen.waitFor();
+  await page.keyboard.press("Control+\\");
+  await page.waitForTimeout(2600);
+  await page.keyboard.press("Control+\\");
+  await seen.waitFor();
+  const first = await seen.getAttribute("src");
+  await page.waitForTimeout(2200);
+  const second = await seen.getAttribute("src");
+  return { bug: first === second, saw: `the picture ${first === second ? "stands still" : "moves"}` };
+});
+
+only("m", "a finger on a field of the page brings the keyboard for it, and the letters arrive", async (page, ui) => {
+  const task = await make(page, "signin 40", null);
+  await open(page, ui, task);
+  await picture(page, ui).waitFor();
+  const box = await picture(page, ui).boundingBox();
+  const keyboard = () => page.evaluate(() => [document.activeElement.className, document.activeElement.inputMode, document.activeElement.autocomplete].join(" "));
+  await page.touchscreen.tap(box.x + box.width * 0.5, box.y + box.height * 0.46);
+  await page.waitForTimeout(250);
+  const phone = await keyboard();
+  await page.keyboard.type("7012", { delay: 30 });
+  await page.keyboard.press("Backspace");
+  await page.touchscreen.tap(box.x + box.width * 0.5, box.y + box.height * 0.59);
+  await page.waitForTimeout(250);
+  const code = await keyboard();
+  await page.waitForTimeout(500);
+  await closeWindow(page, ui);
+  const said = await page.getByText(/input events/).first().innerText();
+  return { bug: phone !== "live-keys tel off" || code !== "live-keys numeric one-time-code" || !said.includes("7012"), saw: `${phone}; ${code}; ${said}` };
+});
+
+only("w", "typing into the window goes on while the conversation moves", async (page, ui) => {
+  const task = await make(page, "signin 40", null);
+  await open(page, ui, task);
+  await picture(page, ui).waitFor();
+  const box = await picture(page, ui).boundingBox();
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.46);
+  for (const letter of "70123456") {
+    await page.keyboard.type(letter);
+    await page.evaluate(async () => {
+      const { announce, store } = await import("/workspace/js/store.js");
+      announce({ kind: "agent", id: store.activeId });
+    });
+    await page.waitForTimeout(60);
+  }
+  await page.waitForTimeout(400);
+  await closeWindow(page, ui);
+  const said = await page.getByText(/input events/).first().innerText();
+  return { bug: !said.includes("70123456"), saw: said };
+});
+
 // -- run ------------------------------------------------------------------------------------------------------------
 const ENGINE = process.env.ENGINE || "chromium";
 const LAUNCH = ENGINE === "chromium" && process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {};

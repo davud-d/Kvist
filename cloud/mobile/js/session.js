@@ -7,7 +7,9 @@ import { refreshHours } from "./account.js";
 const MAX_DELAY = 15_000;
 
 /**
- * Opens the stream of a task into `feed`. `hooks`: onChange(), onTask(task), onAuth(), onLink("up" | "down").
+ * Opens the stream of a task into `feed`. `hooks`: onChange(), onTask(task), onAuth(), onLink("up" | "down"), onBeside(event) for
+ * what stands beside the conversation (screens, an order), which is live only and tells of itself anew after a reconnect,
+ * and onAgain() when it is about to.
  * Returns {close()}.
  */
 export function openStream(taskId, feed, hooks) {
@@ -33,6 +35,10 @@ export function openStream(taskId, feed, hooks) {
           if (data.seq <= last) return;
           last = data.seq;
         }
+        if (["screen", "order_page"].includes(data.event.type)) {
+          if (!history) hooks.onBeside(data.event);
+          return;
+        }
         reduce(feed, { ...data.event, at: data.at }, { replay: history });
         hooks.onChange();
       } else if (data.type === "task") {
@@ -41,6 +47,7 @@ export function openStream(taskId, feed, hooks) {
         hooks.onChange();
       } else if (data.type === "history_end") {
         history = false;
+        hooks.onAgain();
         hooks.onChange(true);
       } else if (data.type === "usage") {
         refreshHours();

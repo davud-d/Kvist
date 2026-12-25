@@ -3,11 +3,12 @@
 
 import * as bridge from "./bridge.js";
 import { account, api, cannotRun, projectUrl, refreshKey, refreshTasks, sessionUrl, titleOf, workspaceOf } from "./cloud.js";
-import { t } from "./i18n.js";
+import { lang, t } from "./i18n.js";
 import { addNote, addPending, beginTurn, clearFeed, createAgent, dropPending, replayHistory } from "./reducer.js";
 import { parseImageGoal } from "./views/attachments.js";
 import { askToNotify } from "./notify.js";
-import { addAgent, announce, dispatch, removeAgent, setActive, setMode, setPref, store } from "./store.js";
+import { comingWindow } from "./live-screen.js";
+import { addAgent, announce, dispatch, personWindow, removeAgent, setActive, setMode, setPref, store } from "./store.js";
 import { openPaySheet } from "./views/pay-sheet.js";
 import { toast } from "./views/toast.js";
 
@@ -156,6 +157,21 @@ export async function openTask(task) {
   refreshSessions(workspace);
   await openSession(workspace, String(task.id), titleOf(task), task.public_id);
   announce({ kind: "agent", id: store.activeId });
+}
+
+/** "Connect" on the settings page: a task in which the sign-in window opens by itself, and where the first order can then be written. */
+export async function connectService(service) {
+  try {
+    const task = await api(`/api/services/${service}/connect`, { method: "POST", body: { language: lang.current } });
+    await openTask(task);
+    // Pressed twice, it is the same task, and its window may be open already.
+    const agent = store.agents.get(store.activeId);
+    if (!personWindow(agent)) dispatch(agent.id, comingWindow(service));
+    refreshTasks();
+  } catch (error) {
+    toast(error.localized || t("send failed"), "error");
+    wayOn(error.code);
+  }
 }
 
 /** Back to the home screen; the open tasks keep running and keep their place. */

@@ -38,10 +38,27 @@ export function announce(change) {
 
 export const active = () => store.agents.get(store.activeId) ?? null;
 
-function syncScreen() {
-  if (store.sheet && store.sheet.kind !== "screen") return;
+// What stands beside the chat by itself. A window the person signs in or pays in, and an order they have to look at, come
+// before anything else that is open there: Kvist waits for them.
+const OPENS_ITSELF = new Set(["screen", "window", "order"]);
+
+/** The window Kvist opened for the person alone (to sign in, to pay), if one is open. */
+export const personWindow = (agent) => [...(agent?.screens.values() ?? [])].find((view) => view.purpose) ?? null;
+/** The agent's own screens, which are only watched, unless it hands one over. */
+export const ownScreens = (agent) => [...(agent?.screens.values() ?? [])].filter((view) => !view.purpose);
+
+function wantedSheet() {
   const agent = active();
-  store.sheet = store.mode === "chat" && agent?.screens.size && !agent.screenDismissed ? { kind: "screen" } : null;
+  if (store.mode !== "chat" || !agent) return null;
+  if (personWindow(agent)) return { kind: "window" };
+  if (agent.order && !agent.orderDismissed) return { kind: "order" };
+  return ownScreens(agent).length && !agent.screenDismissed ? { kind: "screen" } : null;
+}
+
+function syncScreen() {
+  const wanted = wantedSheet();
+  if (store.sheet && !OPENS_ITSELF.has(store.sheet.kind) && (!wanted || wanted.kind === "screen")) return;
+  store.sheet = wanted;
 }
 
 export function addAgent(agent) {
@@ -86,7 +103,7 @@ export function dispatch(id, event, options) {
   const agent = store.agents.get(id);
   if (!agent) return;
   reduce(agent, event, options);
-  if (id === store.activeId && (event.type === "screen" || event.type === "cloud_task" || event.type === "remote_state")) syncScreen();
+  if (id === store.activeId && (event.type === "screen" || event.type === "order_page" || event.type === "command_result" || event.type === "cloud_task" || event.type === "remote_state")) syncScreen();
   if (id !== store.activeId && ["final", "input_request", "error"].includes(event.type)) agent.attention = true;
   announce({ kind: "agent", id });
 }
@@ -117,8 +134,17 @@ export function loadPrefs() {
 /** The side sheet shows one thing at a time; the same kind again closes it. */
 export function setSheet(sheet) {
   store.sheet = sheet && store.sheet?.kind === sheet.kind ? null : sheet;
-  if (active()?.screens.size) active().screenDismissed = store.sheet?.kind !== "screen";
+  const agent = active();
+  if (ownScreens(agent).length) agent.screenDismissed = store.sheet?.kind !== "screen";
+  if (agent?.order) agent.orderDismissed = store.sheet?.kind !== "order";
   announce({ kind: "sheet" });
+}
+
+/** The order is placed and has been read, or its page is gone: nothing of it stays beside the chat. */
+export function dropOrder(agent) {
+  agent.order = null;
+  if (agent.id === store.activeId) syncScreen();
+  announce({ kind: "agent", id: agent.id });
 }
 
 export function savePrefs() {

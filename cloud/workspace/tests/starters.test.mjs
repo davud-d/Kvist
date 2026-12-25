@@ -13,7 +13,7 @@ test("the starting lines are the phone page's file, unchanged", { skip: !existsS
 });
 
 test("every occupation has three lines and a fourth for a file, in both languages", () => {
-  assert.deepEqual(STARTERS.map((starter) => starter.id), ["accounting", "clinic", "shop", "business"]);
+  assert.deepEqual(STARTERS.map((starter) => starter.id), ["accounting", "clinic", "shop", "business", "home"]);
   for (const starter of STARTERS) {
     assert.equal(starter.lines.length, 3);
     assert.ok(starter.label.ru && starter.label.en);

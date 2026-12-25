@@ -520,6 +520,12 @@ dialog.tg-guide {
 @keyframes tg-tap { 0% { opacity: .55; } 65% { transform: scale(.95); } 100% { opacity: 1; } }
 
 .gmail { overflow-wrap: anywhere; scroll-margin-top: 5rem; }
+/* Food and shopping: a list, not a card for each. */
+.service { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-1) var(--s-4); padding: var(--s-3) 0; border-top: 1px solid var(--line); }
+.service:first-child { margin-top: var(--s-2); }
+.service:last-child { padding-bottom: 0; }
+.service p { margin: 0; }
+.service > [role="alert"] { grid-column: 1 / -1; }
 .gmail .row { align-items: center; }
 .gmail .small { color: var(--dim); }
 .gmail-consent { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }

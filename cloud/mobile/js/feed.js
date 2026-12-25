@@ -7,6 +7,8 @@
 // rev that rises whenever it changes, so the view redraws only what moved.
 
 import { parseImageGoal } from "./envelope.js";
+import { lang } from "./i18n.js";
+import { inToolWords } from "./tool-words.js";
 import { isDeck } from "./web/file-kinds.js";
 
 // The answer itself is the last action of a response; the core sends no result for it, so it is no card.
@@ -189,7 +191,8 @@ function arrived(feed, goal) {
 }
 
 /** Folds one core event into the feed. `replay` marks events loaded from history rather than live ones. */
-export function reduce(feed, ev, { replay = false } = {}) {
+export function reduce(feed, sent, { replay = false } = {}) {
+  const ev = inToolWords(sent, lang.current);
   if (!replay && LIFE.has(ev.type)) feed.lastLife = Date.now();
   switch (ev.type) {
     case "manifest":
@@ -243,7 +246,7 @@ export function reduce(feed, ev, { replay = false } = {}) {
     case "call_stream": {
       let call = feed.calls.get(ev.call_id);
       if (!call) {
-        call = push(feed, newCall({ callId: ev.call_id, actionType: ev.tool, label: ev.path || ev.tool, args: { path: ev.path }, stream: {} }));
+        call = push(feed, newCall({ callId: ev.call_id, actionType: ev.tool, label: ev.description || ev.path || ev.tool, args: { path: ev.path }, stream: {} }));
         feed.calls.set(ev.call_id, call);
       }
       if (!call.stream || call.phase !== "run") return;

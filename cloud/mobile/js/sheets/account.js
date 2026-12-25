@@ -12,6 +12,7 @@ import * as native from "../native.js";
 import { openSheet, toast } from "../sheet.js";
 import { advancedSheet } from "./advanced.js";
 import { paySheet, plansSheet } from "./billing.js";
+import { servicesSheet } from "./services.js";
 
 export function hoursCard(sub, closeSheet) {
   // A store app shows what the account has and sells nothing (native.storeBuild).
@@ -78,6 +79,8 @@ export function accountSheet({ go }) {
       return [
         hours,
         h("div", { class: "group" },
+          h("button", { class: "row", type: "button", onclick: () => servicesSheet({ go, leave: close }) },
+            icon("bag", 20), h("span", { class: "row-main" }, t("food and shopping")), icon("chevron-right", 18)),
           native.inApp() ? null : h("a", { class: "row", href: "/connections?mobile=1" },
             account.me?.gmail != null ? h("img", { src: "/assets/gmail.svg", width: 22, height: 17, alt: "" }) : null,
             "Telegram · Gmail"),

@@ -8,6 +8,7 @@
 
 import { account, api, ApiError, firstLine, isPlumbing, listItem, loginUrl, refreshHours, refreshProjects, refreshTasks, tasksOf, titleOf, WORKING, workspaceOf } from "./cloud.js";
 import { t } from "./i18n.js";
+import { openThings } from "./live-screen.js";
 
 const listeners = new Set();
 /** task id -> {agent, workspace, stop, lastSeq} */
@@ -40,7 +41,8 @@ const hello = (agent) => ({
 
 function connect(agent, taskId) {
   const known = seen.get(taskId) ?? 0;
-  const entry = { agent, lastSeq: known, socket: null, stopped: false, delay: 1000, announced: false };
+  const entry = { agent, lastSeq: known, socket: null, stopped: false, delay: 1000, announced: false,
+    beside: openThings((event) => emit(agent, event)) };
   live.set(taskId, entry);
   const open = () => {
     const scheme = location.protocol === "https:" ? "wss" : "ws";
@@ -84,12 +86,15 @@ function handle(agent, taskId, entry, data) {
       return;
     }
     if (isPlumbing(data.event, entry.announced)) return;
+    if (data.event.type === "screen" || data.event.type === "order_page") entry.beside.saw(data.event);
     emit(agent, sessionEvent({ ...data.event, at: data.at }, taskId));
   } else if (data.type === "task") {
     onTask(agent, entry, data.task);
   } else if (data.type === "usage") {
     // The meter moved: the hours left are now a little smaller.
     refreshHours();
+  } else if (data.type === "history_end") {
+    entry.beside.again();
   } else if (data.type === "resync") {
     entry.socket?.close();
   }
