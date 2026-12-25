@@ -25,7 +25,7 @@ const fn command(name: &'static str, en: &'static str, ru: &'static str) -> Comm
     Command { name, en, ru, needs_argument: false }
 }
 
-pub const COMMANDS: [Command; 46] = [
+pub const COMMANDS: [Command; 47] = [
     command("help", "Show the commands", "Показать команды"),
     command("new", "Start a new session (the current one is kept)", "Начать новую сессию (текущая сохранится)"),
     command("session", "Pick a session, or /session <name> to switch", "Выбрать сессию или /session <имя>"),
@@ -63,6 +63,7 @@ pub const COMMANDS: [Command; 46] = [
     command("rate", "Mark this session as a good or a bad training example", "Отметить сессию как хороший или плохой пример для обучения"),
     command("permissions", "Command rules (allow, host, ask, deny) and auto mode (not safe)", "Правила для команд (allow, host, ask, deny) и автоматический режим (небезопасно)"),
     command("website", "Build a website: Kvist interviews you, builds it and checks it", "Сделать сайт: Kvist расспросит, соберёт и проверит его"),
+    command("food", "Order food: Kvist fills the cart, you check it and pay", "Заказать еду: Kvist соберёт корзину, ты проверишь и оплатишь"),
     command("gmail", "Sign in to Gmail once and save the token", "Один раз войти в Gmail и сохранить токен"),
     command("telegram", "Sign in to Telegram once and save the session", "Один раз войти в Telegram и сохранить сессию"),
     command("revert", "Undo the agent's changes", "Отменить изменения агента"),
@@ -85,7 +86,7 @@ pub const COMMANDS: [Command; 46] = [
 
 /// The commands this interface answers itself (or the core expands as an ordinary request): they are
 /// offered whatever the manifest lists, since this core's command table carries none of them.
-const LOCAL: [&str; 7] = ["help", "website", "copy", "clear", "tui", "snow", "quit"];
+const LOCAL: [&str; 8] = ["help", "website", "food", "copy", "clear", "tui", "snow", "quit"];
 
 /// What `/help` prints: every command and what it does, as Markdown.
 pub fn help_text() -> String {
@@ -147,7 +148,7 @@ fn core_commands(commands: &[(String, String)]) -> Vec<&'static Command> {
 
 /// True for a typed name the core expands itself, so the line travels as an ordinary request.
 pub fn is_goal(name: &str) -> bool {
-    name == "website" || PLUGINS.lock().unwrap().iter().any(|command| command.name == name)
+    matches!(name, "website" | "food") || PLUGINS.lock().unwrap().iter().any(|command| command.name == name)
 }
 
 // The strings live as long as the program: a manifest arrives a few times per run with a handful of names.

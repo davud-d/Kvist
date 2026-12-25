@@ -22,6 +22,7 @@ Type `/` to see the list your interface has. Some interfaces offer the same thro
 | `/council <question>` | Four read-only members answer an architecture question |
 | `/gmail`, `/telegram` | Sign in once, so that Kvist can read and, with your yes, send |
 | `/website` | Kvist interviews you, builds a site and checks it |
+| `/food` | Order food in Kyrgyzstan or Uzbekistan: Kvist fills the cart, you check it and pay ([more](food.md)) |
 | `/export` | Import sessions from Claude Code, Codex, OpenCode, Cursor and others |
 
 `/best-of` and `/council` are missing in the Classic Legacy terminal.

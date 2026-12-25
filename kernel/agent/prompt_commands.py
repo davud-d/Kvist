@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-PROMPT_COMMANDS = ("website",)
+PROMPT_COMMANDS = ("website", "food")
 
 _COMMAND = re.compile(r"^/(?P<name>[\w-]+)(?:\s+(?P<request>.*))?$", re.DOTALL)
 

@@ -422,6 +422,8 @@ class LocalAgent:
         self.helpers = None if self.is_helper else HelperManager(self)
         self.scheduler = None if self.is_helper else Scheduler(self.session_workspace)
         self.images = ImageJobs()
+        # kernel.food.order.FoodOrder, made when the food skill is first attached.
+        self.food = None
         # Loading tiktoken's rank table costs tens of MiB and is unnecessary
         # for session recovery. A run starts loading it in the background;
         # count_tokens estimates until it lands.
@@ -975,7 +977,9 @@ class LocalAgent:
     def _has_news_for_this_conversation(self) -> bool:
         helpers_done = self.helpers is not None and self.helpers.has_finish_notice()
         timer_due = self.scheduler is not None and self.scheduler.has_due()
-        return helpers_done or timer_due or self.images.has_notice() or self.executor.jobs.has_unreported_finish()
+        food_answered = self.food is not None and self.food.has_notice()
+        return (helpers_done or timer_due or food_answered or self.images.has_notice()
+                or self.executor.jobs.has_unreported_finish())
 
     def _has_calendar_runs(self) -> bool:
         return self.scheduler is not None and self.scheduler.has_due_runs()
@@ -995,6 +999,8 @@ class LocalAgent:
         from kernel.agent.agent_runtime import _stop_left_running
 
         _stop_left_running(self, "task_finished")
+        if self.food is not None:
+            self.food.drop()
         if self.scheduler is not None:
             self.scheduler.clear_waits()
 
@@ -1039,6 +1045,8 @@ class LocalAgent:
             self.helpers.stop_all(reason)
         self.skills.finish_task(reason)
         self.images.stop_all()
+        if self.food is not None:
+            self.food.close()
         self.executor.jobs.stop_all()
         self.executor.scratchpad.clear()
         report = self.resources.shutdown(reason)
@@ -1271,6 +1279,7 @@ class LocalAgent:
         if woken:
             # Taken before anything can fail, so the same news never wakes the agent twice.
             from kernel.agent.agent_runtime import (
+                _collect_food_note,
                 _collect_helper_note,
                 _collect_image_note,
                 _collect_job_note,
@@ -1280,6 +1289,7 @@ class LocalAgent:
             _collect_job_note(self)
             _collect_helper_note(self)
             _collect_image_note(self)
+            _collect_food_note(self)
             _collect_schedule_note(self)
         self._state.message_id = end_session.next_message_id(self, from_person=not woken)
         self._state.user_goal = user_goal

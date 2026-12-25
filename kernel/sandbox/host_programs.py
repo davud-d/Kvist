@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import platform
 import shutil
+import sys
 from pathlib import Path
 
 _workspaces: set[Path] = set()
@@ -73,6 +74,22 @@ def host_program(name: str, workspace: str | Path | None = None) -> str | None:
         if found and _is_outside(found, roots):
             return found
     return None
+
+
+def host_environment() -> dict[str, str]:
+    """The environment for a graphical program of the person: without the libraries a frozen Kvist brought along."""
+    env = dict(os.environ)
+    if not getattr(sys, "frozen", False):
+        return env
+    # Nested cores can inherit another PyInstaller build in the original path.
+    original = env.pop("LD_LIBRARY_PATH_ORIG", "")
+    paths = [path for path in original.split(os.pathsep)
+             if path and Path(path).name != "_internal" and not Path(path).name.startswith("_MEI")]
+    if paths:
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(paths)
+    else:
+        env.pop("LD_LIBRARY_PATH", None)
+    return env
 
 
 def _is_outside(program: str, roots: set[Path]) -> bool:

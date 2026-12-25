@@ -178,6 +178,9 @@ def tools_digest(tools: list[dict[str, Any]]) -> str:
 class McpClient:
     """One running server: newline-delimited JSON-RPC 2.0 over its stdin and stdout."""
 
+    # How the person sees its calls: only a server built into Kvist has names of its own.
+    views: dict[str, dict[str, Any]] = {}
+
     def __init__(self, server: ServerConfig, *, workspace: Path, resources: ResourceManager, owner: Owner) -> None:
         self.server = server
         self._workspace = workspace

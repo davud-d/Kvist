@@ -422,6 +422,7 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
             _collect_job_note(self)
             _collect_helper_note(self)
             _collect_image_note(self)
+            _collect_food_note(self)
             _collect_schedule_note(self)
             _collect_page_note(self)
             _collect_settings_note(self)
@@ -610,6 +611,13 @@ def _collect_helper_note(self) -> None:
 def _collect_image_note(self) -> None:
     """Pictures that finished since the last request go into the next one, as facts."""
     text = self.images.take_notices()
+    if text:
+        self._state.job_note = f"{self._state.job_note}\n{text}".strip()
+
+
+def _collect_food_note(self) -> None:
+    """What the person decided on the order page goes into the next request, as a fact."""
+    text = self.food.take_notices() if self.food is not None else ""
     if text:
         self._state.job_note = f"{self._state.job_note}\n{text}".strip()
 

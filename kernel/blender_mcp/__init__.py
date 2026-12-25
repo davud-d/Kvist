@@ -16,6 +16,7 @@ from typing import BinaryIO
 from kernel.launcher import local_core_command
 from kernel.plugins.mcp import ServerConfig
 from kernel.plugins.paths import config_dir
+from kernel.sandbox.host_programs import host_environment
 from kernel.sandbox.redaction import sanitize_display_text
 
 SESSION = "KVIST_BLENDER_SESSION"
@@ -120,21 +121,12 @@ def start_window(filename: str = "") -> dict[str, str]:
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=root))
     session = {SESSION: str(folder), KEY: secrets.token_hex(32)}
-    env = {**os.environ, **session}
+    env = {**host_environment(), **session}
     system_bin = next((path for name, path in SYSTEM_BIN.items() if sys.platform.startswith(name)), None)
     if system_bin:
         # A distro Blender finds its Python's standard library through the first
         # python3.x on PATH; a uv or hand-built Python there crashes it.
         env["PATH"] = os.pathsep.join([system_bin, env.get("PATH", os.defpath)])
-    if getattr(sys, "frozen", False):
-        # Nested cores can inherit another PyInstaller build in the original path.
-        original = env.pop("LD_LIBRARY_PATH_ORIG", "")
-        paths = [path for path in original.split(os.pathsep)
-                 if path and Path(path).name != "_internal" and not Path(path).name.startswith("_MEI")]
-        if paths:
-            env["LD_LIBRARY_PATH"] = os.pathsep.join(paths)
-        else:
-            env.pop("LD_LIBRARY_PATH", None)
     try:
         process = _start_bridge(command, env)
     except (OSError, RuntimeError):

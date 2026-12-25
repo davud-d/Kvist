@@ -84,6 +84,7 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
         aliases=("permission",),
     ),
     SlashCommand("website", "Build a website: Kvist interviews you, builds it and checks it"),
+    SlashCommand("food", "Order food: Kvist fills the cart, you check it and pay (Kyrgyzstan, Uzbekistan)"),
     SlashCommand("gmail", "Sign in to Gmail once and save the account token"),
     SlashCommand("telegram", "Sign in to your personal Telegram account once and save the session"),
     SlashCommand("feedback", "Read the feedback Kvist drafted and send it as a GitHub issue, keep it or discard it"),

@@ -196,7 +196,7 @@ export async function sendGoal(agent, text, images = []) {
   if (agent.state === "asleep") await wake(agent);
   const slash = line.match(/^\/([\w-]+)(?:\s+(.*))?$/);
   const known = !images.length && slash && agent.manifest?.slash_commands?.some((c) => c.name === slash[1] || c.aliases?.includes(slash[1]));
-  if (known && slash[1] !== "website") {
+  if (known && !["website", "food"].includes(slash[1])) {
     runCommand(agent, slash[1], slash[2] ? slash[2].split(/\s+/) : []);
     return;
   }

@@ -74,6 +74,8 @@ packages = [
     "kernel.blender_mcp",
     "kernel.skills_bundled.blender",
     "kernel.browser_mcp",
+    "kernel.food",
+    "kernel.skills_bundled.food",
     "kernel.browser_mcp.firefox",
     "kernel.browser_mcp.page",
     "kernel.plugins.runner",
@@ -131,6 +133,8 @@ kvist_web = "frontends/web-local/kvist_web"
 # --skill-path bundled:<id>), so its manifest, instructions and own tests ship too.
 "kernel.browser_mcp.page" = ["*.js"]
 "kernel.browser_mcp.firefox" = ["*.js", "*.cfg"]
+"kernel.food" = ["page.html"]
+"kernel.skills_bundled.food" = ["manifest.json", "SKILL.md"]
 "kernel.skills_bundled.blender" = ["manifest.json", "SKILL.md"]
 "kernel.skills_bundled.browser" = ["manifest.json", "SKILL.md"]
 "kernel.skills_bundled.app_screen" = ["manifest.json", "SKILL.md"]
