@@ -1,16 +1,16 @@
 {
   "manifest_version": 1,
   "id": "food",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "plugin_api": 1,
   "kind": "instructions",
   "name": {"en": "Food order", "ru": "Заказ еды"},
   "summary": {
-    "en": "Attach food whenever the person wants something ordered or delivered: a meal, a cola, groceries, medicine, flowers, or asks what to eat nearby. Yandex Eda in Kyrgyzstan and Uzbekistan: finds restaurants and shops, fills the cart within the budget and shows it. The person pays.",
-    "ru": "Подключи food, когда человек хочет что-то заказать с доставкой: еду, колу, продукты, лекарства, цветы, или спрашивает, что поесть рядом. Яндекс Еда в Кыргызстане и Узбекистане: находит рестораны и магазины, собирает корзину в пределах бюджета и показывает. Платит человек."
+    "en": "Attach food whenever the person wants something ordered or delivered: a meal, a cola, groceries, medicine, flowers, or asks what to eat nearby. Yandex Eda in Russia, Kazakhstan, Belarus, Uzbekistan, Kyrgyzstan, Armenia: fills the cart within the budget and shows it. The person pays.",
+    "ru": "Подключи food, когда человек хочет что-то заказать с доставкой: еду, колу, продукты, лекарства, цветы, или спрашивает, что поесть рядом. Яндекс Еда в России, Казахстане, Беларуси, Узбекистане, Кыргызстане, Армении: собирает корзину в пределах бюджета и показывает. Платит человек."
   },
   "instructions": "SKILL.md",
   "platforms": ["linux", "darwin", "win32", "freebsd", "openbsd", "netbsd"],
-  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.4.0"},
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.5.0"},
   "capabilities": {"required": []}
 }

@@ -41,4 +41,11 @@ export const TEXTS = {
     over_: { ordered: ["Buyurtma qabul qilindi", "Bu varaqni yopishingiz mumkin. Yetkazish haqida Kvistdan so‘rang."], wrong: ["Kvistga qayting", "U nimani tuzatish kerakligini so‘raydi. Savat saqlandi, hech narsa to‘lanmadi."], expired: ["Buyurtma berilmadi", "Uzoq vaqt javob bo‘lmadi. Kvistdan buyurtmani yana ko‘rsatishni so‘rang: narxlar o‘zgargan bo‘lishi mumkin."], failed: ["To‘lov ochilmadi", "Hech narsa buyurtma qilinmadi. Kvistga qayting."], changing: ["Kvist buyurtmani o‘zgartiryapti", "Yangisi shu yerda o‘zi paydo bo‘ladi."], lost: ["Kvist yopildi", "Sahifa endi yangilanmaydi. Yandexdagi savat saqlangan."] },
   },
 };
-export const CURRENCY = { KGS: { ru: "сом", en: "som", ky: "сом", uz: "som" }, UZS: { ru: "сум", en: "sum", ky: "сум", uz: "so‘m" } };
+export const CURRENCY = {
+  KGS: { ru: "сом", en: "som", ky: "сом", uz: "som" },
+  UZS: { ru: "сум", en: "sum", ky: "сум", uz: "so‘m" },
+  RUB: { ru: "₽", en: "₽", ky: "₽", uz: "₽" },
+  KZT: { ru: "₸", en: "₸", ky: "₸", uz: "₸" },
+  BYN: { ru: "бел. руб.", en: "BYN", ky: "BYN", uz: "BYN" },
+  AMD: { ru: "драм", en: "dram", ky: "драм", uz: "dram" },
+};

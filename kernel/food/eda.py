@@ -33,13 +33,20 @@ class Country:
     host: str
     passport: str
     bbox: tuple[float, float, float, float]  # west, south, east, north
-    center: tuple[float, float]  # the capital: latitude, longitude
+    name_en: str
+    name_ru: str
 
 
-COUNTRIES = {
-    "kg": Country("kg", "eda.yandex.kg", "passport.yandex.kg", (69.2, 39.1, 80.3, 43.3), (42.8746, 74.6122)),
-    "uz": Country("uz", "eda.yandex.uz", "passport.yandex.uz", (55.9, 37.1, 73.2, 45.6), (41.3111, 69.2797)),
-}
+# The countries the site itself lists. Another one is a line here, its host in COOKIE_HOSTS of the browser bridge, its time
+# zones in order.py and its currency in page_files/texts.js.
+COUNTRIES = {country.code: country for country in (
+    Country("ru", "eda.yandex.ru", "passport.yandex.ru", (19.6, 41.1, 180.0, 81.9), "Russia", "Россия"),
+    Country("kz", "eda.yandex.kz", "passport.yandex.kz", (46.4, 40.5, 87.4, 55.5), "Kazakhstan", "Казахстан"),
+    Country("by", "eda.yandex.by", "passport.yandex.by", (23.1, 51.2, 32.8, 56.2), "Belarus", "Беларусь"),
+    Country("uz", "eda.yandex.uz", "passport.yandex.uz", (55.9, 37.1, 73.2, 45.6), "Uzbekistan", "Узбекистан"),
+    Country("kg", "eda.yandex.kg", "passport.yandex.kg", (69.2, 39.1, 80.3, 43.3), "Kyrgyzstan", "Кыргызстан"),
+    Country("am", "eats.yandex.com", "passport.yandex.com", (43.4, 38.8, 46.7, 41.4), "Armenia", "Армения"),
+)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -464,7 +471,10 @@ def read_cart(reply: dict[str, Any], host: str) -> Cart:
     delivery = money(data.get("decimal_delivery_fee"))
     service = money((data.get("expenses_holding") or {}).get("holding_amount"))
     known = sum((line.price * line.quantity for line in lines), Decimal(0)) + packaging + delivery + service
-    fees = [("packaging", packaging), ("delivery", delivery), ("service", service), ("other", total - known)]
+    other = total - known
+    if service and abs(other) < 1:
+        service, other = service + other, Decimal(0)  # this one fee comes rounded to a whole number
+    fees = [("packaging", packaging), ("delivery", delivery), ("service", service), ("other", other)]
     times = data.get("delivery_time") or {}
     place = data.get("place") or {}
     problems = tuple(_text(item.get("text") or item.get("message") or item.get("type"))

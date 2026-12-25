@@ -38,7 +38,14 @@ MAX_OFFERS = 6
 LANGUAGES = ("ru", "en", "ky", "uz")
 # Sections whose dishes go with any order: what the page offers to add.
 _SIDE_SECTIONS = ("добав", "допол", "соус", "хлеб", "напит", "гарнир", "салат", "sauce", "drink", "bread", "extra")
-_ZONES = {"Asia/Bishkek": "kg", "Asia/Tashkent": "uz", "Asia/Samarkand": "uz"}
+_ZONES = {
+    "ru": "Europe/Kaliningrad Europe/Moscow Europe/Kirov Europe/Volgograd Europe/Astrakhan Europe/Saratov Europe/Ulyanovsk "
+          "Europe/Samara Asia/Yekaterinburg Asia/Omsk Asia/Novosibirsk Asia/Barnaul Asia/Tomsk Asia/Novokuznetsk Asia/Krasnoyarsk "
+          "Asia/Irkutsk Asia/Chita Asia/Yakutsk Asia/Khandyga Asia/Vladivostok Asia/Ust-Nera Asia/Magadan Asia/Sakhalin "
+          "Asia/Srednekolymsk Asia/Kamchatka Asia/Anadyr",
+    "kz": "Asia/Almaty Asia/Qyzylorda Asia/Qostanay Asia/Aqtobe Asia/Aqtau Asia/Atyrau Asia/Oral",
+    "by": "Europe/Minsk", "uz": "Asia/Tashkent Asia/Samarkand", "kg": "Asia/Bishkek", "am": "Asia/Yerevan",
+}
 
 
 def _tool(name: str, description: str, properties: dict[str, Any] | None = None, required: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -97,18 +104,20 @@ READONLY = frozenset({"search", "enter_restaurant", "main_page", "list_dishes", 
 
 # What /food says to the person: no model is there to put it into words.
 _SAY: dict[str, dict[str, Any]] = {
-    "ru": {"country": "Где вы заказываете еду?", "countries": [{"value": "kg", "label": "Кыргызстан"}, {"value": "uz", "label": "Узбекистан"}],
+    "ru": {"country": "Где вы заказываете еду?", "countries": [{"value": one.code, "label": one.name_ru} for one in COUNTRIES.values()],
            "already": "Вход в Яндекс уже сохранён", "choices": [{"value": "keep", "label": "Оставить как есть"},
                                                               {"value": "again", "label": "Войти заново или в другой аккаунт"},
+                                                              {"value": "country", "label": "Заказывать в другой стране"},
                                                               {"value": "forget", "label": "Удалить вход и адреса"}],
            "ready": "Готово, вход сохранён. Теперь просто скажите, что заказать, например: «закажи колу и лепёшку».",
            "address": "Адрес доставки:", "no_address": "Адрес спрошу при первом заказе.",
            "guest": "Хорошо, пока без входа. Просто скажите, что заказать: войти понадобится только перед оплатой.",
            "forgotten": "Вход и адреса удалены с этого компьютера. В самом браузере вы остались в аккаунте.",
            "ok": "Понятно", "cancelled": "Вход отменён. Когда будете готовы, введите /food снова.", "failed": "Яндекс Еда не ответила как нужно:"},
-    "en": {"country": "Where do you order food?", "countries": [{"value": "kg", "label": "Kyrgyzstan"}, {"value": "uz", "label": "Uzbekistan"}],
+    "en": {"country": "Where do you order food?", "countries": [{"value": one.code, "label": one.name_en} for one in COUNTRIES.values()],
            "already": "The Yandex sign-in is already saved", "choices": [{"value": "keep", "label": "Leave it as it is"},
                                                                       {"value": "again", "label": "Sign in again or to another account"},
+                                                                      {"value": "country", "label": "Order in another country"},
                                                                       {"value": "forget", "label": "Delete the sign-in and the addresses"}],
            "ready": "Done, the sign-in is saved. Now just say what to order, for example: \"order a cola and some bread\".",
            "address": "The delivery address:", "no_address": "I will ask for the address with the first order.",
@@ -215,8 +224,8 @@ class FoodOrder:
             self._set_budget(budget)
         country = country or (self._eda.country.code if self._eda else "") or _remembered().get("country", "") or _local_country()
         if not country:
-            return ("Not begun yet: ask the person whether they are in Kyrgyzstan (kg) or Uzbekistan (uz), then call activate with the "
-                    "country.")
+            served = ", ".join(f"{one.name_en} ({one.code})" for one in COUNTRIES.values())
+            return f"Not begun yet: ask the person which country they are in, then call activate with it. Served: {served}."
         if self._eda is None or self._eda.country.code != country:
             self._begin(country)
         if sign_in_again:
@@ -256,9 +265,15 @@ class FoodOrder:
                     if choice == "forget":
                         self._forget_sign_in()
                         return self._tell(say, say["forgotten"])
-                    if choice != "again":
+                    if choice == "country":
+                        country = self._ui.choose_option(say["country"], say["countries"])
+                        if country not in COUNTRIES:
+                            return say["cancelled"]
+                        self._begin(country)
+                    elif choice == "again":
+                        self._eda.forget_sign_in()
+                    else:
                         return self._tell(say, self._ready_words(say))
-                    self._eda.forget_sign_in()
                 self._guest, self._address = False, None
                 if not self._sign_in():
                     return self._tell(say, say["guest"])
@@ -917,7 +932,7 @@ def _memory_file() -> Path:
 def _local_country() -> str:
     """The country by the computer's time zone, so an obvious question is not asked. Windows names zones differently: asked there."""
     zone = os.environ.get("TZ", "").lstrip(":") or os.path.realpath("/etc/localtime")
-    return next((country for name, country in _ZONES.items() if zone.endswith(name)), "")
+    return next((country for country, names in _ZONES.items() if zone.endswith(tuple(names.split()))), "")
 
 
 def _site_options(line: CartLine) -> list[dict[str, Any]]:

@@ -124,7 +124,8 @@
 
   // --- requests ------------------------------------------------------------------------------
 
-  const COOKIE_HOSTS = new Set(["eda.yandex.kg", "eda.yandex.uz"]);
+  const COOKIE_HOSTS = new Set(["eda.yandex.ru", "eda.yandex.kz", "eda.yandex.by", "eda.yandex.uz", "eda.yandex.kg",
+    "eats.yandex.com"]);
 
   const methods = {
     hello: () => ({ product: `${Services.appinfo.name} ${Services.appinfo.version}`, version: VERSION }),

@@ -8,7 +8,7 @@
   "desktop": {"version": "0.2.3", "digest": "sha256:7b24b151a5aa2783eac8d316fdfec8934e91801a35fc00d4e971a89320546d42"},
   "dive": {"version": "0.2.2", "digest": "sha256:ced01a2a2bfd22be077372b599cbf7a63f24fd63b692178ec2a700fec0509eb3"},
   "documents": {"version": "0.1.2", "digest": "sha256:2942831e8fdfdfb31f84ce969a9c89182b04d01aa57fed177ecc4ae74a2a81b0"},
-  "food": {"version": "0.4.0", "digest": "sha256:acedba952a26895dea0ccc727e91c81b076bbdcaab93f72f2d75a01ff771cb65"},
+  "food": {"version": "0.5.0", "digest": "sha256:1f7184d0fb697dea3f89347b602fd779ef154c2bae322eac6c65df68ed0879b8"},
   "gmail": {"version": "0.4.0", "digest": "sha256:8d091b814822d155b46b3d600c5e5ad946218dc8be309f469c65b6869273736b"},
   "kvist_docs": {"version": "0.1.30", "digest": "sha256:dfe2356ae82e8744b30f952f2fed51621d494aed02d030b7ba465af3bfdd37df"},
   "presentations": {"version": "0.1.0", "digest": "sha256:5ef7487a85ead0576ed5a1762359ae8ddba42570b4f3819ff430cb678eb0cbcc"},

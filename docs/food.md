@@ -1,14 +1,14 @@
 # Ordering food
 
 Kvist finds a restaurant or a shop, fills the cart and shows you the order. You check it and pay. It works with Yandex Eda in
-**Kyrgyzstan** and **Uzbekistan**, from Kvist on your own computer: meals, groceries, drinks, pharmacies, flowers.
+**Russia, Kazakhstan, Belarus, Uzbekistan, Kyrgyzstan and Armenia**, from Kvist on your own computer: meals, groceries, drinks, pharmacies, flowers.
 
 ## Once: the sign-in
 
 Type `/food`. Kvist asks whether it may order, opens the Yandex sign-in in your browser and waits in a dialog: "Did not open? Press C
 to copy the link". The dialog closes by itself once you are in. No model takes part in this. The sign-in, the country and the address
-are remembered. **Go on without signing in** puts it off until the payment. `/food` again lets you change the account or delete the
-sign-in.
+are remembered. **Go on without signing in** puts it off until the payment. `/food` again lets you change the account or the
+country, or delete the sign-in. Each country has a sign-in of its own.
 
 ## Then: just say it
 
@@ -57,6 +57,6 @@ FreeBSD, OpenBSD and NetBSD; name one in an unusual place with `KVIST_FOOD_BROWS
   changes. Then Kvist says so, and you can order in the Yandex Go app.
 - Restaurants and shops, but not Yandex's own grocery (Alma Go, Lavka): it works in another way.
 - In Kvist Cloud, ordering is not available: your Yandex sign-in would have to lie on a server.
-- Kvist does not order alcohol, tobacco, vapes or other adult goods for someone she knows to be under 18 (in Uzbekistan under 21
-  for alcohol, tobacco and nicotine). She knows it only from what the person told her; she does not check documents.
+- Kvist does not order alcohol, tobacco, vapes or other adult goods for someone she knows to be under 18 (in Uzbekistan and
+  Kazakhstan under 21 for alcohol, tobacco and nicotine). She knows it only from what the person told her; she does not check documents.
 - Kvist cannot tell what a menu leaves out. With an allergy, ask the restaurant.

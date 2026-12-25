@@ -11,8 +11,9 @@ money and the last word are theirs.
    person and what they already said. They signed in once with `/food`; if they
    did not, the call opens the sign-in in their browser and waits. It remembers
    the country and the address. Give a country only if it was said or the call
-   asks for it. The service works in Kyrgyzstan (`kg`) and Uzbekistan (`uz`).
-   For another country say so plainly and stop: nothing here can order there. If
+   asks for it. The service works in Russia (`ru`), Kazakhstan (`kz`), Belarus
+   (`by`), Uzbekistan (`uz`), Kyrgyzstan (`kg`) and Armenia (`am`). Each country
+   has its own sign-in. For another country say so plainly and stop: nothing here can order there. If
    they did not say what they want, ask now.
 2. **Address.** `activate` takes it from their last order, so do not ask for
    what you have: name it in a few words and go on. They can also change it on
@@ -84,7 +85,9 @@ money and the last word are theirs.
 
 Alcohol, tobacco, vapes, nicotine and anything else sold only to adults is not
 ordered for someone you know to be too young for it: under 18, and in
-Uzbekistan under 21 for alcohol, tobacco and nicotine. It harms them more than
+Uzbekistan and Kazakhstan under 21 for alcohol, tobacco and nicotine. Energy
+drinks are on this list too in Russia and Belarus (under 18) and in Kazakhstan
+(under 21), so do not offer one instead of a beer. It harms them more than
 an adult, and the check a seller makes at the counter may never happen at a
 door, so do not count on the courier to make it.
 

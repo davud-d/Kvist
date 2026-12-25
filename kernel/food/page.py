@@ -14,13 +14,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
+from kernel.food.eda import COUNTRIES
+
 _FOLDER = Path(__file__).with_name("page_files")
 _FILES = {"": ("index.html", "text/html; charset=utf-8"), "style.css": ("style.css", "text/css; charset=utf-8"),
           "app.js": ("app.js", "text/javascript; charset=utf-8"), "texts.js": ("texts.js", "text/javascript; charset=utf-8"),
           "GolosText.woff2": ("GolosText.woff2", "font/woff2"),
           "SofiaSansCondensed-Black.woff2": ("SofiaSansCondensed-Black.woff2", "font/woff2")}
 _POLICY = ("default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; "
-           "img-src https://eda.yandex.kg https://eda.yandex.uz https://avatars.mds.yandex.net; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+           "img-src " + " ".join(f"https://{country.host}" for country in COUNTRIES.values()) + " https://avatars.mds.yandex.net; "
+           "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 _ACTIONS = frozenset({"pay", "wrong", "close", "address", "quantity", "offer", "suggest"})
 _MAX_BODY = 8192
 # A tab in the background is let ask only about once a minute.

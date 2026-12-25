@@ -16,7 +16,7 @@
 
 - [A plugin in five minutes](PLUGINS-BEGINNERS.md), no programming needed
 - [Plugins](PLUGINS.md): your own slash command in one file
-- [Ordering food](food.md): Yandex Eda in Kyrgyzstan and Uzbekistan
+- [Ordering food](food.md): Yandex Eda in Russia, Kazakhstan, Belarus, Uzbekistan, Kyrgyzstan and Armenia
 - [Skills and MCP servers](SKILLS.md): tools the model can call, with permissions and a sandbox
 - [UI API](UI_API.md): your own interface or editor plugin on the stdio protocol
 - [How a tool call is shown](TOOL_VIEW.md)

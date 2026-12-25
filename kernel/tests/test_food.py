@@ -238,8 +238,10 @@ def test_the_time_zone_answers_for_the_country(food, monkeypatch):
     monkeypatch.undo()
     monkeypatch.setenv("TZ", ":Asia/Bishkek")
     assert order_module._local_country() == "kg"
-    monkeypatch.setenv("TZ", "Asia/Tashkent")
-    assert order_module._local_country() == "uz"
+    for zone, country in (("Asia/Tashkent", "uz"), ("Europe/Moscow", "ru"), ("Asia/Vladivostok", "ru"), ("Asia/Almaty", "kz"),
+                          ("Europe/Minsk", "by"), ("Asia/Yerevan", "am")):
+        monkeypatch.setenv("TZ", zone)
+        assert order_module._local_country() == country
     monkeypatch.setenv("TZ", "Europe/Paris")
     assert order_module._local_country() == ""
 
@@ -511,12 +513,34 @@ def test_a_stop_ends_the_wait_and_the_page_takes_no_answer(food):
 
 def test_a_bad_call_is_an_error_for_the_model_not_a_crash(food):
     client = FoodClient(food)
-    for name, arguments in (("pay", {}), ("activate", {"country": "ru", "language": "ru"}), ("search", {"text": "плов"})):
+    for name, arguments in (("pay", {}), ("activate", {"country": "fr", "language": "ru"}), ("search", {"text": "плов"})):
         assert client.call_tool(name, arguments, Control())["isError"]
 
 
 def test_every_tool_has_a_name_for_the_person():
     assert set(order_module.VIEWS) == {tool["name"] for tool in order_module.TOOLS}
+
+
+def test_every_country_is_known_everywhere_it_must_be():
+    from pathlib import Path
+
+    from kernel.food import page
+
+    kernel = Path(page.__file__).parents[1]
+    bridge = (kernel / "browser_mcp/firefox/bridge.js").read_text(encoding="utf-8")
+    hosts = bridge.split("COOKIE_HOSTS = new Set([")[1].split("])")[0]
+    skill = (kernel / "skills_bundled/food/SKILL.md").read_text(encoding="utf-8")
+    for country in eda_module.COUNTRIES.values():
+        assert f'"{country.host}"' in hosts and f"https://{country.host} " in page._POLICY
+        assert f"(`{country.code}`)" in skill and country.code in order_module._ZONES
+    assert hosts.count('"') == 2 * len(eda_module.COUNTRIES), "the bridge gives the cookies of no other site"
+
+
+def test_a_rounded_service_fee_is_made_exact_by_the_total():
+    cart = read_cart({"items": [{"id": 1, "item_id": 1, "name": "A", "price": 25}], "decimal_subtotal": "25", "decimal_total": "26.5",
+                      "expenses_holding": {"holding_amount": 2}}, "eda.yandex.by")
+
+    assert dict(cart.fees) == {"delivery": 0, "service": Decimal("1.5")}
 
 
 def test_the_real_total_stands_when_a_fee_has_no_name():
@@ -877,6 +901,15 @@ def test_the_command_asks_for_a_country_it_cannot_tell(command, monkeypatch):
     command.answers = ["uz"]
     assert "Done" in command.type("please")
     assert "Where do you order food?" in command.asked and command.agent.food._eda.country.code == "uz"
+
+
+def test_the_command_moves_to_another_country(command):
+    command.type()
+    command.asked.clear()
+    command.answers = ["country", "kz"]
+    assert command.type().startswith("Готово") and command.agent.food._eda.country.code == "kz"
+    assert command.asked == ["Вход в Яндекс уже сохранён", "Где вы заказываете еду?", "sign-in ru"]
+    assert order_module._remembered()["country"] == "kz"
 
 
 def test_a_cancelled_or_postponed_sign_in_is_said_plainly(command, monkeypatch):
