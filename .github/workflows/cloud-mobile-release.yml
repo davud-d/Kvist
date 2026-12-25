@@ -136,13 +136,14 @@ jobs:
           cd apps
           sha256sum Kvist-Cloud-android.apk Kvist-Cloud-ios-unsigned.ipa | tee SHA256SUMS
 
-      # No target_commitish: GitHub refuses it to the workflow's token when a workflow file changed since the release's commit,
-      # and an existing tag does not move by it anyway. The text names the commit.
+      # GitHub lets the workflow's token name only a commit whose workflow files are those of a branch's tip. A rerun of an old
+      # run is refused here ("Resource not accessible by integration") once a workflow file changed: start a new run instead.
       - name: Publish/update rolling release
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
           tag_name: latest-cloud-mobile-build
           name: "Kvist Cloud phone apps (rolling)"
+          target_commitish: ${{ github.sha }}
           body: |
             Built from `${{ github.sha }}` (`${{ github.ref_name }}`). The apps talk to **${{ env.CLOUD_URL }}**: the cloud there must already run this version (the `/m` page), or they show "No connection".
 
