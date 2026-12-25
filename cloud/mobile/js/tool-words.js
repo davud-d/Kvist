@@ -18,11 +18,14 @@ function actionOf({ kind, input }) {
   return ACTIONS[kind] ?? "other";
 }
 
+/** An address as people say it: without the letters every one of them begins with. */
+const plainTarget = (target) => (/^https?:\/\/\S+$/.test(target) ? target.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") : target);
+
 const nameOf = (tool, language) => tool.name?.[language] || tool.name?.en || "";
 
 /** "Поиск еды: лагман"; a command is named by what it is for, a question by its own words. */
 export function callLabel(tool, language) {
-  const name = nameOf(tool, language), target = String(tool.target ?? "").trim();
+  const name = nameOf(tool, language), target = plainTarget(String(tool.target ?? "").trim());
   if (tool.kind === "terminal") return tool.purpose || target || name;
   if (tool.kind === "question") return target || name;
   return name && target ? `${name}: ${target}` : name || target;

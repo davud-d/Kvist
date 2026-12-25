@@ -59,5 +59,5 @@ test("the head of the browser says what is done in it", () => {
   assert.equal(doing(agent, view), "");
   reduce(agent, step("1", { kind: "skill", name: { en: "Open page", ru: "Открытие страницы" }, target: "https://ozon.ru", skill: { en: "Browser", ru: "Браузер" }, input: {} }));
   reduce(agent, step("2", food));
-  assert.equal(doing(agent, view), "Открытие страницы: https://ozon.ru");
+  assert.equal(doing(agent, view), "Открытие страницы: ozon.ru");
 });

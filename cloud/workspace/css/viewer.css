@@ -14,7 +14,7 @@
 .viewer { flex: 1; min-height: 0; display: grid; grid-template: 1fr auto auto 1fr auto / minmax(0, 1fr); padding: 0 var(--s4) var(--s3); container-type: inline-size; }
 .viewer-stage { grid-row: 2; display: grid; place-items: center; }
 /* 1.6 is 1280 x 800, Kvist's own browser: the room is held before the first picture comes, so nothing jumps. */
-.viewer-frame { position: relative; display: grid; width: min(100cqw, calc((100dvh - 246px) * var(--ratio, 1.6))); aspect-ratio: var(--ratio, 1.6); border-radius: var(--r-md); overflow: hidden; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line), var(--shadow-2); }
+.viewer-frame { position: relative; display: grid; width: min(100cqw, calc((100dvh - 232px) * var(--ratio, 1.6))); aspect-ratio: var(--ratio, 1.6); border-radius: var(--r-md); overflow: hidden; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line), var(--shadow-2); }
 .viewer-frame > * { grid-area: 1 / 1; }
 .viewer-frame .live, .viewer-frame .live-picture, .viewer-past { width: 100%; height: 100%; }
 .viewer-frame .live-picture, .viewer-past { object-fit: contain; }
@@ -27,13 +27,13 @@
 .viewer.yours .viewer-frame { box-shadow: 0 0 0 2px var(--focus), var(--shadow-2); }
 
 /* The steps, oldest first, each with the picture of its moment. */
-.viewer-strip { grid-row: 3; display: flex; gap: var(--s2); min-height: 122px; margin-top: var(--s4); padding: 2px; overflow-x: auto; scrollbar-width: none; }
+.viewer-strip { grid-row: 3; display: flex; align-items: flex-start; gap: var(--s2); min-height: 108px; margin-top: var(--s4); padding: 2px; overflow-x: auto; scrollbar-width: none; }
 .viewer-strip::-webkit-scrollbar { display: none; }
 .viewer-step { flex: none; width: 124px; padding: 0; border: 0; background: transparent; color: var(--dim); font-size: var(--t-xs); text-align: left; cursor: pointer; }
 .viewer-step:first-child { margin-left: auto; }
 .viewer-step:last-child { margin-right: auto; }
 .viewer-step img { display: block; width: 100%; aspect-ratio: 1.6; object-fit: cover; object-position: top; border-radius: var(--r-xs); box-shadow: 0 0 0 1px var(--line); }
-.viewer-step span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin-top: 5px; overflow: hidden; line-height: 1.3; overflow-wrap: anywhere; }
+.viewer-step span { display: block; margin-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-step[aria-pressed="true"] { color: var(--text); }
 .viewer-step[aria-pressed="true"] img { box-shadow: 0 0 0 2px var(--text); }
 .viewer-note { grid-row: 5; display: flex; align-items: center; justify-content: center; gap: 6px; margin: var(--s3) 0 0; font-size: var(--t-xs); color: var(--faint); }

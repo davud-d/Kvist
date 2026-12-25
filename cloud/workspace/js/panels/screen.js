@@ -26,6 +26,9 @@ export function doing(agent, view) {
   return (calls.findLast((call) => call.phase === "run") ?? calls.at(-1))?.label ?? "";
 }
 
+/** Under a small picture there is room for what was touched; what was done to it is in the button's title and above the big one. */
+const caption = (label) => label.slice(label.indexOf(": ") + 1).trim();
+
 function makeViewer(view) {
   const key = `${view.agentId}:${view.screen_id}`;
   let live = null;
@@ -74,8 +77,8 @@ function makeViewer(view) {
     const state = JSON.stringify([steps.map((step) => step.id), looking]);
     if (state === shown) return;
     shown = state;
-    const buttons = steps.map((step) => h("button", { class: "viewer-step", type: "button", "aria-pressed": String(step.id === looking), title: step.label, onclick: () => look(step.id === looking ? "" : step.id) },
-      h("img", { src: step.url, alt: "" }), h("span", {}, step.label)));
+    const buttons = steps.map((step) => h("button", { class: "viewer-step", type: "button", "aria-pressed": String(step.id === looking), title: step.label, "aria-label": step.label, onclick: () => look(step.id === looking ? "" : step.id) },
+      h("img", { src: step.url, alt: "" }), h("span", {}, caption(step.label))));
     const atEnd = strip.scrollWidth - strip.scrollLeft - strip.clientWidth < 40;
     fill(strip, buttons);
     if (atEnd && !looking) strip.scrollLeft = strip.scrollWidth;
