@@ -876,7 +876,7 @@ def test_slash_commands_are_picked_out_of_prompt_text():
     assert parse_slash_command("  /effort high  ") == ("effort", ["high"])
     assert parse_slash_command("/ROLE coder") == ("role", ["coder"])
     assert parse_slash_command("fix the bug") is None
-    assert parse_slash_command("/food плов на двоих") is None, "the core expands it: it goes as a request"
+    assert parse_slash_command("/website сайт кофейни") is None, "the core expands it: it goes as a request"
     assert parse_slash_command("/") is None
 
 

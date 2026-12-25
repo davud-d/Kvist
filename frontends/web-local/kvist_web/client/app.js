@@ -475,8 +475,14 @@ function command(label) {
         openView(label.slice(5).toLowerCase());
 }
 const commands = () => openPalette('commands', paletteChoice);
-function runCommand({ name, turn, goal }) {
-    if (turn || goal) {
+// The core asks and waits by itself; its command_result says what came of it.
+function signInForFood() {
+    if (!state.selected) toast('Open a session first.');
+    else if (busy(state.execution)) toast('Wait for the current task to finish.');
+    else api.command(state.selected, 'food', []).catch(error => toast(error.message, true));
+}
+function runCommand({ name, turn }) {
+    if (turn) {
         // A question comes after the name; the person writes it, and Enter sends the whole line.
         prompt.value = `/${name} `;
         prompt.dispatchEvent(new Event('input'));
@@ -497,6 +503,8 @@ function runCommand({ name, turn, goal }) {
         newSession();
     else if (name === 'stop')
         command('Stop agent');
+    else if (name === 'food')
+        signInForFood();
     else
         openView(name);
 }

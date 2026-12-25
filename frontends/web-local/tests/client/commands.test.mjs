@@ -38,9 +38,9 @@ test('parseCommand: an unknown "/word" is reported, as typed', () => {
     assert.deepEqual(parseCommand('/фыв'), { unknown: '/фыв' });
 });
 
-test('parseCommand: /food goes to the agent as typed, bare or with a wish', () => {
-    assert.equal(parseCommand('/food'), null);
-    assert.equal(parseCommand('/food плов на двоих'), null);
+test('parseCommand: /food is a command, never a message for the model', () => {
+    assert.equal(parseCommand('/food').command.name, 'food');
+    assert.equal(parseCommand('/food плов на двоих').command.name, 'food');
     assert.deepEqual(matchCommands('fo').map(c => c.name), ['food']);
 });
 

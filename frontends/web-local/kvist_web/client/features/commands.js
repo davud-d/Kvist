@@ -9,8 +9,7 @@ export const COMMANDS = [
     { name: 'diff', description: 'Show the changes Kvist made in this session' },
     { name: 'files', description: 'Show the files Kvist read and changed' },
     { name: 'stop', description: 'Stop the current task' },
-    // A request the core expands itself: it goes as typed, with or without words after the name.
-    { name: 'food', goal: true, description: 'Order food: Kvist fills the cart, you check it and pay on this computer' },
+    { name: 'food', description: 'Sign in to Yandex Eda once, on this computer; then just tell Kvist what to order' },
     // Turns of the agent (UI_API.md section 8c): with a question the whole line goes to the core as a goal, and
     // the core runs it as a command; bare, the menu only completes the name.
     { name: 'council', turn: true, description: 'Ask four read-only members a question: /council <question>' },
@@ -44,7 +43,7 @@ export function parseCommand(text, commands = COMMANDS) {
         return null;
     const word = latin(match[1]);
     const command = commands.find(item => names(item).includes(word));
-    if (command?.goal || command?.turn && match[2]?.trim())
+    if (command?.turn && match[2]?.trim())
         return null;
     return command ? { command } : { unknown: `/${match[1]}` };
 }

@@ -57,13 +57,15 @@ TOOLS = [
            "language": {"type": "string", "enum": list(LANGUAGES), "description": "The language you speak with the person: "
                         "the dialog and the order page use it."},
            "sign_in_again": {"type": "boolean", "description": "Forget the kept sign-in and ask for a new one."}}, ("language",)),
-    _tool("search", "Find restaurants by a dish, a cuisine or a name. Without text: what is open nearby.", {"text": _WORDS}),
-    _tool("enter_restaurant", "Go into a restaurant: its sections, delivery terms and the cart there.",
+    _tool("search", "Find restaurants and shops by a dish, a product, a cuisine or a name. Without text: the restaurants open "
+          "nearby, or the shops with shops=true (groceries, drinks, pharmacy, flowers).",
+          {"text": _WORDS, "shops": {"type": "boolean"}}),
+    _tool("enter_restaurant", "Go into a restaurant or a shop: its sections, delivery terms and the cart there.",
           {"restaurant": {**_WORDS, "description": "The id from search."}}, ("restaurant",)),
     _tool("main_page", "Leave the restaurant and return to the search. Its cart is kept."),
-    _tool("list_dishes", "The dishes of this restaurant with prices, 40 per page.",
+    _tool("list_dishes", "The dishes of this restaurant with prices, 40 per page. In a shop: the goods of one section.",
           {"section": _WORDS, "offset": {"type": "integer", "minimum": 0}}),
-    _tool("find_dish", "Exact search inside this restaurant: by letters of the name or description, or by dish id. A few "
+    _tool("find_dish", "Exact search inside this restaurant or shop: by letters of the name or description, or by dish id. A few "
           "matches come with their description and options.", {"text": _WORDS, "section": _WORDS}, ("text",)),
     _tool("change_cart", "Set how many of a dish are in the cart (0 removes it), or change the budget. Without arguments: "
           "show the cart. Always answers with every price and the full total.",
@@ -91,6 +93,29 @@ VIEWS = {name: {"name": {"en": en, "ru": ru}, "target": target} for name, en, ru
     ("request_confirmation", "Show the order", "Показ заказа", ""),
     ("forget_sign_in", "Forget the sign-in", "Удаление входа", ""))}
 READONLY = frozenset({"search", "enter_restaurant", "main_page", "list_dishes", "find_dish", "order_status"})
+
+
+# What /food says to the person: no model is there to put it into words.
+_SAY: dict[str, dict[str, Any]] = {
+    "ru": {"country": "Где вы заказываете еду?", "countries": [{"value": "kg", "label": "Кыргызстан"}, {"value": "uz", "label": "Узбекистан"}],
+           "already": "Вход в Яндекс уже сохранён", "choices": [{"value": "keep", "label": "Оставить как есть"},
+                                                              {"value": "again", "label": "Войти заново или в другой аккаунт"},
+                                                              {"value": "forget", "label": "Удалить вход и адреса"}],
+           "ready": "Готово, вход сохранён. Теперь просто скажите, что заказать, например: «закажи колу и лепёшку».",
+           "address": "Адрес доставки:", "no_address": "Адрес спрошу при первом заказе.",
+           "guest": "Хорошо, пока без входа. Просто скажите, что заказать: войти понадобится только перед оплатой.",
+           "forgotten": "Вход и адреса удалены с этого компьютера. В самом браузере вы остались в аккаунте.",
+           "ok": "Понятно", "cancelled": "Вход отменён. Когда будете готовы, введите /food снова.", "failed": "Яндекс Еда не ответила как нужно:"},
+    "en": {"country": "Where do you order food?", "countries": [{"value": "kg", "label": "Kyrgyzstan"}, {"value": "uz", "label": "Uzbekistan"}],
+           "already": "The Yandex sign-in is already saved", "choices": [{"value": "keep", "label": "Leave it as it is"},
+                                                                      {"value": "again", "label": "Sign in again or to another account"},
+                                                                      {"value": "forget", "label": "Delete the sign-in and the addresses"}],
+           "ready": "Done, the sign-in is saved. Now just say what to order, for example: \"order a cola and some bread\".",
+           "address": "The delivery address:", "no_address": "I will ask for the address with the first order.",
+           "guest": "Okay, without signing in for now. Just say what to order: the sign-in is needed only before the payment.",
+           "forgotten": "The sign-in and the addresses are deleted from this computer. In the browser itself you stay signed in.",
+           "ok": "Got it", "cancelled": "The sign-in was cancelled. When you are ready, type /food again.", "failed": "Yandex Eda did not answer properly:"},
+}
 
 
 @dataclass(slots=True)
@@ -124,6 +149,7 @@ class FoodOrder:
         self._place: Place | None = None
         self._menu: list[Dish] = []
         self._cart: Cart | None = None
+        self._goods: dict[str, int] = {}  # a shop's sections by name; its goods are fetched as they are asked for
         self._sides: list[Dish] = []
         self._budget: Decimal | None = None
         self._checked: tuple[str, str] | None = None
@@ -212,22 +238,47 @@ class FoodOrder:
                         + "; ".join(f"{number}. {saved.text}" for number, saved in enumerate(others, 1)))
         return "\n".join(line for line in said if line)
 
-    def begin(self, language: str, stopped: Callable[[], bool]) -> str:
-        """``/food`` typed by the person: the sign-in at once. What to tell them when it did not come to an order, else ""."""
+    def set_up(self, language: str, stopped: Callable[[], bool]) -> str:
+        """``/food`` typed by the person: the sign-in, kept from then on. What came of it, in their language."""
         with self._lock:
             self._spoken, self._stopped = language, stopped
+            _remember({"language": language})
+            say = _SAY["en" if language == "en" else "ru"]
             country = (self._eda.country.code if self._eda else "") or _remembered().get("country", "") or _local_country()
-            if not country:
-                return ""  # the model asks for the country, then signs in
+            country = country or self._ui.choose_option(say["country"], say["countries"])
+            if country not in COUNTRIES:
+                return say["cancelled"]
             if self._eda is None:
                 self._begin(country)
             try:
-                self._sign_in()
+                if self._eda.signed_in and self._sign_in():
+                    choice = self._ui.choose_option(say["already"], say["choices"])
+                    if choice == "forget":
+                        self._forget_sign_in()
+                        return self._tell(say, say["forgotten"])
+                    if choice != "again":
+                        return self._tell(say, self._ready_words(say))
+                    self._eda.forget_sign_in()
+                self._guest, self._address = False, None
+                if not self._sign_in():
+                    return self._tell(say, say["guest"])
+                self._usual_address(country, True)
             except signin.NotSignedIn as error:
                 return error.person["en" if language == "en" else "ru"]
             except EdaError as error:
-                return str(error)
-            return ""
+                return f"{say['failed']} {error}"
+            _remember({"country": country})
+            return self._tell(say, self._ready_words(say))
+
+    def _tell(self, say: dict[str, Any], words: str) -> str:
+        """The outcome as a dialog: some interfaces show a command's result for a few seconds only."""
+        self._ui.choose_option(words, [{"value": "ok", "label": say["ok"]}])
+        return words
+
+    def _ready_words(self, say: dict[str, Any]) -> str:
+        if self._address is None:
+            self._usual_address(self._eda.country.code, True)
+        return say["ready"] + (f" {say['address']} {self._address.text}." if self._address else f" {say['no_address']}")
 
     def _begin(self, country: str) -> None:
         self._withdraw()
@@ -289,9 +340,11 @@ class FoodOrder:
         self._address, self._saved, self._guest = None, [], False
         return "The Yandex sign-in and the addresses Kvist kept are deleted. The person stays signed in in their own browser."
 
-    def _search(self, text: str = "") -> str:
+    def _search(self, text: str = "", shops: bool = False) -> str:
         eda, address = self._ready()
-        places = eda.search(text, address) if text else eda.nearby(address)
+        places = eda.search(text, address) if text else eda.shops(address) if shops else eda.nearby(address)
+        if text and shops:
+            places = [place for place in places if place.get("business") != "restaurant"]
         if not places:
             return "Nothing found. Try a shorter or different word."
         return "id | restaurant | delivery | rating | dishes\n" + "\n".join(_place_row(place) for place in places[:PAGE])
@@ -302,16 +355,20 @@ class FoodOrder:
         if not place.delivers:
             other = f" Its branch {place.other_branch} is nearer: enter that one." if place.other_branch not in ("", place.slug) else ""
             raise EdaError(f"{place.name} does not deliver to {address.text}.{other}")
-        menu = eda.menu(restaurant, address)
+        menu = [] if place.is_shop else eda.menu(restaurant, address)
+        goods = eda.shop_sections(place.slug, address) if place.is_shop else {}
         self._withdraw()
-        self._place, self._menu, self._cart, self._sides = place, menu, eda.cart(place, address), []
+        self._place, self._menu, self._goods, self._cart, self._sides = place, menu, goods, eda.cart(place, address), []
         sections: dict[str, int] = {}
         for dish in menu:
             sections[dish.section] = sections.get(dish.section, 0) + 1
         said = [f"{place.name}, rating {place.rating or 'unknown'}, {place.minutes or '?'} min. {place.terms}".strip()]
         if not place.open_now:
             said.append("It is closed right now.")
-        said.append("Sections: " + ", ".join(f"{name} ({count})" for name, count in sections.items()))
+        if place.is_shop:
+            said.append(f"A shop: find_dish looks its goods up. Sections: {', '.join(goods)}")
+        else:
+            said.append("Sections: " + ", ".join(f"{name} ({count})" for name, count in sections.items()))
         if self._cart.lines:
             said.append("There are dishes in this cart already, maybe from an earlier time. Tell the person.\n" + self._cart_text())
         return "\n".join(said)
@@ -329,6 +386,11 @@ class FoodOrder:
         return "id | dish | price | weight | options\n" + "\n".join(rows) + more
 
     def _find_dish(self, text: str, section: str = "") -> str:
+        if self._inside().is_shop:
+            goods = self._keep_goods(self._eda.shop_search(self._place.slug, text, self._address))
+            if not goods:
+                return f"Nothing here matches {text!r}. Sections: {', '.join(self._goods)}"
+            return "id | product | price | weight | options\n" + "\n".join(_dish_row(dish) for dish in goods[:PAGE])
         dishes = self._in_section(section)
         words = _fold(text).split()
         found = ([dish for dish in dishes if dish.id == text]
@@ -341,13 +403,22 @@ class FoodOrder:
         return "\n\n".join(_dish_card(dish) for dish in found)
 
     def _in_section(self, section: str) -> list[Dish]:
-        self._inside()
+        if self._inside().is_shop:
+            name = next((name for name in self._goods if section and _fold(section) in _fold(name)), "")
+            if not name:
+                raise EdaError(f"Name one section of the shop: {', '.join(self._goods)}")
+            return self._keep_goods(self._eda.shop_section(self._place.slug, self._goods[name], self._address))
         if not section:
             return self._menu
         dishes = [dish for dish in self._menu if _fold(section) in _fold(dish.section)]
         if not dishes:
             raise EdaError(f"No section {section!r}. Sections: {', '.join(dict.fromkeys(dish.section for dish in self._menu))}")
         return dishes
+
+    def _keep_goods(self, goods: list[Dish]) -> list[Dish]:
+        known = {dish.id for dish in goods}
+        self._menu = [*goods, *(dish for dish in self._menu if dish.id not in known)]
+        return goods
 
     def _change_cart(self, dish: str = "", quantity: int = 1, options: list[str] | None = None,
                      budget: float | None = None) -> str:
@@ -366,7 +437,7 @@ class FoodOrder:
     def _put(self, eda: Eda, place: Place, address: Address, dish_id: str, quantity: int, options: list[str] | None) -> None:
         dish = next((dish for dish in self._menu if dish.id == dish_id), None)
         if dish is None:
-            raise EdaError("This restaurant has no dish with that id; take it from list_dishes or find_dish.")
+            raise EdaError("There is nothing with that id here; take it from list_dishes or find_dish.")
         if quantity and not dish.available:
             raise EdaError(f"{dish.name} is not available now.")
         chosen = choose_options(dish, options or []) if quantity else []
@@ -790,6 +861,8 @@ def _place_row(place: dict[str, Any]) -> str:
     minutes = _shown(place.get("delivery")) or next((value for value in values if "–" in value), "")
     dishes = "; ".join(f"{item.get('title')} {item.get('price')}" for item in (place.get("items") or [])[:3])
     name = _shown(place.get("title") or place.get("name"))
+    if (place.get("business") or (place.get("brand") or {}).get("business") or "restaurant") != "restaurant":
+        name += " (shop)"
     if not place.get("available", True):
         name += " (closed)"
     return " | ".join((str(place.get("slug") or ""), name, minutes, rating, " ".join(dishes.split())))

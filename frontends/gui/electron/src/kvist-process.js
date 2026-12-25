@@ -9,8 +9,8 @@ const { PROTOCOL_VERSION } = require("./protocol-state")
 // stands. Killed before that, nobody knows what the command did, and the task cannot be continued.
 const LEAVE_MS = 10000
 
-// The commands of UI_API.md §8c that are turns of the agent; the only ones this app starts as commands.
-const TURN_COMMANDS = new Set(["council", "best-of"])
+// The commands this app starts as commands: the turns of UI_API.md §8c and the sign-in for food orders.
+const TURN_COMMANDS = new Set(["council", "best-of", "food"])
 
 class NdjsonDecoder {
   constructor(onValue, onError) {

@@ -5337,7 +5337,13 @@ def _stdio_service_login(ctx: CommandContext, name: str) -> CommandResult:
     return CommandResult(True, result["note"], {"connected_services": sorted(connected_services())})
 
 
+def _stdio_food(ctx: CommandContext) -> CommandResult:
+    """The sign-in for food orders. The order itself is an ordinary request: "order me a cola"."""
+    return CommandResult(True, ctx.session.agent.skills.sign_in_for_food(" ".join(ctx.args)))
+
+
 STDIO_COMMANDS: dict[str, CommandHandler] = {
+    "food": _stdio_food,
     "gmail": lambda ctx: _stdio_service_login(ctx, "gmail"),
     "telegram": lambda ctx: _stdio_service_login(ctx, "telegram"),
     "commit-message": _stdio_commit_message,
@@ -6026,6 +6032,11 @@ def main() -> None:
             # A bare Enter is a no-op in every shell. Re-prompt silently instead
             # of answering it with a "describe the task" lecture.
             if not user_goal:
+                continue
+            if user_goal.split(maxsplit=1)[0].lower() == "/food":
+                with paused_interactive_screen(interactive_screen):
+                    said = agent.skills.sign_in_for_food(user_goal[len("/food"):].strip())
+                console.print(_display_text(said, "green"))
                 continue
             if user_goal.split(maxsplit=1)[0].lower() in ("/gmail", "/telegram"):
                 from kernel.plugins.service_connect import connect_service

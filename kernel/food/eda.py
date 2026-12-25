@@ -101,6 +101,10 @@ class Place:
     terms: str
     other_branch: str
 
+    @property
+    def is_shop(self) -> bool:
+        return self.business != "restaurant"
+
 
 @dataclass(frozen=True, slots=True)
 class CartLine:
@@ -234,13 +238,42 @@ class Eda:
     def search(self, text: str, address: Address) -> list[dict[str, Any]]:
         reply = self.call("POST", "/eats/v1/full-text-search/v1/search", {"text": text, "location": _point(address)})
         blocks = [block for block in _list(reply, "blocks") if block.get("type") == "places"]
-        return [place for block in blocks for place in _list(block, "payload")]
+        return [place for block in blocks for place in _list(block, "payload") if place.get("business", "restaurant") in _SERVED]
 
     def nearby(self, address: Address) -> list[dict[str, Any]]:
         reply = self.call("POST", "/eats/v1/layout-constructor/v1/layout", {"location": _point(address)})
         lists = _list(reply.get("data") or {}, "places_v2_lists")
         return [place for block in lists if "CLOSED" not in str(block.get("template_name"))
                 for place in _list(block.get("payload") or {}, "places")]
+
+    def shops(self, address: Address) -> list[dict[str, Any]]:
+        """Shops are not in the list of places; the main page shows them in rows of their own."""
+        reply = self.call("POST", "/eats/v1/layout-constructor/v1/layout", {"location": _point(address)})
+        found: dict[str, dict[str, Any]] = {}
+        for blocks in (reply.get("data") or {}).values():
+            for block in blocks if isinstance(blocks, list) else []:
+                payload = block.get("payload") if isinstance(block, dict) else None
+                for place in _list(payload, "places"):
+                    if (place.get("brand") or {}).get("business") == "shop":
+                        found.setdefault(str(place.get("slug")), place)
+        return list(found.values())
+
+    def shop_sections(self, slug: str, address: Address) -> dict[str, int]:
+        reply = self.call("POST", "/api/v2/menu/goods?auto_translate=false", {"slug": slug, "maxDepth": 0, **_point(address)})
+        return {_text(section.get("name")): section["id"] for section in _list(reply.get("payload") or {}, "categories")
+                if section.get("available", True) and isinstance(section.get("id"), int)}
+
+    def shop_section(self, slug: str, section: int, address: Address) -> list[Dish]:
+        reply = self.call("POST", "/api/v2/menu/goods/get-categories?auto_translate=false", {
+            "slug": slug, "categories": [{"id": section, "min_items_count": 1, "max_items_count": 200}], **_point(address)})
+        goods = [_dish(item, _text(part.get("name"))) for part in _list(reply, "categories") for item in _list(part, "items")]
+        return list({dish.id: dish for dish in goods}.values())
+
+    def shop_search(self, slug: str, text: str, address: Address) -> list[Dish]:
+        reply = self.call("POST", "/api/v1/menu/search", {
+            "place_slug": slug, "text": text, "location": {"lat": address.latitude, "lon": address.longitude}})
+        products = [item for block in _list(reply, "blocks") for item in _list(block.get("payload") or {}, "products")]
+        return list({dish.id: dish for dish in (_dish(item, "") for item in products)}.values())
 
     def place(self, slug: str, address: Address) -> Place:
         query = urlencode({**_point(address), "shippingType": "delivery"})
@@ -287,6 +320,10 @@ class Eda:
 
 _CAPTCHA = ("Yandex asks to confirm that a person is there. Ask the person to open Yandex Eda in their browser and pass the check, "
             "then call activate with sign_in_again.")
+
+
+# Yandex's own grocery (Alma Go, Lavka) is in the same lists, but its goods come from another service.
+_SERVED = frozenset({"restaurant", "shop"})
 
 
 def _point(address: Address) -> dict[str, float]:
@@ -400,9 +437,9 @@ def _dish(item: dict[str, Any], section: str) -> Dish:
     full = money(item.get("decimalPrice") or item.get("price"))
     promo = item.get("decimalPromoPrice") or item.get("promoPrice")
     return Dish(
-        id=str(item.get("id")), name=_text(item.get("name")), section=section, price=money(promo) if promo else full,
+        id=str(item.get("id") or item.get("uid")), name=_text(item.get("name")), section=section, price=money(promo) if promo else full,
         full_price=full, weight=_text(item.get("weight")), description=_text(item.get("description")),
-        available=bool(item.get("available", True)), groups=tuple(_group(group) for group in _list(item, "optionsGroups")),
+        available=bool(item.get("available", True)), groups=tuple(_group(group) for group in _list(item, "optionsGroups") or _list(item, "optionGroups")),
         contents=next((_text(part) for part in _list(item, "descriptions")
                        if _text(part.get("title")).casefold() in _CONTENTS_TITLES), ""))
 
@@ -445,14 +482,22 @@ def _line(item: dict[str, Any], host: str) -> CartLine:
     groups = _list(item, "item_options")
     picture = str(((item.get("place_menu_item") or {}).get("picture") or {}).get("uri") or "")
     return CartLine(
-        id=str(item.get("id")), dish=str(item.get("item_id")), name=_text(item.get("name")),
+        id=str(item.get("id")), dish=str(item.get("item_id") or item.get("item_uid")), name=_text(item.get("name")),
         options=tuple(_text(option.get("name")) for group in groups for option in _list(group, "group_options")),
         chosen=tuple((str(group.get("group_id")), tuple(
             str(option.get("id")) for option in _list(group, "group_options") for _ in range(int(option.get("quantity") or 1))))
             for group in groups),
         quantity=int(item.get("quantity") or 1), weight=_text(item.get("weight")),
         price=money(item["decimal_promo_price"]) if item.get("decimal_promo_price") else full, full_price=full,
-        picture=f"https://{host}{picture.replace('{w}', '300').replace('{h}', '300')}" if picture.startswith("/images/") else "")
+        picture=_picture(picture, host))
+
+
+def _picture(address: str, host: str) -> str:
+    """Dishes have a path on the site itself, goods of shops a full address on Yandex's picture host."""
+    address = address.replace("{w}", "300").replace("{h}", "300")
+    if address.startswith("/images/"):
+        return f"https://{host}{address}"
+    return address if address.startswith("https://avatars.mds.yandex.net/") else ""
 
 
 def read_orders(reply: dict[str, Any]) -> list[dict[str, str]]:

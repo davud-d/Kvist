@@ -18,6 +18,8 @@ from kernel.food.window import WindowError, open_window
 
 GUEST = "guest"
 WAIT_SECONDS = 15 * 60.0
+# The bridge answers a moment before the browser that starts has its first window.
+START_SECONDS = 25.0
 POLL_SECONDS = 1.5
 
 
@@ -65,17 +67,20 @@ class Tab:
 
 def open_in_person_browser(url: str) -> Tab | None:
     """A new front tab in the browser that has the bridge; None when no running browser has it."""
-    driver = open_bridge()
-    if driver is None:
-        return None
-    try:
-        tab = driver.new_tab()
-        driver.navigate(tab, url)
-        driver.activate(tab)
-    except DriverError:
-        driver.close()
-        raise
-    return Tab(driver, tab, own_window=False)
+    deadline = time.monotonic() + START_SECONDS
+    while (driver := open_bridge()) is not None:
+        try:
+            tab = driver.new_tab()
+            driver.navigate(tab, url)
+            driver.activate(tab)
+        except DriverError:
+            driver.close()
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(1.0)
+        else:
+            return Tab(driver, tab, own_window=False)
+    return None
 
 
 def open_tab(url: str) -> Tab:

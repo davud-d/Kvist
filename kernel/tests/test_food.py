@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -803,47 +804,144 @@ def test_the_answer_is_news_that_wakes_the_agent(agent):
     assert "declined" in agent._state.job_note
 
 
-def test_every_frontend_learns_of_the_command_and_the_cloud_does_not(monkeypatch):
+def test_the_command_is_the_cores_own_and_not_the_clouds(monkeypatch):
+    from kernel.main import STDIO_COMMANDS
     from kernel.protocol.core_manifest import build_manifest
 
     def offered():
-        return {entry["name"]: entry.get("via") for entry in build_manifest(commands=("role",))["slash_commands"]}
+        return {entry["name"]: entry.get("via") for entry in build_manifest(commands=tuple(STDIO_COMMANDS))["slash_commands"]}
 
     monkeypatch.delenv("KVIST_CLOUD_WORKSPACE", raising=False)
-    assert offered()["food"] == "goal"
+    assert offered()["food"] == "core"
     monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
     assert "food" not in offered()
 
 
-def test_the_command_signs_in_before_the_model_is_asked(agent, monkeypatch):
-    order, asked = [], []
-    monkeypatch.setattr(agent._ui._ui, "confirm", lambda title, *_: order.append(title) or True, raising=False)
+@pytest.fixture
+def command(agent, monkeypatch):
+    """/food in an agent whose model must never be asked; ``asked`` are the questions, ``answers`` the choices."""
+    command = SimpleNamespace(asked=[], answers=[], told=[], allow=True)
+    monkeypatch.setattr(agent, "_run_turn", lambda *_args, **_options: pytest.fail("the model was asked"))
+    monkeypatch.setattr(agent, "confirm_action", lambda *_: pytest.fail("the classifier was asked"))
     monkeypatch.setattr(order_module, "Eda", FakeEda)
     monkeypatch.setattr(order_module, "_local_country", lambda: "kg")
-    monkeypatch.setattr(signin, "sign_in", lambda _eda, _ui, language, *_rest: order.append(f"sign-in {language}"))
-    monkeypatch.setattr(agent, "_run_turn", lambda goal, *_args, **_options: asked.append(goal) or "done")
 
-    assert agent.run("/food") == "done"
-    assert order == ["Разрешить Kvist заказывать еду?", "sign-in ru"] and "skills attach food" in asked[0]
+    def confirm(title, *_):
+        command.asked.append(title)
+        return command.allow
+
+    def choose(title, options, *_):
+        if options[0]["value"] == "ok":
+            command.told.append(title)
+            return "ok"
+        command.asked.append(title)
+        return command.answers.pop(0)
+
+    def sign_in(eda, _ui, language, *_rest):
+        command.asked.append(f"sign-in {language}")
+        eda.signed_in, eda.saved = True, SAVED
+        return True
+
+    monkeypatch.setattr(agent._ui._ui, "confirm", confirm, raising=False)
+    monkeypatch.setattr(agent._ui._ui, "choose_option", choose, raising=False)
+    monkeypatch.setattr(signin, "sign_in", sign_in)
+    command.type = lambda words="": agent.skills.sign_in_for_food(words)
+    command.agent = agent
+    return command
+
+
+def test_the_command_signs_in_and_is_done(command):
+    said = command.type()
+    assert command.asked == ["Разрешить Kvist заказывать еду?", "sign-in ru"]
+    assert command.told == [said], "the outcome stays on the screen until it is read"
+    assert said.startswith("Готово, вход сохранён.") and "Адрес доставки: Чуй 419, кв 5." in said
+    assert not command.agent.skills.mcp_attached, "the tools come with the order, not with the sign-in"
+
+    command.asked.clear()
+    command.answers = ["keep"]
+    assert command.type().startswith("Готово") and command.asked == ["Вход в Яндекс уже сохранён"]
+    command.answers = ["forget"]
+    assert "удалены" in command.type()
+    assert command.agent.food._eda.signed_in is False
+
+
+def test_the_permission_is_the_persons_even_in_auto_mode(command, monkeypatch):
+    monkeypatch.setattr(type(command.agent), "auto_approval", property(lambda _agent: True))
+    command.allow = False
+    assert command.type() == "Хорошо, ничего не сохраняю. Если передумаете, введите /food снова."
+    assert command.asked == ["Разрешить Kvist заказывать еду?"]
+
+
+def test_the_command_asks_for_a_country_it_cannot_tell(command, monkeypatch):
+    monkeypatch.setattr(order_module, "_local_country", lambda: "")
+    command.answers = ["uz"]
+    assert "Done" in command.type("please")
+    assert "Where do you order food?" in command.asked and command.agent.food._eda.country.code == "uz"
+
+
+def test_a_cancelled_or_postponed_sign_in_is_said_plainly(command, monkeypatch):
+    monkeypatch.setattr(signin, "sign_in", lambda *_args: False)
+    assert "пока без входа" in command.type()
 
     def cancelled(*_args):
         raise signin.NotSignedIn("for the model", "Вход отменён.", "Cancelled.")
 
-    agent.food._guest = False
     monkeypatch.setattr(signin, "sign_in", cancelled)
-    assert agent.run("/food плов") == "Вход отменён."
-    assert len(asked) == 1, "the model is not asked about an order that did not begin"
+    assert command.type() == "Вход отменён."
 
 
-def test_auto_mode_leaves_the_permission_to_the_person(agent, monkeypatch):
+COLA = {"id": 0, "uid": "d9e0-cola", "name": "Напиток Coca-Cola 2 л", "available": True, "decimalPrice": "176.00",
+        "decimalPromoPrice": "158.00", "optionGroups": [], "weight": "2 л"}
+
+
+def test_a_shop_is_searched_not_read_whole(food, monkeypatch):
     asked = []
-    monkeypatch.setattr(type(agent), "auto_approval", property(lambda _agent: True))
-    monkeypatch.setattr(type(agent.executor.approvals), "grant_command", lambda *_: None, raising=False)
-    monkeypatch.setattr(agent, "confirm_action", lambda *_: pytest.fail("the classifier was asked"))
-    monkeypatch.setattr(agent, "_run_turn", lambda *_args, **_options: pytest.fail("the model was asked"))
-    monkeypatch.setattr(order_module, "_local_country", lambda: "kg")
-    monkeypatch.setattr(agent._ui._ui, "confirm", lambda title, *_: asked.append(title) and False, raising=False)
+    shop = replace(place("aziya"), business="shop", name="Азия")
+    monkeypatch.setattr(FakeEda, "place", lambda *_args: shop)
+    monkeypatch.setattr(FakeEda, "menu", lambda *_args: pytest.fail("a shop has no menu"))
+    monkeypatch.setattr(FakeEda, "shop_sections", lambda *_args: {"Вода и напитки": 12881}, raising=False)
+    goods = [eda_module._dish(COLA, "")]
+    monkeypatch.setattr(FakeEda, "shop_search", lambda _self, slug, text, _address: asked.append((slug, text)) or goods, raising=False)
+    monkeypatch.setattr(FakeEda, "shop_section", lambda _self, _slug, section, _address: asked.append(section) or goods, raising=False)
+    activate(food, country="kg", address="Чуй")
+    food.call("check_address", {"choose": 2})
 
-    said = agent.run("/food")
-    assert asked == ["Разрешить Kvist заказывать еду?"]
-    assert said == "Хорошо, ничего не сохраняю. Если передумаете, введите /food снова."
+    assert "A shop" in food.call("enter_restaurant", {"restaurant": "aziya"})
+    assert "d9e0-cola | Напиток Coca-Cola 2 л | 158 (was 176) | 2 л" in food.call("find_dish", {"text": "кола"})
+    assert "Coca-Cola" in food.call("list_dishes", {"section": "напитки"})
+    assert asked == [("aziya", "кола"), 12881]
+    with pytest.raises(EdaError, match="Вода и напитки"):
+        food.call("list_dishes", {})
+    food._put(food._eda, shop, food._address, "d9e0-cola", 1, None)
+    assert [line[0] for line in food._eda.lines.values()] == ["d9e0-cola"]
+
+
+def test_a_shops_line_in_the_cart_is_known_by_its_long_id():
+    cart = read_cart({"items": [{"id": 5, "item_id": 0, "item_uid": "d9e0-cola", "name": "Cola", "decimal_price": "176", "place_menu_item": {
+        "picture": {"uri": "https://avatars.mds.yandex.net/get-eda/1/2/{w}x{h}"}}}], "decimal_total": "176"}, "eda.yandex.kg")
+    assert cart.lines[0].dish == "d9e0-cola" and cart.lines[0].picture == "https://avatars.mds.yandex.net/get-eda/1/2/300x300"
+    assert eda_module._picture("https://elsewhere.example/x.png", "eda.yandex.kg") == ""
+
+
+def test_a_browser_still_starting_is_waited_for(monkeypatch):
+    tries = []
+
+    def new_tab():
+        tries.append(1)
+        if len(tries) < 3:
+            raise signin.DriverError("new_tab: gBrowser is undefined")
+        return "t1"
+
+    driver = SimpleNamespace(new_tab=new_tab, navigate=lambda *_args: None, activate=lambda _tab: None, close=lambda: None)
+    monkeypatch.setattr(signin, "open_bridge", lambda: driver)
+    monkeypatch.setattr(signin.time, "sleep", lambda _seconds: None)
+    assert signin.open_in_person_browser("https://example.org").id == "t1" and len(tries) == 3
+
+
+def test_yandexs_own_grocery_is_left_out(web):
+    import httpx
+
+    places = [{"slug": "a", "business": "restaurant"}, {"slug": "b", "business": "shop"}, {"slug": "c", "business": "yango_tech_grocery"}]
+    web.answer = lambda _request: httpx.Response(200, json={"blocks": [{"type": "places", "payload": places}]})
+    found = Eda(eda_module.COUNTRIES["kg"], "ru").search("кола", HOME)
+    assert [place["slug"] for place in found] == ["a", "b"]

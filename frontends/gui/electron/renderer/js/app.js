@@ -518,11 +518,11 @@
 
   // `/council <question>` and `/best-of [N] <task>` are turns that a command starts (UI_API.md §8c): shown as a request,
   // run in a core of their own that exits with the command's `command_result`; without a question the line is completed.
-  async function startTurnCommand(name, question) {
+  async function startTurnCommand(name, question, bare = false) {
     if (state.running) return
-    if (!question) return composer.setText(`/${name} `)
+    if (!question && !bare) return composer.setText(`/${name} `)
     if (!(await ensureConfigSafe())) return
-    const text = `/${name} ${question}`
+    const text = `/${name} ${question}`.trim()
     showView("thread")
     thread.addUser(text)
     thread.markLiveStart()
@@ -532,7 +532,7 @@
     renderEmpty()
     void root.kvist.inputHistoryAdd(text).catch(() => {})
     try {
-      await root.kvist.command(name, question.split(/\s+/), state.workspace, composer.options())
+      await root.kvist.command(name, question.split(/\s+/).filter(Boolean), state.workspace, composer.options())
     } catch (error) {
       failTask(error.message)
     }
@@ -655,6 +655,7 @@
       case "command_result":
         // A turn's result is its `final`; what is left to say is a command the core refused or a turn that failed.
         if (!event.ok && !event.effects?.stopped) thread.apply({ type: "notice", level: "error", text: String(event.message || "").split(" / ")[0] })
+        else if (event.name === "food") thread.apply({ type: "notice", level: "info", text: event.message })
         return
       case "neighbors":
         state.neighbors = { count: event.count, overlap: event.overlap }
@@ -803,7 +804,7 @@
       { name: "resume", icon: "undo", label: "Resume the unfinished task", run: () => (state.hasCheckpoint ? void resumeTask() : K.toast("Nothing to resume here.")) },
       { name: "council", icon: "sparkle", label: "Ask four read-only members: /council <question>", run: (question) => void startTurnCommand("council", question) },
       { name: "best-of", icon: "branch", label: "Run several executors on a task and pick one: /best-of [N] <task>", run: (question) => void startTurnCommand("best-of", question) },
-      { name: "food", icon: "sparkle", label: "Order food: Kvist fills the cart, you check it and pay", run: (wish) => void startTask(`/food ${wish}`.trim(), []) },
+      { name: "food", icon: "sparkle", label: "Sign in to Yandex Eda once; then just tell Kvist what to order", run: () => void startTurnCommand("food", "", true) },
       { name: "review", icon: "review", label: "Open the review panel", run: () => review.setOpen(true) },
       { name: "commit", icon: "branch", label: "Commit the working tree", run: () => void commit() },
       { name: "commands", icon: "terminal", label: "Show the commands drawer", run: () => drawer.setOpen(true) },

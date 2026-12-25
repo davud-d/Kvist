@@ -45,7 +45,7 @@ export const COMMANDS: readonly SlashCommand[] = [
   { name: "restart", route: "core", hint: "Start Kvist again in this session, on the newest installed version" },
   { name: "permissions", route: "core", hint: "Command rules (allow | host | ask | deny | remove | check) and auto mode (not safe)" },
   { name: "website", route: "goal", hint: "Build a website: Kvist interviews you, builds it and checks it" },
-  { name: "food", route: "goal", hint: "Order food: Kvist fills the cart, you check it and pay" },
+  { name: "food", route: "core", hint: "Sign in to Yandex Eda once; then just tell Kvist what to order" },
   { name: "gmail", route: "core", hint: "Sign in to Gmail once and save the token" },
   { name: "telegram", route: "core", hint: "Sign in to Telegram once and save the session" },
   { name: "revert", route: "core", hint: "Undo the agent's changes" },

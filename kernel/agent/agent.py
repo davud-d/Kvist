@@ -120,7 +120,7 @@ from kernel.agent.steering import Steering
 from kernel.agent import unsend
 from kernel.agent.cancellable_call import call_cancellable, iterate_cancellable
 from kernel.agent.image_generation import ImageJobs
-from kernel.agent.prompt_commands import expand_prompt_command, prompt_command
+from kernel.agent.prompt_commands import expand_prompt_command
 from kernel.agent.shell_mode import (
     model_request,
     person_view,
@@ -1131,13 +1131,6 @@ class LocalAgent:
                 except PluginError as error:
                     self._ui.print_final(str(error), [], outcome="incomplete")
                     return str(error)
-            if prompt_command(typed_goal) == "food" and not active_task and not self.is_helper:
-                # Asked at once: what the person does first (allow it, sign in) needs no model, which may think for a minute.
-                self._reset_cancel()
-                problem = self.skills.begin_food(language_text)
-                if problem:
-                    self._ui.print_final(problem, [], outcome="incomplete")
-                    return problem
             if typed is not None and typed_shell is None and plugin is None:
                 _, language_text = expand_prompt_command(typed)
             can_unsend = self.config.interactive and not self.is_helper and typed_shell is None and plugin is None

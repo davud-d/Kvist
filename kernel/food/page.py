@@ -20,7 +20,7 @@ _FILES = {"": ("index.html", "text/html; charset=utf-8"), "style.css": ("style.c
           "GolosText.woff2": ("GolosText.woff2", "font/woff2"),
           "SofiaSansCondensed-Black.woff2": ("SofiaSansCondensed-Black.woff2", "font/woff2")}
 _POLICY = ("default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; "
-           "img-src https://eda.yandex.kg https://eda.yandex.uz; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+           "img-src https://eda.yandex.kg https://eda.yandex.uz https://avatars.mds.yandex.net; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 _ACTIONS = frozenset({"pay", "wrong", "close", "address", "quantity", "offer", "suggest"})
 _MAX_BODY = 8192
 # A tab in the background is let ask only about once a minute.

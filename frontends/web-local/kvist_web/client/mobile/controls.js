@@ -98,9 +98,14 @@ export function createControls(ctx) {
     function run(name) {
         if (name === 'model' || name === 'reasoning' || name === 'role') return choose(name);
         if (name === 'diff') return diff();
-        if (name === 'btw' || name === 'food') {
+        if (name === 'food') {
             closeMenu();
-            ctx.prefill(`/${name} `);
+            if (ctx.busy()) ctx.toast(t('busyNow'));
+            return ctx.selection() && !ctx.busy() ? api.command(ctx.selection(), 'food', []) : Promise.resolve();
+        }
+        if (name === 'btw') {
+            closeMenu();
+            ctx.prefill('/btw ');
             return Promise.resolve();
         }
         if (name === 'new') {

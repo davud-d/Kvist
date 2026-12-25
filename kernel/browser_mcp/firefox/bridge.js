@@ -48,8 +48,11 @@
   const windows = () => [...Services.wm.getEnumerator("navigator:browser")].filter(win => !win.closed && win.gBrowser);
   const frontWindow = () => {
     const win = Services.wm.getMostRecentWindow("navigator:browser");
-    if (!win) throw new BridgeError("the browser has no window open");
-    return win;
+    if (win?.gBrowser) return win;
+    // A window that is still opening has no tabs yet.
+    const ready = windows()[0];
+    if (!ready) throw new BridgeError("the browser has no window open");
+    return ready;
   };
 
   class BridgeError extends Error {

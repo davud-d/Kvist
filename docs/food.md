@@ -1,20 +1,24 @@
 # Ordering food
 
-Kvist finds a restaurant, reads its menu, fills the cart and shows you the order. You check it and pay. It works with
-Yandex Eda in **Kyrgyzstan** and **Uzbekistan**, from Kvist on your own computer.
+Kvist finds a restaurant or a shop, fills the cart and shows you the order. You check it and pay. It works with Yandex Eda in
+**Kyrgyzstan** and **Uzbekistan**, from Kvist on your own computer: meals, groceries, drinks, pharmacies, flowers.
 
-## How to order
+## Once: the sign-in
 
-Say what you want, or type `/food`:
+Type `/food`. Kvist asks whether it may order, opens the Yandex sign-in in your browser and waits in a dialog: "Did not open? Press C
+to copy the link". The dialog closes by itself once you are in. No model takes part in this. The sign-in, the country and the address
+are remembered. **Go on without signing in** puts it off until the payment. `/food` again lets you change the account or delete the
+sign-in.
+
+## Then: just say it
 
 ```text
-/food plov for two, up to 1500 som
+order a cola and some bread
+plov for two, up to 1500 som
 ```
 
-1. The first time, Kvist asks whether it may order food and opens the Yandex sign-in in your browser. A dialog waits: "Did not
-   open? Press C to copy the link". It closes by itself once you are in. This happens once: the sign-in, the country and the
-   address are remembered. **Go on without signing in** puts it off until the payment.
-2. Kvist finds a restaurant and fills the cart by itself, without a browser window. The address comes from your last order.
+1. Kvist understands by itself that this is an order. The address comes from your last one.
+2. It finds a restaurant or a shop and fills the cart, without a browser window. One order is one place.
 3. When the order is ready, its page opens in your browser: dishes with their contents, packaging, delivery, the service fee and
    the full total. There you can change quantities, add what the restaurant offers and choose another address; the total is counted
    again at once.
@@ -42,7 +46,7 @@ FreeBSD, OpenBSD and NetBSD; name one in an unusual place with `KVIST_FOOD_BROWS
 - **The kept sign-in opens your whole Yandex account**, mail and disk included: Yandex has no separate one for food. It lies in
   `~/.kvist/plugins/data/food/`, in a file only your user can read. Kvist sends it to the site of Yandex Eda and nowhere else, and
   the model never sees it. On a computer you share, or if that is too much, use **Go on without signing in**.
-- To delete the sign-in and the remembered address, ask: "forget my Yandex sign-in". To end it at Yandex too, sign out of all
+- To delete the sign-in and the remembered address, type `/food` and choose it, or ask: "forget my Yandex sign-in". To end it at Yandex too, sign out of all
   devices in your Yandex ID.
 - After the sign-in Kvist reads your latest orders and saved addresses, to know where to deliver and whether an order went through.
 - Yandex sees the searches and the delivery address, as on its site. The model you use sees them too, and what you order.
@@ -51,6 +55,6 @@ FreeBSD, OpenBSD and NetBSD; name one in an unusual place with `KVIST_FOOD_BROWS
 
 - Yandex has no official interface for ordering, so Kvist uses the requests of its site. They may stop working when the site
   changes. Then Kvist says so, and you can order in the Yandex Go app.
-- Restaurants only, without grocery shops.
+- Restaurants and shops, but not Yandex's own grocery (Alma Go, Lavka): it works in another way.
 - In Kvist Cloud, ordering is not available: your Yandex sign-in would have to lie on a server.
 - Kvist cannot tell what a menu leaves out. With an allergy, ask the restaurant.
