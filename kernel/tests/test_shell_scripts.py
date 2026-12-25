@@ -2,6 +2,7 @@
 """run_shell scripts: a shell adds its syntax, and no command gets a right it does not have alone."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import time
@@ -424,6 +425,8 @@ def test_a_script_has_the_whole_shell(tmp_path):
 @needs_bubblewrap
 @pytest.mark.parametrize("shell", ["zsh", "bash", "sh"])
 def test_a_script_cannot_read_a_masked_secret_or_leave_the_workspace(tmp_path, shell):
+    if shutil.which(shell, path=os.defpath) is None:
+        pytest.skip(f"the system has no {shell}")
     workspace, outside = tmp_path / "work", tmp_path / "outside"
     workspace.mkdir()
     outside.mkdir()

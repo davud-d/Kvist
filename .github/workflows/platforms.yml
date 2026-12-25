@@ -77,9 +77,10 @@ jobs:
             requirements.txt
             requirements-dev.txt
 
-      - name: Install Bubblewrap
+      # zsh too: it is the first shell Kvist takes for scripts, and its sandbox test is skipped without it.
+      - name: Install Bubblewrap and zsh
         if: matrix.bubblewrap
-        run: sudo apt-get install -y --no-install-recommends bubblewrap
+        run: sudo apt-get install -y --no-install-recommends bubblewrap zsh
 
       # PuTTY is the ssh client on Windows, so the tests that run its plink and puttygen need it on every system.
       - name: Install PuTTY (Linux)

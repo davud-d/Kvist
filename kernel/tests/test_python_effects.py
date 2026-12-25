@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import time
 
 import pytest
@@ -424,7 +425,9 @@ def test_a_target_nobody_asked_for_says_nothing(project):
 
 @needs_bubblewrap
 @pytest.mark.parametrize(("command", "name", "before", "after"), [
-    ("make", "Makefile", "all:\n\tls\n", "all:\n\twc -l a.txt\n"), ("node x.js", "x.js", "1", "2"),
+    ("make", "Makefile", "all:\n\tls\n", "all:\n\twc -l a.txt\n"),
+    pytest.param("node x.js", "x.js", "1", "2",
+                 marks=pytest.mark.skipif(shutil.which("node", path=os.defpath) is None, reason="the system has no node")),
 ])
 def test_a_yes_holds_for_the_text_of_any_language(project, command, name, before, after):
     terminal, _person, classifier = auto(project)
