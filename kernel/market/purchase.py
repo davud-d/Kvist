@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """The tools of the ``marketplace`` skill: find a thing on Ozon or Wildberries, look at it, fill the cart.
 
-Each shop has a tab and a lock of its own, so the two can be searched at the same time. The last tool puts the shop's own
+Each shop has a place and a lock of its own, so the two can be searched at the same time. The last tool puts the shop's own
 cart in front of the person: the pickup point, the delivery day and the payment are chosen there, by them.
 """
 from __future__ import annotations
@@ -45,6 +45,7 @@ TOOLS = [
     _tool("show_cart", "Always last. Put the shop's cart in front of the person, in their browser: they check it, choose the "
           "pickup point and pay.", {"shop": _SHOP}, ("shop",)),
     _tool("order_status", "The page of the person's orders in the shop, as text.", {"shop": _SHOP}, ("shop",)),
+    _tool("forget_sign_in", "Delete the sign-in Kvist keeps for a shop, when the person asks for it.", {"shop": _SHOP}, ("shop",)),
 ]
 # How the person sees each step (docs/TOOL_VIEW.md).
 VIEWS = {name: {"name": {"en": en, "ru": ru}, "target": target} for name, en, ru, target in (
@@ -53,14 +54,16 @@ VIEWS = {name: {"name": {"en": en, "ru": ru}, "target": target} for name, en, ru
     ("cart", "Read the cart", "Чтение корзины", "{shop}"),
     ("change_cart", "Change the cart", "Изменение корзины", "{product}"),
     ("show_cart", "Show the cart", "Показ корзины", "{shop}"),
-    ("order_status", "Order status", "Состояние заказа", "{shop}"))}
+    ("order_status", "Order status", "Состояние заказа", "{shop}"),
+    ("forget_sign_in", "Forget the sign-in", "Удаление входа", "{shop}"))}
 READONLY = frozenset({"search", "look", "cart", "order_status"})
 
 
 class Purchase:
     """One agent's shopping."""
 
-    def __init__(self) -> None:
+    def __init__(self, ui: Any, language: Callable[[], str]) -> None:
+        self._ui, self._language = ui, language
         self._lock = threading.Lock()
         self._tabs: dict[str, ShopTab] = {}
         self._budgets: dict[str, Decimal] = {}
@@ -75,6 +78,14 @@ class Purchase:
         for tab in tabs.values():
             tab.close()
 
+    def rest(self) -> None:
+        """A task ended: a view nobody sees is closed, so it takes no memory and another Kvist can use the sign-in."""
+        with self._lock:
+            tabs = [tab for tab in self._tabs.values() if tab.unseen]
+        for tab in tabs:
+            with tab.lock:
+                tab.close()
+
     def call(self, name: str, arguments: dict[str, Any], stopped: Callable[[], bool] = lambda: False) -> str:
         schema = next((tool["inputSchema"] for tool in TOOLS if tool["name"] == name), None)
         if schema is None:
@@ -83,7 +94,7 @@ class Purchase:
             raise ShopError("; ".join(errors))
         code = arguments.get("shop") or _named(arguments["product"])[0]
         with self._lock:
-            tab = self._tabs.setdefault(code, ShopTab(SHOPS[code]))
+            tab = self._tabs.setdefault(code, ShopTab(SHOPS[code], self._ui, self._language))
         with tab.lock:
             tab.stopped = stopped
             given = {key: value for key, value in arguments.items() if key != "shop"}
@@ -122,11 +133,13 @@ class Purchase:
         return "\n".join(rows)
 
     def _cart(self, tab: ShopTab) -> str:
+        tab.need_account()
         return self._cart_text(tab, tab.cart())
 
     def _change_cart(self, tab: ShopTab, product: str, quantity: int, size: str = "", budget: float | None = None) -> str:
         if budget is not None:
             self._set_budget(tab.shop.code, budget)
+        tab.need_account()
         number = _named(product)[1]
         line = _find(tab.lines(), number, size)
         if not quantity:
@@ -150,15 +163,26 @@ class Purchase:
         return note + self._cart_text(tab, cart)
 
     def _show_cart(self, tab: ShopTab) -> str:
+        tab.need_account()
         cart = tab.cart()
         if not cart["lines"]:
             raise ShopError("The cart is empty.")
-        tab.show()
-        return (f"{self._cart_text(tab, cart)}\n\nThe cart of {tab.shop.name} is in front of the person in their browser. Finish now: say what "
-                "is in it and the total, and that they choose the pickup point and pay there themselves. Nothing is ordered yet, and "
-                "Kvist is not told when they pay: order_status shows it if they ask.")
+        link = tab.shop.home.rstrip("/") + tab.shop.cart
+        where = (f"The cart of {tab.shop.name} is open in the person's browser." if tab.show_cart() else
+                 f"No browser opened. Give the person the link to the cart: {link}")
+        same = (f" It is the cart of their account, so it is the same in the {tab.shop.name} app on their phone: say so, since their browser "
+                "may not be signed in.") if tab.unseen else ""
+        return (f"{self._cart_text(tab, cart)}\n\n{where}{same} Finish now: say what is in it and the total, and that they choose the pickup "
+                "point and pay there themselves. Nothing is ordered yet, and Kvist is not told when they pay: order_status shows it if they ask.")
+
+    def _forget_sign_in(self, tab: ShopTab) -> str:
+        if not tab.unseen:
+            raise ShopError(f"Kvist keeps no sign-in for {tab.shop.name}: it is the one of the person's browser, and they sign out there.")
+        tab.forget()
+        return f"The sign-in to {tab.shop.name} is deleted from this computer. The person stays signed in on their other devices."
 
     def _order_status(self, tab: ShopTab) -> str:
+        tab.need_account()
         signed_in, text = tab.orders()
         if not signed_in:
             return f"The person is not signed in to {tab.shop.name} in this browser, so their orders are not shown."
@@ -196,7 +220,8 @@ class Purchase:
             said += f"\nBudget {_sum(budget)}: " + (f"{_sum(left)} left" if left >= 0 else
                     f"OVER by {_sum(-left)}. Suggest a cheaper choice or ask; do not remove goods silently")
         if not cart["signed_in"]:
-            said += f"\nThe person is not signed in to {tab.shop.name} here. They do it themselves in the cart, before they pay."
+            said += f"\nThe person is not signed in to {tab.shop.name} here. " + (
+                "The next call asks them to." if tab.unseen else "They do it themselves in the cart, before they pay.")
         return said
 
 
@@ -262,4 +287,4 @@ class MarketClient:
         return {"isError": failed, "content": [{"type": "text", "text": text}]}
 
     def stop(self) -> None:
-        """A task ended; the tabs wait for the next one."""
+        self._purchase.rest()

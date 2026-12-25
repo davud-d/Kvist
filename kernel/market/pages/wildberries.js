@@ -52,7 +52,11 @@
       return document.readyState === "complete" && page.length > 300;
     },
     where: () => text(document.querySelector(".j-geocity-link")),
-    signedIn: () => !all("header a, header button").some(element => /^войти$/i.test(text(element))),
+    signedIn() {
+      // The cart's link comes with the rest of the header: without it the page has not said yet.
+      const links = all("header a, header button");
+      return links.some(link => link.href?.includes("/lk/basket")) && !links.some(link => /^войти$/i.test(text(link)));
+    },
     says: () => `${document.title}: ${flat(document.body)}`.slice(0, 400),
     orders: () => text(document.querySelector("main") || document.body),
 

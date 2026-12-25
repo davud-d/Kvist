@@ -143,13 +143,15 @@ def _food_question(ru: bool) -> tuple[str, str]:
 def _market_question(ru: bool) -> tuple[str, str]:
     if ru:
         return ("Разрешить Kvist покупки на Ozon и Wildberries?",
-                "Kvist откроет магазин во вкладке вашего браузера, где вы, возможно, уже вошли в свой аккаунт. Там она ищет товары, "
-                "меняет корзину и, если попросите, читает ваши заказы. Модель видит то, что показано на этих страницах. Ваш вход "
-                "остаётся в браузере, Kvist его не копирует. Пункт выдачи и оплата только за вами.")
+                "Она ищет товары, меняет корзину в вашем аккаунте и, если попросите, читает ваши заказы. Модель видит то, что показано на "
+                "этих страницах. В Wildberries вы один раз войдёте в окне Kvist, и вход сохранится на этом компьютере; удалить его: "
+                "попросите Kvist забыть вход. Ozon открывается во вкладке вашего браузера, с тем входом, который там есть. Пункт выдачи "
+                "и оплата только за вами.")
     return ("Let Kvist shop on Ozon and Wildberries?",
-            "Kvist opens the shop in a tab of your browser, where you may be signed in already. There it looks for goods, changes the "
-            "cart and, if you ask, reads your orders. The model sees what those pages show. Your sign-in stays in the browser, Kvist "
-            "does not copy it. The pickup point and the payment are yours alone.")
+            "It looks for goods, changes the cart of your account and, if you ask, reads your orders. The model sees what those pages show. "
+            "You sign in to Wildberries once, in a window of Kvist, and the sign-in is kept on this computer; to delete it, ask Kvist to "
+            "forget the sign-in. Ozon opens in a tab of your browser, with the sign-in it has. The pickup point and the payment are "
+            "yours alone.")
 
 
 class SkillManager:
@@ -787,18 +789,18 @@ class SkillManager:
             raise SkillUseError("Ozon and Wildberries open in the browser on the person's own computer. Here you can only help them choose.")
         if agent.is_helper or not agent.config.interactive or agent.unattended:
             raise SkillUseError("Shopping needs the person at the screen: only they can pay.")
-        if self.grants.get("marketplace", "browser", config_dir()) is None:
+        if self.grants.get("marketplace", "sign-in", config_dir()) is None:
             agent.control.awaiting_input(True)
             try:
-                # The person alone, in auto mode too: the tab may be signed in to their account.
+                # The person alone, in auto mode too: it is their account.
                 approved = bool(agent._ui.confirm(*_market_question(self._language() == "ru")))
             finally:
                 agent.control.awaiting_input(False)
             if not approved or agent.control.interrupted():
                 raise SkillUseError("The person did not allow shopping. Do not ask again unless they bring it up.")
-            self.grants.put("marketplace", "browser", config_dir(), {"browser": {}})
+            self.grants.put("marketplace", "sign-in", config_dir(), {"sign-in": {}})
         if agent.market is None:
-            agent.market = Purchase()
+            agent.market = Purchase(agent._ui, self._language)
         client = MarketClient(agent.market)
         server = ServerConfig(name=SERVER, command=[], env={}, sandbox="none", network=True, workspace="none",
                               readonly_tools=READONLY, description="Ozon and Wildberries")

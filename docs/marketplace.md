@@ -9,33 +9,45 @@ a black cotton T-shirt, size M, two of them, from Wildberries
 ```
 
 1. The first time, Kvist asks whether it may shop for you.
-2. It opens the shop in a tab of your browser, behind the tab you are in, searches and reads the cards.
+2. It searches and reads the cards out of your sight.
 3. It tells you what it would take and why. Without a size it asks for one.
-4. It puts the goods into the cart and compares the total with your budget. What was in the cart before stays there.
-5. The cart opens in front of you. The pickup point, the delivery day and the payment are yours.
+4. Before the first Wildberries cart, a window opens where you sign in. It closes by itself, and Kvist does not ask again.
+5. It puts the goods into the cart of your account and compares the total with your budget. What was there before stays.
+6. The cart opens in your browser; the Wildberries one is in the app on your phone as well. The pickup point, the delivery
+   day and the payment are yours.
 
 After you pay, ask "how is my order?": Kvist reads the page of your orders. It does not learn of the payment by itself.
 
-## Which browser
+## What works where
 
-Both shops check that a real browser with a person is there and turn plain requests away. So Kvist works in your own
-browser, on the shops' ordinary pages.
+| | Wildberries | Ozon |
+| --- | --- | --- |
+| Linux | one sign-in, then nothing on the screen | a tab of your browser, with the Kvist bridge |
+| macOS, BSD | a tab of your browser with the bridge, else a separate window | a tab of your browser, with the Kvist bridge |
+| Windows | a separate window | not available |
 
-- **Firefox, Waterfox, LibreWolf with the [Kvist bridge](browser-mcp.md)** (Linux, macOS, BSD): both shops work, with the
-  sign-in you already have there. To connect: `kvist --browser-bridge install`, then restart the browser.
-- **Without the bridge, and on Windows**, Kvist opens a separate window of an installed browser, where you sign in once.
-  Wildberries works there. Ozon refuses such a window.
+Both shops check that a real browser is there and turn plain requests away. Kvist does not disguise itself, so it uses what
+each shop accepts:
 
-If a shop asks to confirm that you are not a robot, Kvist puts that tab in front of you and waits. It does not pass such
-checks for you.
+- **Wildberries** accepts a page that is not on the screen. On Linux this takes GTK 3, WebKitGTK 4.1 and their Python bindings
+  (`webkit2gtk-4.1` and `python-gobject` in Arch, `gir1.2-webkit2-4.1` and `python3-gi` in Debian and Ubuntu); most desktops have
+  them. Without them it works as on macOS.
+- **Ozon** accepts only the browser you use yourself: Firefox, Waterfox or LibreWolf with the [Kvist bridge](browser-mcp.md). It
+  is set up once, `kvist --browser-bridge install` and a restart of the browser. After that Ozon opens in a tab behind yours.
+
+If Ozon asks to confirm that you are not a robot, Kvist puts that tab in front of you and waits. It does not pass such checks
+for you.
 
 ## Money and privacy
 
 - Kvist has no tool that pays, and it never asks for a card, a phone number or a code.
-- Your sign-in stays in the browser. Kvist does not read or copy the shops' cookies.
+- **The Wildberries sign-in** you make in Kvist's window lies in `~/.kvist/plugins/data/marketplace/wb/`, in a folder only your
+  user can open. It opens your Wildberries account, goes to Wildberries alone, and the model never sees it. To delete it, ask:
+  "forget my Wildberries sign-in".
+- **The Ozon sign-in** stays in your browser. Kvist does not read or copy it.
 - The model you use sees what the pages show: the goods, your cart, the delivery place and, if you ask about an order, the
   page of your orders.
-- The cart is your real one, the same as on your phone.
+- The cart is the real one of your account.
 
 ## Limits
 
@@ -46,4 +58,5 @@ checks for you.
 - Some prices are only for those who pay with the shop's own card or wallet; the checkout may count another total.
 - Kvist cannot tell whether a thing is genuine.
 - Goods sold only to adults are not bought for someone Kvist knows to be under 18.
-- Not available in Kvist Cloud: the shops open in the browser on your computer.
+- One Kvist at a time can use the Wildberries sign-in; another one waits until that task ends.
+- Not available in Kvist Cloud: your sign-in would have to lie on a server.

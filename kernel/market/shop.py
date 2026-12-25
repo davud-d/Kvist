@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
-"""One shop in a tab of the person's browser.
+"""One shop's pages, read and pressed as a person would.
 
-Both shops check that a real browser with a person is there and turn plain requests away, their own page's included. So
-Kvist does not imitate a browser: it opens the shop's ordinary pages in the person's, where they may be signed in, reads
-what is shown and presses the same buttons. No cookie leaves the browser. When a shop still wants to see the person, the
-tab is brought to the front and they answer it themselves.
+Both shops check that a real browser is there and turn plain requests away, their own page's included. Kvist does not
+imitate one, so where it works depends on what a shop accepts as it is:
+
+- Wildberries accepts a plain WebKit view that is not on the screen (``hidden``). The person signs in once, in a window that
+  closes by itself. Without that view, a tab of their browser or a window of another one.
+- Ozon accepts only the person's own browser, so it needs the Kvist bridge and works in a tab behind theirs.
 """
 from __future__ import annotations
 
@@ -20,8 +22,11 @@ from typing import Any, Callable
 from urllib.parse import urlencode
 
 from kernel.browser_mcp.drivers import DriverError
-from kernel.food.signin import Tab, open_tab
+from kernel.food.link_dialog import LinkDialog
+from kernel.food.signin import Tab, open_in_person_browser, open_tab
 from kernel.food.window import WindowError
+from kernel.market import hidden
+from kernel.plugins.service_browser import open_browser
 from kernel.sandbox.redaction import quote_outside_text
 
 LOAD_SECONDS = 25.0
@@ -31,6 +36,7 @@ STILL_SECONDS = 1.2
 STEPS = 40
 # A change shows on the page at once and reaches the shop a moment later; leaving the page before that loses it.
 SAVE_SECONDS = 1.5
+SIGN_IN_SECONDS = 15 * 60.0
 # How much of the price without the shop's own wallet or card a price with it is at least.
 LEAST_SHARE = Decimal("0.6")
 
@@ -53,6 +59,7 @@ class Shop:
     cart: str
     orders: str
     sorts: dict[str, str]
+    unseen: bool  # whether it serves a view that is not on the screen
 
     def search_path(self, text: str, sort: str, low: float, high: float, page: int) -> str:
         top = high or 10_000_000
@@ -69,10 +76,10 @@ class Shop:
 
 SHOPS = {shop.code: shop for shop in (
     Shop("ozon", "Ozon", "https://www.ozon.ru/", ("ozon.ru", "ozon.com", "ozon.by", "ozon.kz"), "/product/{}/", "/cart", "/my/orderlist",
-         {"popular": "score", "cheap": "price", "expensive": "price_desc", "rating": "rating", "new": "new"}),
+         {"popular": "score", "cheap": "price", "expensive": "price_desc", "rating": "rating", "new": "new"}, unseen=False),
     Shop("wb", "Wildberries", "https://www.wildberries.ru/", ("wildberries.ru",), "/catalog/{}/detail.aspx", "/lk/basket",
          "/lk/myorders/delivery",
-         {"popular": "popular", "cheap": "priceup", "expensive": "pricedown", "rating": "rate", "new": "newly"}),
+         {"popular": "popular", "cheap": "priceup", "expensive": "pricedown", "rating": "rate", "new": "newly"}, unseen=True),
 )}
 _SCRIPTS = {"ozon": "ozon.js", "wb": "wildberries.js"}
 
@@ -83,10 +90,13 @@ def _script(code: str) -> str:
 
 
 class ShopTab:
-    """The tab Kvist opened for one shop. It stays behind the person's own tabs until there is something to show."""
+    """Where Kvist has one shop open: a view nobody sees, or a tab that stays behind the person's own."""
 
-    def __init__(self, shop: Shop) -> None:
+    def __init__(self, shop: Shop, ui: Any, language: Callable[[], str]) -> None:
         self.shop = shop
+        self.unseen = shop.unseen and hidden.available()
+        self._ui, self._language = ui, language
+        self._signed_in = False
         self.lock = threading.RLock()
         self.stopped: Callable[[], bool] = lambda: False
         self._tab: Tab | None = None
@@ -126,7 +136,8 @@ class ShopTab:
             still = time.monotonic() - since >= STILL_SECONDS
             sure = still and adds_up(cart)
             if sure or time.monotonic() > deadline or self.stopped():
-                return {**cart, "sure": sure, "signed_in": self._run("signedIn")}
+                self._signed_in = self._run("signedIn")
+                return {**cart, "sure": sure, "signed_in": self._signed_in}
 
     def orders(self) -> tuple[bool, str]:
         try:
@@ -138,6 +149,56 @@ class ShopTab:
     def where(self) -> str:
         """The delivery place the page shows: prices and dates are for it."""
         return self._run("where")
+
+    # --- the sign-in -----------------------------------------------------
+
+    def need_account(self) -> None:
+        """A cart in a view nobody sees is of use only in the person's account, so they sign in before the first one."""
+        if not self.unseen or self._signed_in:
+            return
+        self._open(self.shop.cart, "cart")
+        self._signed_in = self._run("signedIn")
+        if self._signed_in:
+            return
+        self.close()
+        self._sign_in()
+        self._open(self.shop.cart, "cart")
+        self._signed_in = self._run("signedIn")
+        if not self._signed_in:
+            raise ShopError(f"{self.shop.name} did not keep the sign-in. Tell the person; do not ask them to sign in again and again.")
+
+    def _sign_in(self) -> None:
+        """The one window: it opens at the shop's own sign-in and closes when the person is in."""
+        ru = self._language() == "ru"
+        # The page of orders leads a guest to the sign-in and back.
+        window = hidden.open_view(self.shop.code, self.shop.home.rstrip("/") + self.shop.orders, "window")
+        dialog = LinkDialog(self._ui, "ru" if ru else "en",
+                            f"Войдите в {self.shop.name} в открывшемся окне. Это нужно один раз, окно закроется само." if ru else
+                            f"Sign in to {self.shop.name} in the window that opened. It is needed once, the window closes by itself.",
+                            "", [("", "Отменить" if ru else "Cancel")])
+        self._tab = window
+        try:
+            deadline, seen = time.monotonic() + SIGN_IN_SECONDS, 0
+            # Twice in a row: a page that is still being put together may look like either.
+            while seen < 2:
+                if self.stopped() or dialog.answer is not None or not window.is_open() or time.monotonic() > deadline:
+                    raise ShopError(f"The person did not sign in to {self.shop.name}. Ask whether to go on; searching works without it.")
+                time.sleep(SAVE_SECONDS)
+                seen = seen + 1 if self._came_back() else 0
+        finally:
+            dialog.close()
+            self.close()
+
+    def _came_back(self) -> bool:
+        try:
+            return self._on_its_site() and self._run("signedIn")
+        except (Elsewhere, DriverError):
+            return False  # at the sign-in, or between two pages
+
+    def forget(self) -> None:
+        self.close()
+        self._signed_in = False
+        hidden.forget(self.shop.code)
 
     # --- the cart --------------------------------------------------------
 
@@ -174,6 +235,14 @@ class ShopTab:
 
     # --- the tab ---------------------------------------------------------
 
+    def show_cart(self) -> bool:
+        """Put the cart in front of the person; False when no browser opened."""
+        if self.unseen:
+            # The cart is the account's, so it is the same in the browser they use every day.
+            return open_browser(self.shop.home.rstrip("/") + self.shop.cart)
+        self.show()
+        return True
+
     def show(self) -> None:
         if self._tab is not None:
             self._shown = True
@@ -190,12 +259,24 @@ class ShopTab:
 
     def _open(self, path: str, kind: str) -> None:
         if self._tab is None or not self._tab.is_open():
-            self._tab, self._shown = open_tab(self.shop.home, front=False), False
+            self._tab, self._shown = self._new_tab(), False
             self._wait("home", 0.0)
             self._origin = f"https://{self._host()}"
         born = self._born()
         self._tab.driver.navigate(self._tab.id, self._origin + path)
         self._wait(kind, born)
+
+    def _new_tab(self) -> Tab:
+        if self.unseen:
+            return hidden.open_view(self.shop.code, self.shop.home)
+        if self.shop.unseen:
+            return open_tab(self.shop.home, front=False)
+        tab = open_in_person_browser(self.shop.home, front=False)
+        if tab is None:
+            raise ShopError(f"{self.shop.name} serves only the person's own browser, and none with the Kvist bridge is running. It works "
+                            "in Firefox, Waterfox and LibreWolf on Linux, macOS and BSD: `kvist --browser-bridge install`, then a "
+                            "restart of that browser. Say it once and go on with the other shop.")
+        return tab
 
     def _wait(self, kind: str, born: float) -> None:
         """Until the page that replaced the one loaded at ``born`` shows what is asked for."""
@@ -217,15 +298,15 @@ class ShopTab:
     def _not_shown(self) -> str:
         try:
             said = quote_outside_text(self._run("says"))
-            self.show()
+            if not self.unseen:
+                self.show()
         except DriverError:
             said = "nothing"
-        advice = ("If it asks to confirm that a person is there, they do that in this tab, now in front of them; then repeat the call. "
+        advice = ("Repeat the call once in a minute. If it stays so, tell the person that the shop does not let Kvist in now."
+                  if self.unseen else
+                  "If it asks to confirm that a person is there, they do that in this tab, now in front of them; then repeat the call. "
                   "Do not repeat it before that.")
-        if self._tab.own_window:
-            advice += (f" This is a window Kvist controls, and {self.shop.name} may refuse such a one. It works in the person's own Firefox, "
-                       "Waterfox or LibreWolf with the Kvist bridge: `kvist --browser-bridge install`, then a restart of that browser.")
-        return f"{self.shop.name} did not show the page in {LOAD_SECONDS:.0f} s. Its tab says: {said}. {advice}"
+        return f"{self.shop.name} did not show the page in {LOAD_SECONDS:.0f} s. It says: {said}. {advice}"
 
     def _on_its_site(self) -> bool:
         host = self._host()

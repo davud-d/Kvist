@@ -6,6 +6,8 @@ import json
 import re
 import shutil
 import subprocess
+import sys
+import threading
 from decimal import Decimal
 from pathlib import Path
 
@@ -13,6 +15,7 @@ import pytest
 
 from kernel.browser_mcp.drivers import DriverError
 from kernel.food.signin import Tab
+from kernel.market import hidden
 from kernel.market import purchase as purchase_module
 from kernel.market import shop as shop_module
 from kernel.market.purchase import MarketClient, Purchase
@@ -123,14 +126,62 @@ def browser(monkeypatch):
         return Tab(browser, "t", own_window=False)
 
     monkeypatch.setattr(shop_module, "open_tab", open_tab)
+    monkeypatch.setattr(hidden, "available", lambda: False)
     for name, value in (("POLL_SECONDS", 0.0), ("STILL_SECONDS", 0.0), ("SAVE_SECONDS", 0.0), ("SETTLE_SECONDS", 0.2), ("LOAD_SECONDS", 0.2)):
         monkeypatch.setattr(shop_module, name, value)
     return browser
 
 
+class UI:
+    """A frontend that shows the dialog with a link; ``answer`` is what the person presses, None leaves it open."""
+
+    def __init__(self):
+        self.titles, self.answer, self.closed = [], None, threading.Event()
+
+    def ask_with_link(self, title, _url, _options):
+        self.titles.append(title)
+        if self.answer is None:
+            self.closed.wait(5)
+        return self.answer or ""
+
+    def close_link(self):
+        self.closed.set()
+
+
 @pytest.fixture
 def market(browser):
-    return Purchase()
+    return Purchase(UI(), lambda: "ru")
+
+
+@pytest.fixture
+def unseen(browser, monkeypatch, tmp_path):
+    """Wildberries in the view nobody sees; the person is not signed in yet."""
+    browser.signed_in, browser.modes = False, []
+
+    def open_view(code, url, mode="hidden"):
+        assert not browser.modes or not browser.connected, "one profile serves one view at a time"
+        browser.modes.append(mode)
+        browser.connected = browser.open = True
+        browser.navigate("t", url)
+        browser.host = "id.wb.ru" if mode == "window" else "www.wildberries.ru"
+        return Tab(browser, "t", own_window=False)
+
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(hidden, "available", lambda: True)
+    monkeypatch.setattr(hidden, "open_view", open_view)
+    return browser
+
+
+def person_signs_in(browser, monkeypatch):
+    """The person takes a few looks of Kvist to do it; then the shop leads the window back."""
+    looks = iter(range(3))
+
+    def host_of_the_window(_self):
+        if browser.modes[-1] == "window" and next(looks, None) is None:
+            browser.host, browser.signed_in = "www.wildberries.ru", True
+        return browser.host
+
+    monkeypatch.setattr(shop_module.ShopTab, "_host", host_of_the_window)
 
 
 def put(market, product=f"wb:{SHIRT}", quantity=1, **more):
@@ -269,6 +320,84 @@ def test_orders_need_the_sign_in(market, browser):
     assert "empty" in market.call("cart", {"shop": "wb"})
 
 
+def test_the_person_signs_in_once_and_sees_nothing_more(unseen, monkeypatch):
+    ui, opened = UI(), []
+    monkeypatch.setattr(shop_module, "open_browser", lambda url: opened.append(url) or True)
+    person_signs_in(unseen, monkeypatch)
+    market = Purchase(ui, lambda: "ru")
+    market.call("search", {"shop": "wb", "text": "чай"})
+    assert unseen.modes == ["hidden"] and not ui.titles, "searching needs no account"
+    assert "409 ₽" in put(market, size="S")
+    assert unseen.modes == ["hidden", "window", "hidden"] and len(ui.titles) == 1 and ui.closed.is_set()
+    market.rest()
+    assert not unseen.connected, "between tasks nothing runs"
+    said = market.call("show_cart", {"shop": "wb"})
+    assert unseen.modes == ["hidden", "window", "hidden", "hidden"] and unseen.front == 0
+    assert opened == ["https://www.wildberries.ru/lk/basket"] and "app on their phone" in said
+
+
+@pytest.mark.parametrize("how", ["cancelled", "closed", "stopped"])
+def test_a_sign_in_given_up_changes_nothing(unseen, how):
+    ui = UI()
+    ui.answer = "" if how == "cancelled" else None
+    market = Purchase(ui, lambda: "en")
+    if how == "closed":
+        unseen.tabs = lambda: [] if unseen.modes[-1] == "window" else [type("T", (), {"id": "t"})]
+    stopped = (lambda: unseen.modes[-1:] == ["window"]) if how == "stopped" else (lambda: False)
+    with pytest.raises(ShopError, match="did not sign in"):
+        market.call("change_cart", {"product": f"wb:{GEL}", "quantity": 1}, stopped)
+    assert not unseen.lines and not unseen.connected
+
+
+def test_a_sign_in_the_shop_forgets_is_not_asked_for_again_and_again(unseen, monkeypatch):
+    person_signs_in(unseen, monkeypatch)
+    monkeypatch.setattr(shop_module.ShopTab, "_came_back", lambda _self: True)
+    with pytest.raises(ShopError, match="did not keep the sign-in"):
+        Purchase(UI(), lambda: "ru").call("cart", {"shop": "wb"})
+    assert unseen.modes == ["hidden", "window", "hidden"]
+
+
+def test_the_kept_sign_in_is_deleted_when_asked(unseen, market, browser):
+    from kernel.plugins.paths import make_private_data_dir
+
+    unseen.signed_in = True
+    folder = make_private_data_dir("marketplace", "wb")
+    (folder / "cookies.sqlite").write_text("secret")
+    market.call("cart", {"shop": "wb"})
+    assert "deleted" in market.call("forget_sign_in", {"shop": "wb"})
+    assert not folder.exists() and not unseen.connected
+    with pytest.raises(ShopError, match="keeps no sign-in for Ozon"):
+        market.call("forget_sign_in", {"shop": "ozon"})
+
+
+def test_ozon_without_the_persons_browser_opens_no_window(market, monkeypatch):
+    monkeypatch.setattr(shop_module, "open_in_person_browser", lambda _url, front: None)
+    with pytest.raises(ShopError, match="only the person's own browser"):
+        market.call("search", {"shop": "ozon", "text": "чай"})
+
+
+def test_the_view_speaks_line_by_line_and_its_end_is_noticed(monkeypatch, tmp_path):
+    """The same talk with a stand-in for WebKit, which a computer that runs the tests may not have."""
+    script = tmp_path / "pages" / "webview.py"
+    script.parent.mkdir()
+    script.write_text("import json, sys\nprint(json.dumps({'ready': sys.argv[1] == 'hidden', 'error': 'busy'}), flush=True)\n"
+                      "for line in sys.stdin:\n    r = json.loads(line)\n    e = r.get('expression', '')\n    if e == 'die': break\n"
+                      "    print(json.dumps({'id': r['id'], **({'error': 'no'} if e == 'bad' else {'result': e.upper()})}), flush=True)\n", encoding="utf-8")
+    monkeypatch.setattr(hidden, "__file__", str(tmp_path / "hidden.py"))
+    monkeypatch.setattr(hidden, "SYSTEM_PYTHON", Path(sys.executable))
+    view = hidden.HiddenView(tmp_path, "hidden")
+    view.navigate("page", "https://example.org/")
+    assert view.evaluate("page", "чай") == "ЧАЙ"
+    with pytest.raises(DriverError, match="page script failed"):
+        view.evaluate("page", "bad")
+    with pytest.raises(DriverError, match="closed"):
+        view.evaluate("page", "die")
+    view.close()
+    assert view.tabs() == []
+    with pytest.raises(DriverError, match="another Kvist"):
+        hidden.HiddenView(tmp_path, "window")
+
+
 def test_a_bad_call_is_an_error_for_the_model_not_a_crash(market):
     control = type("C", (), {"interrupted": staticmethod(lambda: False)})
     for name, given in (("look", {"product": "wb:1/../../x"}), ("search", {"shop": "amazon", "text": "x"}), ("pay", {})):
@@ -282,7 +411,8 @@ def test_a_stop_ends_the_wait_for_a_page(market, browser):
 
 
 def test_every_tool_has_a_name_for_the_person():
-    assert set(purchase_module.VIEWS) == {tool["name"] for tool in purchase_module.TOOLS} == purchase_module.READONLY | {"change_cart", "show_cart"}
+    assert set(purchase_module.VIEWS) == {tool["name"] for tool in purchase_module.TOOLS} == purchase_module.READONLY | {
+        "change_cart", "show_cart", "forget_sign_in"}
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node to read the page scripts")
