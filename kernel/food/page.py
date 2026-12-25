@@ -19,9 +19,11 @@ MAX_WORDS = 500
 
 
 class OrderPage:
-    def __init__(self, on_answer: Callable[[int, str, str], bool]) -> None:
-        """``on_answer(round, answer, words)`` says whether the answer still counted."""
-        self._on_answer = on_answer
+    def __init__(self, on_answer: Callable[[int, str, str], bool], suggest: Callable[[str], list[str]],
+                 move: Callable[[int, str, int], str]) -> None:
+        """``on_answer(round, answer, words)`` says whether the answer still counted, ``suggest(text)`` finds addresses,
+        ``move(round, source, index)`` sends the order to one of them and says "" or why not."""
+        self._on_answer, self._suggest, self._move = on_answer, suggest, move
         self._state: dict[str, Any] = {"phase": "gathering"}
         self._path = "/" + secrets.token_urlsafe(24)
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -36,6 +38,16 @@ class OrderPage:
     def close(self) -> None:
         self._server.shutdown()
         self._server.server_close()
+
+    def _act(self, name: str, body: dict[str, Any]) -> dict[str, Any]:
+        words = " ".join(str(body.get("words") or "").split())[:MAX_WORDS]
+        if name == "answer" and body["answer"] in ("pay", "decline", "guest"):
+            return {"counted": self._on_answer(int(body.get("round") or 0), body["answer"], words)}
+        if name == "suggest" and words:
+            return {"found": self._suggest(words)}
+        if name == "address" and body["source"] in ("saved", "found"):
+            return {"refused": self._move(int(body["round"]), body["source"], int(body["index"]))}
+        raise ValueError(name)
 
     def _handler(self) -> type[BaseHTTPRequestHandler]:
         page = self
@@ -56,7 +68,7 @@ class OrderPage:
 
             def do_POST(self) -> None:
                 if (self.headers.get("Host") != page._host or self.headers.get("Origin") != f"http://{page._host}"
-                        or self.path != page._path + "/answer"):
+                        or not self.path.startswith(page._path + "/")):
                     self.send_error(403)
                     return
                 length = self.headers.get("Content-Length") or ""
@@ -64,16 +76,11 @@ class OrderPage:
                     self.send_error(413)
                     return
                 try:
-                    body = json.loads(self.rfile.read(int(length)))
-                    round_, answer, words = int(body["round"]), body["answer"], str(body.get("words") or "")
+                    reply = page._act(self.path.removeprefix(page._path + "/"), json.loads(self.rfile.read(int(length))))
                 except (ValueError, KeyError, TypeError):
                     self.send_error(400)
                     return
-                if answer not in ("pay", "decline"):
-                    self.send_error(400)
-                    return
-                counted = page._on_answer(round_, answer, " ".join(words.split())[:MAX_WORDS])
-                self._reply("application/json", json.dumps({"counted": counted}).encode("ascii"))
+                self._reply("application/json", json.dumps(reply).encode("ascii"))
 
             def _reply(self, kind: str, data: bytes) -> None:
                 self.send_response(200)

@@ -7,23 +7,30 @@ wakes an idle agent, the way a finished picture does. Nothing here can pay.
 """
 from __future__ import annotations
 
+import json
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Callable
 
 from kernel.browser_mcp.drivers import DriverError
 from kernel.food.eda import COUNTRIES, Address, Cart, Dish, Eda, EdaError, OptionGroup, Place, SignedOut
 from kernel.food.page import OrderPage
 from kernel.food.window import WindowError, open_window
+from kernel.plugins.paths import private_data_dir
 from kernel.plugins.schema import validate
+from kernel.plugins.service_browser import private_json
 from kernel.sandbox.redaction import quote_outside_text
 
 SERVER = "food_order"
 ANSWER_SECONDS = 30 * 60.0
 PAYMENT_SECONDS = 20 * 60.0
+SIGN_IN_SECONDS = 15 * 60.0
 POLL_SECONDS = 5.0
+SIGN_IN_POLL_SECONDS = 2.0
+SAME_PLACE_DEGREES = 0.0005  # about 50 metres
 PAGE = 40
 FULL_MATCHES = 4  # dishes shown with their description and options
 
@@ -37,9 +44,10 @@ _WORDS = {"type": "string", "minLength": 1, "maxLength": 200}
 _BUDGET = {"type": "number", "minimum": 0, "description": "The most the whole order may cost, fees included; 0 removes it."}
 
 TOOLS = [
-    _tool("activate", "Open the order window. Always first. Say the country, the address if the person named one, and "
-          "their budget if they gave one.",
-          {"country": {"type": "string", "enum": sorted(COUNTRIES)}, "address": _WORDS, "budget": _BUDGET}, ("country",)),
+    _tool("activate", "Open the order window. Always first, before any question. The first time it waits while the person "
+          "signs in. It remembers the country and takes the address of their last order, so give a country or an address only if "
+          "the person named one.",
+          {"country": {"type": "string", "enum": sorted(COUNTRIES)}, "address": _WORDS, "budget": _BUDGET}),
     _tool("search", "Find restaurants by a dish, a cuisine or a name. Without text: what is open nearby.", {"text": _WORDS}),
     _tool("enter_restaurant", "Go into a restaurant: its sections, delivery terms and the cart there.",
           {"restaurant": {**_WORDS, "description": "The id from search."}}, ("restaurant",)),
@@ -81,6 +89,7 @@ class _Asking:
     round: int
     answer: str = ""
     words: str = ""
+    moved: bool = False  # the person chose another address on the page
     done: threading.Event = field(default_factory=threading.Event)
 
 
@@ -92,11 +101,17 @@ class FoodOrder:
         self._can_wake = can_wake
         self._on_notice = on_notice
         self._lock = threading.RLock()
+        # Woken by the page while a call waits for the sign-in; waiting gives the lock back.
+        self._changed = threading.Condition(self._lock)
+        self._signing = False
+        self._guest = False
+        self._saved: list[Address] = []
         self._driver: Any = None
         self._eda: Eda | None = None
         self._page: OrderPage | None = None
         self._address: Address | None = None
-        self._found: list[dict[str, Any]] = []
+        self._found: list[Address | dict[str, Any]] = []  # a saved address, or a suggestion of the site
+        self._page_found: list[dict[str, Any]] = []
         self._place: Place | None = None
         self._menu: list[Dish] = []
         self._cart: Cart | None = None
@@ -134,31 +149,94 @@ class FoodOrder:
 
     # --- calls -----------------------------------------------------------
 
-    def call(self, name: str, arguments: dict[str, Any]) -> str:
+    def call(self, name: str, arguments: dict[str, Any], stopped: Callable[[], bool] = lambda: False) -> str:
         schema = next((tool["inputSchema"] for tool in TOOLS if tool["name"] == name), None)
         if schema is None:
             raise EdaError("There is no such tool.")
         if errors := validate(arguments, schema):
             raise EdaError("; ".join(errors))
         with self._lock:
+            self._stopped = stopped
             try:
                 return getattr(self, f"_{name}")(**arguments)
             except (DriverError, WindowError) as error:
                 raise EdaError(str(error)) from None
 
-    def _activate(self, country: str, address: str = "", budget: float | None = None) -> str:
+    def _activate(self, country: str = "", address: str = "", budget: float | None = None) -> str:
         if budget is not None:
             self._set_budget(budget)
+        country = country or (self._eda.country.code if self._eda else "") or _remembered().get("country", "")
+        if not country:
+            raise EdaError("The country is not known yet: ask the person whether they are in Kyrgyzstan (kg) or Uzbekistan (uz).")
         if not self._window_alive() or self._eda is None or self._eda.country.code != country:
             self._open(country)
-        said = [f"The order window is open on {self._eda.country.host}. The person sees the cart there as it fills."]
+        signed_in = self._sign_in()
+        said = [f"The order window is open on {self._eda.country.host}. The person sees the cart there as it fills."
+                + ("" if signed_in else " They go on without signing in for now: Yandex will ask before the payment.")]
         if address:
-            said.append(self._check_address(text=address))
-        elif self._address is None:
-            said.append("No delivery address yet: ask the person for the street and house, then call check_address with text.")
+            return "\n".join([*said, self._look_up(address)])
+        if self._address is None:
+            said.append(self._usual_address(country, signed_in))
+        said.append(f"Delivery address: {self._address.text}." if self._address else
+                    "No delivery address yet: ask the person for the city, street and house, then call check_address with text.")
+        others = [saved for saved in self._saved if self._address is None or saved.text != self._address.text]
+        if others:
+            self._found = list(others)
+            said.append("Their other saved addresses (check_address with choose): "
+                        + "; ".join(f"{number}. {saved.text}" for number, saved in enumerate(others, 1)))
+        return "\n".join(line for line in said if line)
+
+    def _sign_in(self) -> bool:
+        """Wait while the person signs in, once: the window's profile keeps it. They may go on as a guest."""
+        if self._known_orders() is not None:
+            self._saved = self._load_saved()
+            return True
+        if self._guest:
+            return False
+        self._signing = True
+        self._show("signin", sign_in=self._eda.sign_in_url())
+        self._front()
+        deadline = time.monotonic() + SIGN_IN_SECONDS
+        try:
+            while not self._guest and time.monotonic() < deadline:
+                self._changed.wait(SIGN_IN_POLL_SECONDS)
+                if self._stopped():
+                    raise EdaError("The person stopped the task before signing in.")
+                if not self._window_alive():
+                    raise EdaError("The person closed the order window before signing in. Ask whether to go on.")
+                if self._known_orders() is not None:
+                    self._saved = self._load_saved()
+                    self._front()
+                    return True
+        finally:
+            self._signing = False
+            self._show("gathering")
+        self._guest = True
+        return False
+
+    def _load_saved(self) -> list[Address]:
+        try:
+            return self._eda.saved_addresses()
+        except EdaError:
+            return []  # a convenience: the person can still name an address
+
+    def _usual_address(self, country: str, signed_in: bool) -> str:
+        """Set the address most likely meant: of the last order, else the last one used here, else the first saved."""
+        latest = next(iter(self._eda.orders()), None) if signed_in else None
+        ordered = self._eda.order_address(latest["id"]) if latest else None
+        kept = _remembered().get("addresses", {}).get(country)
+        if ordered:
+            # The saved twin knows the flat and the entrance.
+            twin = next((saved for saved in self._saved if _same_place(saved, ordered)), None)
+            address, source = twin or ordered, "from their last order"
+        elif kept:
+            address, source = Address(**kept), "the one used here last time"
+        elif self._saved:
+            address, source = self._saved[0], "the first of their saved ones"
         else:
-            said.append(f"Delivery address: {self._address.text}.")
-        return "\n".join(said)
+            return ""
+        self._deliver_to(address)
+        return f"The address is {source}: name it to the person once, they can change it, also on the order page."
 
     def _window_alive(self) -> bool:
         if self._driver is None:
@@ -172,7 +250,7 @@ class FoodOrder:
     def _open(self, country: str) -> None:
         self._withdraw()
         if self._page is None:
-            self._page = OrderPage(self._answered)
+            self._page = OrderPage(self._answered, self._page_suggests, self._page_moves)
         self._address, self._place, self._menu, self._cart, self._found, self._checked = None, None, [], None, [], None
         self._show("gathering")
         if not self._window_alive():
@@ -294,7 +372,7 @@ class FoodOrder:
         if choose:
             if choose > len(self._found):
                 raise EdaError(f"The last list has {len(self._found)} addresses; look the address up with text first.")
-            self._deliver_to(self._eda.finalize(self._found[choose - 1]))
+            self._deliver_to(self._settled(self._found[choose - 1]))
         eda, address = self._ready()
         said = [f"Delivery address: {address.text}\nOn the map: {address.map_url}"]
         if self._place is None:
@@ -309,8 +387,13 @@ class FoodOrder:
                     "person at the payment page.")
         return "\n".join(said)
 
+    def _settled(self, item: Address | dict[str, Any]) -> Address:
+        return item if isinstance(item, Address) else self._eda.finalize(item)
+
     def _look_up(self, text: str) -> str:
-        self._found = self._eda.suggest(text)[:8]
+        words = _fold(text).split()
+        saved = [address for address in self._saved if all(word.strip(",.") in _fold(address.text) for word in words)]
+        self._found = [*saved, *self._eda.suggest(text)][:8]
         if not self._found:
             return "No such address found. Ask the person for the city, the street and the house number."
         rows = [f"{number}. {_suggested(item)}" for number, item in enumerate(self._found, 1)]
@@ -322,11 +405,15 @@ class FoodOrder:
         if self._address is not None and self._address.text == address.text:
             return
         self._withdraw()
+        self._move_to(address)
+        self._show("gathering")
+
+    def _move_to(self, address: Address) -> None:
         self._eda.keep_address(address)
         self._address, self._checked = address, None
+        _remember(self._eda.country.code, address)
         if self._place is not None:
             self._cart = self._eda.cart(self._place, address)
-        self._show("gathering")
 
     def _order_status(self) -> str:
         if self._eda is None:
@@ -350,7 +437,8 @@ class FoodOrder:
         known = self._known_orders()
         self._round += 1
         self._asking = asking = _Asking(self._round)
-        self._show("confirm", round=asking.round, checkout=eda.checkout_url(place, known is not None), signed_in=known is not None)
+        self._signed_in = known is not None
+        self._show_asking()
         self._front()
         threading.Thread(target=self._wait, args=(asking, eda, known), name="kvist-food", daemon=True).start()
         if not self._can_wake():
@@ -380,6 +468,10 @@ class FoodOrder:
 
     def _answered(self, round_: int, answer: str, words: str) -> bool:
         with self._lock:
+            if answer == "guest":
+                self._guest = self._guest or self._signing
+                self._changed.notify_all()
+                return self._signing
             asking = self._asking
             if asking is None or asking.round != round_ or asking.answer:
                 return False
@@ -387,6 +479,39 @@ class FoodOrder:
             self._show("paying" if answer == "pay" else "declined")
             asking.done.set()
             return True
+
+    def _page_suggests(self, text: str) -> list[str]:
+        """Addresses for the search field of the order page."""
+        with self._lock:
+            if self._asking is None or self._asking.answer:
+                return []
+            try:
+                self._page_found = self._eda.suggest(text)[:6]
+            except (EdaError, DriverError):
+                self._page_found = []
+            return [_suggested(item) for item in self._page_found]
+
+    def _page_moves(self, round_: int, source: str, index: int) -> str:
+        """The person chose another address on the order page: "" when the order now goes there, else why not."""
+        with self._lock:
+            asking = self._asking
+            choices = self._saved if source == "saved" else self._page_found
+            if asking is None or asking.round != round_ or asking.answer or not 0 <= index < len(choices):
+                return "late"
+            try:
+                address = self._settled(choices[index])
+                place = self._eda.place(self._place.slug, address)
+                if not place.delivers:
+                    return "no_delivery"
+                self._move_to(address)
+            except (EdaError, DriverError):
+                return "failed"
+            self._place, self._checked, asking.moved = place, (address.text, place.slug), True
+            # The total may be another one now, so a click made on the old page does not count.
+            self._round += 1
+            asking.round = self._round
+            self._show_asking()
+            return ""
 
     def _withdraw(self) -> None:
         """The shown order is no longer the current one: its page stops accepting an answer."""
@@ -438,6 +563,9 @@ class FoodOrder:
                 return
             self._asking = None
             self._show(phase)
+            if asking.moved:
+                notice += (f" On the page they changed the address to {quote_outside_text(self._address.text)}; "
+                           f"the total became {_sum(self._cart.total)} {self._cart.currency}.")
             self._notices.append(notice)
         self._on_notice()
 
@@ -462,6 +590,10 @@ class FoodOrder:
         if self._place is None:
             raise EdaError("Go into a restaurant first with enter_restaurant.")
         return self._place
+
+    def _show_asking(self) -> None:
+        self._show("confirm", round=self._asking.round, signed_in=self._signed_in, saved=[saved.text for saved in self._saved],
+                   checkout=self._eda.checkout_url(self._place, self._signed_in))
 
     def _show(self, phase: str, **extra: Any) -> None:
         state: dict[str, Any] = {"phase": phase, "language": self._language(), **extra}
@@ -563,7 +695,34 @@ def _dish_card(dish: Dish) -> str:
     return "\n".join(rows)
 
 
-def _suggested(item: dict[str, Any]) -> str:
+def _remembered() -> dict[str, Any]:
+    """The country and the last address per country, so nobody types them twice."""
+    try:
+        kept = json.loads(_memory_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return kept if isinstance(kept, dict) else {}
+
+
+def _remember(country: str, address: Address) -> None:
+    kept = _remembered()
+    kept["country"] = country
+    kept.setdefault("addresses", {})[country] = asdict(address)
+    private_json(_memory_file(), kept)
+
+
+def _memory_file() -> Path:
+    return private_data_dir("food", "last.json")
+
+
+def _same_place(one: Address, other: Address) -> bool:
+    return (abs(one.latitude - other.latitude) < SAME_PLACE_DEGREES
+            and abs(one.longitude - other.longitude) < SAME_PLACE_DEGREES)
+
+
+def _suggested(item: Address | dict[str, Any]) -> str:
+    if isinstance(item, Address):
+        return f"{item.text} (saved)"
     parts = [part.get("text") if isinstance(part, dict) else part for part in (item.get("title"), item.get("subtitle"))]
     return ", ".join(str(part) for part in parts if part)
 
@@ -587,7 +746,7 @@ class FoodClient:
 
     def call_tool(self, name: str, arguments: dict[str, Any], control: Any) -> dict[str, Any]:
         try:
-            text, failed = self._order.call(name, arguments), False
+            text, failed = self._order.call(name, arguments, control.interrupted), False
             if name == "request_confirmation":
                 control.awaiting_input(True)
                 try:

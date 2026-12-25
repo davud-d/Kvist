@@ -42,6 +42,16 @@ class FakeEda:
 
     def __init__(self, _driver, country, _language):
         self.country, self.signed_in, self.placed, self.lines = country, False, [], {}
+        self.saved, self.ordered_to = [], None
+
+    def saved_addresses(self):
+        return self.saved
+
+    def order_address(self, _order):
+        return self.ordered_to
+
+    def sign_in_url(self):
+        return "https://passport.yandex.uz/auth"
 
     def suggest(self, text):
         return [{"title": {"text": "Чуй, 155 (устаревший)"}, "position": [1, 1]}, {"title": {"text": text}, "position": [69.28, 41.34]}]
@@ -53,7 +63,7 @@ class FakeEda:
         self.kept = address
 
     def place(self, slug, _address):
-        return place(slug, delivers=slug != "far")
+        return place(slug, delivers=slug != "far" and _address.text != "Самарканд")
 
     def menu(self, _slug, _address):
         return read_menu(MENU)
@@ -87,6 +97,17 @@ class FakeEda:
         return "https://eda.yandex.uz/checkout" if signed_in else "https://passport.yandex.uz/auth"
 
 
+class Control:
+    def __init__(self):
+        self.states, self.stop = [], False
+
+    def awaiting_input(self, waiting):
+        self.states.append(waiting)
+
+    def interrupted(self):
+        return self.stop
+
+
 class FakeDriver:
     def __init__(self, url):
         self.open = [SimpleNamespace(id="page", url=url, title="")]
@@ -105,15 +126,135 @@ class FakeDriver:
 
 
 @pytest.fixture
-def food(monkeypatch):
+def food(monkeypatch, tmp_path):
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setattr(order_module, "open_window", FakeDriver)
     monkeypatch.setattr(order_module, "Eda", FakeEda)
     monkeypatch.setattr(order_module, "POLL_SECONDS", 0.01)
     woken = []
     order = FoodOrder(lambda: "ru", lambda: True, lambda: woken.append(True))
     order.woken = woken
+    order._guest = True  # the tests of the sign-in turn it off
     yield order
     order.close()
+
+
+def post(food, name, **body):
+    host = food._page.url.rsplit("/", 1)[0]
+    request = urllib.request.Request(f"{food._page.url}/{name}", json.dumps(body).encode(), {"Origin": host})
+    with urllib.request.urlopen(request, timeout=5) as reply:
+        return json.load(reply)
+
+
+def until(condition):
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline, "it did not happen"
+        time.sleep(0.01)
+
+
+def activating(food, monkeypatch, **arguments):
+    """activate on a thread of its own, waiting for the sign-in."""
+    food._guest = False
+    monkeypatch.setattr(order_module, "SIGN_IN_POLL_SECONDS", 0.01)
+    control, result = Control(), []
+    call = lambda: result.append(FoodClient(food).call_tool("activate", arguments, control)["content"][0]["text"])  # noqa: E731
+    worker = threading.Thread(target=call)
+    worker.start()
+    until(lambda: food._page and state(food)["phase"] == "signin" or not worker.is_alive())
+    return control, worker, result
+
+
+SAVED = [Address("Чуй 419, кв 5", 42.8762, 74.6145, {"id": 11}), Address("Манаса 40", 42.86, 74.59, {"id": 12})]
+
+
+def test_the_first_time_waits_for_the_sign_in_and_takes_the_last_orders_address(food, monkeypatch):
+    _control, worker, result = activating(food, monkeypatch, country="kg")
+    assert worker.is_alive() and state(food)["sign_in"].startswith("https://passport.")
+    site = food._eda
+    site.placed = [{"id": "7", "restaurant": "Faiza", "date": "", "total": "", "status": "Delivered"}]
+    site.saved, site.ordered_to = SAVED[::-1], Address("Чуй проспект, 419", 42.87621, 74.61453)
+    site.signed_in = True
+    worker.join(5)
+
+    assert "Delivery address: Чуй 419, кв 5" in result[0] and "last order" in result[0]
+    assert "1. Манаса 40" in result[0]
+    assert site.kept.site == {"id": 11}, "the saved address brings its flat along"
+
+
+def test_the_country_and_the_address_are_remembered_for_the_next_kvist(food, monkeypatch):
+    fill(food)
+    again = FoodOrder(lambda: "ru", lambda: True, lambda: None)
+    again._guest = True
+    try:
+        text = again.call("activate", {})
+        assert again._eda.country.code == "uz" and "Delivery address: Amir Temur 107" in text
+    finally:
+        again.close()
+
+
+def test_an_unknown_country_is_asked_for(food):
+    with pytest.raises(EdaError, match="ask the person"):
+        food.call("activate", {})
+
+
+def test_the_person_may_go_on_without_signing_in(food, monkeypatch):
+    _control, worker, result = activating(food, monkeypatch, country="kg")
+    assert post(food, "answer", answer="guest") == {"counted": True}
+    worker.join(5)
+    assert "without signing in" in result[0] and state(food)["phase"] == "gathering"
+
+
+def test_a_stop_ends_the_wait_for_the_sign_in(food, monkeypatch):
+    control, worker, result = activating(food, monkeypatch, country="kg")
+    control.stop = True
+    worker.join(5)
+    assert "stopped the task" in result[0]
+
+
+def test_another_address_can_be_chosen_on_the_order_page(food):
+    fill(food)
+    food._saved = SAVED
+    ask(food)
+    before = state(food)
+    assert before["saved"] == ["Чуй 419, кв 5", "Манаса 40"]
+
+    assert post(food, "address", round=before["round"], source="saved", index=1) == {"refused": ""}
+    after = state(food)
+    assert after["address"] == "Манаса 40" and after["phase"] == "confirm" and after["round"] > before["round"]
+    assert answer(food, round=before["round"], answer="pay") is False, "the total may have changed since that click"
+
+    assert post(food, "suggest", words="Навои 1")["found"][1].startswith("Навои 1")
+    assert post(food, "address", round=after["round"], source="found", index=1) == {"refused": ""}
+    answer(food, round=state(food)["round"], answer="decline")
+    assert "changed the address to Навои 1" in notice(food)
+
+
+def test_an_address_the_restaurant_does_not_serve_changes_nothing(food):
+    fill(food)
+    food._saved = [Address("Самарканд", 39.65, 66.96)]
+    ask(food)
+    shown = state(food)
+
+    assert post(food, "address", round=shown["round"], source="saved", index=0) == {"refused": "no_delivery"}
+    assert state(food)["address"] == shown["address"]
+    assert post(food, "address", round=shown["round"], source="saved", index=9) == {"refused": "late"}
+    assert answer(food, round=shown["round"], answer="decline") is True
+
+
+@pytest.mark.parametrize("reply", [
+    [{"id": 5, "full_text": "Чуй 419", "location": {"latitude": 42.8, "longitude": 74.6}, "entrance": "2"}],
+    {"addresses": [{"id": 5, "text": "Чуй 419", "position": [74.6, 42.8], "entrance": "2"}, {"text": "no point"}]}])
+def test_saved_addresses_are_read_in_the_forms_the_service_uses(reply):
+    [address] = eda_module.read_addresses(reply)
+    assert (address.text, address.latitude, address.longitude) == ("Чуй 419", 42.8, 74.6)
+    assert address.site["id"] == 5 and address.site["entrance"] == "2"
+
+
+def test_an_orders_address_is_found_wherever_it_lies_and_missing_is_no_error():
+    found = eda_module.read_order_address({"order": {"delivery": [{"address": {"full_text": "Чуй 1", "location": {"lat": 1, "lon": 2}}}]}})
+    assert found.text == "Чуй 1" and found.latitude == 1.0
+    assert eda_module.read_order_address({"order": {"sum": 5}, "x": []}) is None
 
 
 def fill(food, **cart):
@@ -275,17 +416,6 @@ def test_the_page_answers_nobody_else(food):
     assert unknown.value.code == 404
 
 
-class Control:
-    def __init__(self):
-        self.states, self.stop = [], False
-
-    def awaiting_input(self, waiting):
-        self.states.append(waiting)
-
-    def interrupted(self):
-        return self.stop
-
-
 def shown_from_a_thread(food):
     """request_confirmation as an interface without wake-ups runs it: the call itself waits."""
     food._can_wake = lambda: False
@@ -324,7 +454,7 @@ def test_a_stop_ends_the_wait_and_the_page_takes_no_answer(food):
 def test_a_bad_call_is_an_error_for_the_model_not_a_crash(food):
     client = FoodClient(food)
     for name, arguments in (("pay", {}), ("activate", {"country": "ru"}), ("search", {"text": "плов"})):
-        assert client.call_tool(name, arguments, None)["isError"]
+        assert client.call_tool(name, arguments, Control())["isError"]
 
 
 def test_every_tool_has_a_name_for_the_person():

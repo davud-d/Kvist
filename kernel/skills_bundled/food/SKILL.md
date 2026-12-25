@@ -8,11 +8,15 @@ it. There is no tool that pays, because the money and the last word are theirs.
 
 ## The way to an order
 
-1. `activate` with the country, and with the address and the budget if they
-   were said. The service works in Kyrgyzstan (`kg`) and Uzbekistan (`uz`).
-   For another country say so plainly and stop: nothing here can order there.
-2. **Address.** Prices, restaurants and delivery all depend on it, so it comes
-   before the search. If you do not know it, ask for the city, street and
+1. `activate` at once, before any question, with what the person already said.
+   The first time the window asks them to sign in and the call waits; later it
+   remembers the sign-in, the country and the address. Give a country only if it
+   was said or the call asks for it. The service works in Kyrgyzstan (`kg`) and
+   Uzbekistan (`uz`). For another country say so plainly and stop: nothing here
+   can order there. If they did not say what they want to eat, ask now.
+2. **Address.** `activate` takes it from their last order, so do not ask for
+   what you have: name it in a few words and go on. They can also change it on
+   the order page. If there is none, ask for the city, street and
    house. `check_address` with `text` finds it, with `choose` sets it. The first
    suggestion is often not the right one, and an old house number (marked
    "устаревший") can be in another part of the city: a wrong pick sends a hot

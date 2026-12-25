@@ -189,7 +189,7 @@ class Eda:
             raise EdaError(_CAPTCHA)
         raise EdaError(f"{self.country.host} did not load in {READY_TIMEOUT:.0f} s; check the internet connection.")
 
-    def call(self, method: str, path: str, body: Any = None, *, repeatable: bool = True) -> dict[str, Any]:
+    def call(self, method: str, path: str, body: Any = None, *, repeatable: bool = True) -> Any:
         """One request. A ``repeatable`` one is sent again when the page was replaced under it: the site reloads
         itself now and then, and what was sent to a page that is gone may or may not have arrived."""
         script = _CALL % json.dumps([method, path, body, self._language])
@@ -207,12 +207,12 @@ class Eda:
             data = None
         if reply["status"] == 401:
             raise SignedOut("The person is not signed in to Yandex in the order window.")
-        if not isinstance(data, dict):
+        if not isinstance(data, (dict, list)):
             if "captcha" in reply["text"].lower():
                 raise EdaError(_CAPTCHA)
             raise EdaError(f"Yandex Eda answered {reply['status']} without data.")
         if reply["status"] >= 400:
-            raise EdaError(f"Yandex Eda refused ({reply['status']}): {_message(data)}")
+            raise EdaError(f"Yandex Eda refused ({reply['status']}): {_message(data) if isinstance(data, dict) else ''}")
         return data
 
     def _tab_is_open(self) -> bool:
@@ -246,6 +246,24 @@ class Eda:
                 "short": exact.get("short_text") or text, "building": None, "plot": None,
                 **{key: exact.get(key) for key in ("city", "street", "house", "country", "uri", "log")}}
         return Address(text, latitude, longitude, site)
+
+    def saved_addresses(self) -> list[Address]:
+        """The addresses of the person's account; ``SignedOut`` before they sign in."""
+        return read_addresses(self.call("GET", "/api/v3/user/addresses"))
+
+    def order_address(self, order: str) -> Address | None:
+        """Where an earlier order went, if the service says it in a form that can be read."""
+        try:
+            return read_order_address(self.call("POST", "/eats/v1/addresses/v2/get-order-address-details", {"order_nr": order}))
+        except SignedOut:
+            raise
+        except EdaError:
+            return None  # a convenience: the saved addresses remain
+
+    def sign_in_url(self, back: str = "") -> str:
+        back = back or f"https://{self.country.host}/"
+        return f"https://{self.country.passport}/auth?" + urlencode(
+            {"origin": self.country.host, "retpath": back, "backpath": back})
 
     def keep_address(self, address: Address) -> None:
         """Make the site itself deliver to ``address``, so its checkout opens with it."""
@@ -301,9 +319,7 @@ class Eda:
         if signed_in:
             return checkout
         # The site sends a signed-out visitor of its checkout to the main page, so the sign-in comes first.
-        back = checkout + "&auth_from=cart&useAddressAfterAuthorization=true"
-        return f"https://{self.country.passport}/auth?" + urlencode(
-            {"origin": self.country.host, "retpath": back, "backpath": back})
+        return self.sign_in_url(checkout + "&auth_from=cart")
 
 
 _CAPTCHA = ("Yandex asks to confirm that a person is there. Ask the person to pass the check in the Yandex Eda tab of the "
@@ -342,6 +358,47 @@ def money(value: Any) -> Decimal:
         return Decimal(str(value if value is not None else 0))
     except InvalidOperation:
         return Decimal(0)
+
+
+def _coordinates(item: dict[str, Any]) -> tuple[float, float] | None:
+    """(latitude, longitude) in any of the forms the service writes them."""
+    for place in (item, item.get("location"), item.get("position"), item.get("geo_point"), item.get("coordinates")):
+        if isinstance(place, list) and len(place) == 2:
+            place = {"lon": place[0], "lat": place[1]}
+        if isinstance(place, dict):
+            pair = (place.get("latitude", place.get("lat")), place.get("longitude", place.get("lon")))
+            try:
+                return float(pair[0]), float(pair[1])
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def _address(item: dict[str, Any]) -> Address | None:
+    point = _coordinates(item)
+    text = _text(item.get("full_text") or item.get("full") or item.get("text") or item.get("short_text") or item.get("title"))
+    if point is None or not text:
+        return None
+    # With its id the site loads the flat, the entrance and the comment the person saved with the address.
+    site = {"id": item.get("id"), "lat": point[0], "lon": point[1], "full": text,
+            "short": _text(item.get("short_text") or item.get("title")) or text, "titleText": _text(item.get("title")) or text,
+            **{key: item.get(key) for key in ("city", "street", "house", "building", "plot", "country", "uri", "entrance", "floor",
+                                              "office", "doorcode", "comment")}}
+    return Address(text, point[0], point[1], site)
+
+
+def read_addresses(reply: Any) -> list[Address]:
+    items = reply if isinstance(reply, list) else _list(reply, "addresses") or _list(reply, "items")
+    return [address for item in items if isinstance(item, dict) and (address := _address(item)) is not None]
+
+
+def read_order_address(reply: Any) -> Address | None:
+    """The first address anywhere in the reply: its exact nesting is the site's own business."""
+    if isinstance(reply, dict):
+        return _address(reply) or next((found for value in reply.values() if (found := read_order_address(value))), None)
+    if isinstance(reply, list):
+        return next((found for value in reply if (found := read_order_address(value))), None)
+    return None
 
 
 def read_place(found: dict[str, Any], slug: str) -> Place:
