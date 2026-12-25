@@ -1118,7 +1118,10 @@ def test_tui_switch_to_space_starts_it_and_falls_back_to_ink_when_it_cannot(monk
     assert main._switch_frontend(switch, _tui_args(frontend="tui")) == "launched tui"
 
 
-@pytest.mark.parametrize("interface", ["ink", "glass", "voice", "opencode", "codex", "space"])
+@pytest.mark.parametrize("interface", [
+    "ink", *(pytest.param(name, marks=pytest.mark.skipif(os.name == "nt", reason="Windows has no kitty graphics"))
+             for name in ("glass", "voice")), "opencode", "codex", "space",
+])
 def test_every_local_stdio_multi_interface_gets_its_core_behind_the_gateway(monkeypatch, tmp_path, interface):
     program = tmp_path / "kvist-session"
     program.write_text("")

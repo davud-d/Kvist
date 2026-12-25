@@ -1182,7 +1182,9 @@ def test_a_partial_clone_config_does_not_make_best_of_contact_its_remote(repo, t
     git(repo, "add", "-f", ".kvist/kept")
     git(repo, "commit", "-q", "-m", "state")
     blob = git(repo, "rev-parse", "HEAD:.kvist/kept").strip()
-    (repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+    stored = repo / ".git" / "objects" / blob[:2] / blob[2:]
+    stored.chmod(0o600)  # git keeps it read-only, and Windows deletes no such file
+    stored.unlink()
     # Unlike helper_script it ends at once: git would wait for an answer from a helper that reads.
     uploadpack = tmp_path / "uploadpack.sh"
     uploadpack.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n", encoding="utf-8")

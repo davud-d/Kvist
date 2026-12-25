@@ -284,7 +284,7 @@ def test_the_clock_of_a_question_with_a_deadline_leaves_the_question_and_its_ans
     # One clock, under the whole of the panel and right above the question.
     clocks = [number for number, row in enumerate(shown) if "no answer counts as no" in row]
     assert len(clocks) == 1, shown[-5:]
-    assert shown[clocks[0] - 1].startswith("╰") and shown[clocks[0] - 1].endswith("╯"), shown[-5:]
+    assert shown[clocks[0] - 1][0] in "╰└" and shown[clocks[0] - 1][-1] in "╯┘", shown[-5:]
     assert question.startswith(shown[clocks[0] + 1][:40]), shown[-5:]
 
 

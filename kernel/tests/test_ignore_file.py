@@ -36,7 +36,7 @@ def workspace(tmp_path, monkeypatch):
     (root / "KVIST-IGNORE.md").write_text(LIST, encoding="utf-8")
     (root / "private").mkdir()
     (root / "private" / "notes.txt").write_text("secret notes\n", encoding="utf-8")
-    (root / "private" / "open.txt").write_text("fine\n", encoding="utf-8")
+    (root / "private" / "open.txt").write_text("fine\n", encoding="utf-8", newline="")
     (root / "plans").mkdir()
     (root / "plans" / "q3.md").write_text("roadmap\n", encoding="utf-8")
     (root / "vault").mkdir()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from contextlib import nullcontext
+from pathlib import Path
 
 import pytest
 
@@ -128,7 +129,7 @@ def test_other_folders_come_first_and_the_folder_kvist_is_in_last(workspace, age
 
     _run(workspace, ui, _Model())
 
-    assert [label.split(" · ")[1] for label in ui.labels(0)[:2]] == ["~/shop (1)", "~/kvist/sub (1)"]
+    assert [label.split(" · ")[1] for label in ui.labels(0)[:2]] == [f"{Path('~/shop')} (1)", f"{Path('~/kvist/sub')} (1)"]
 
 
 def test_only_what_the_person_typed_reaches_the_model(workspace, agent):
@@ -178,7 +179,7 @@ def test_consent_refused_means_the_model_is_never_asked(workspace, agent):
     _run(workspace, _UI("p0", "read"), model, confirm=lambda title, details: asked.append(details) or False)
 
     assert model.asked == [] and Page(workspace).lines() == []
-    assert "fake · small" in asked[0] and "~/shop" in asked[0]
+    assert "fake · small" in asked[0] and str(Path("~/shop")) in asked[0]
 
 
 @pytest.mark.parametrize("row", [

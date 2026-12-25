@@ -56,7 +56,9 @@ def test_the_package_passes_the_static_checks():
     assert report.ok, report.summary()
 
 
-def test_every_quoted_command_line_is_one_kvist_runs(tmp_path):
+def test_every_quoted_command_line_is_one_kvist_runs(tmp_path, monkeypatch):
+    # Windows gives a line with ";" (a filter graph has it) to the shell it finds; the programs' own rules are meant here.
+    monkeypatch.setattr("kernel.sandbox.script_shells.script_shell", lambda: None)
     lines = [line.strip() for page in sorted((PACKAGE / "references").glob("*.md"))
              for block in _blocks(page.name, "") for line in block.splitlines()
              if line.strip().startswith(("ffmpeg ", "ffprobe "))]

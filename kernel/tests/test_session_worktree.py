@@ -229,10 +229,8 @@ def test_a_session_with_a_copy_is_not_deleted(place):
 
 
 def test_a_folder_without_git_is_refused_in_words(place, tmp_path):
-    _project, _store, open_core = place
-    import shutil
-
-    shutil.rmtree(_project / ".git")
+    project, _store, open_core = place
+    (project / ".git").rename(tmp_path / "taken-away")
     refused = open_core().command()
     assert not refused["ok"] and "git" in refused["message"] and "best-of" not in refused["message"].casefold()
 

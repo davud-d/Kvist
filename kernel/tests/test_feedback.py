@@ -103,7 +103,7 @@ def test_send_goes_through_gh_and_removes_the_draft(drafted, monkeypatch):
         calls.append((command, kwargs))
         return subprocess.CompletedProcess(command, 0, stdout="https://github.com/o/r/issues/7\n", stderr="")
 
-    monkeypatch.setattr(feedback.shutil, "which", lambda name: "/usr/bin/gh")
+    monkeypatch.setattr(feedback, "host_program", lambda name: "/usr/bin/gh")
     monkeypatch.setattr(feedback.subprocess, "run", fake_run)
     monkeypatch.setattr(feedback.webbrowser, "open", lambda url: pytest.fail("browser must not open"))
 

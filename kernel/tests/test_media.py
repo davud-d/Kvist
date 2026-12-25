@@ -261,7 +261,7 @@ def test_server_video_read_still_deletes_uploaded_file_when_response_fails(agent
 
 def test_openrouter_gpt_6_3_astra_runs_client_video_read_loop(agent_factory, tmp_path, monkeypatch):
     agent = agent_factory(provider="openrouter", smart_model="openai/gpt-6.3-astra", fast_model="openai/gpt-6.3-astra")
-    monkeypatch.setattr(media.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(media, "host_program", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(media, "_probe_video_metadata", lambda p: {
         "duration_seconds": 6.0, "width": 1280, "height": 720, "source_fps": 30.0, "has_audio": True,
     })

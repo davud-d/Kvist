@@ -239,7 +239,9 @@ def test_run_shell_splits_one_string_command_like_sh():
     assert command.action.args["command"] == ["git", "commit", "-m", "fix #3: a b", "--no-verify"]
 
 
-def test_run_shell_string_command_gives_operators_their_own_tokens():
+def test_run_shell_string_command_gives_operators_their_own_tokens(monkeypatch):
+    # With a shell found, Windows hands it a joined line whole: it has no sh of its own to join plain commands.
+    monkeypatch.setattr("kernel.sandbox.script_shells.script_shell", lambda: None)
     # The terminal rejects or pipes by exact token, so "a&&b" must not stay one argument.
     assert command_for("run_shell", {"command": "ls&&rm x"}).action.args["command"] == ["ls", "&&", "rm", "x"]
     piped = command_for("run_shell", {"command": "grep -n \"a|b\" f.txt | head -5"}).action.args["command"]

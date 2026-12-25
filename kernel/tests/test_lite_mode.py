@@ -158,7 +158,7 @@ def test_an_edit_copied_with_json_escapes_is_applied_without_them(lite_agent, ol
     folder = lite_agent.executor.scratchpad.path if in_scratchpad else lite_agent.executor.workspace
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "a.json"
-    path.write_text(_JSON_FILE, encoding="utf-8")
+    path.write_text(_JSON_FILE, encoding="utf-8", newline="")
     name = str(path) if in_scratchpad else "a.json"
     command = make_command("replace_in_file", {"path": name, "old_text": old, "new_text": new})
     preview = None if in_scratchpad else lite_agent.executor.preview_write(command)
