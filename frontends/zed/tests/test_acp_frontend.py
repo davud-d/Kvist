@@ -36,6 +36,7 @@ from acp_frontend import (
     terminal_launch_argv,
 )
 
+from kernel.agent.prompt_commands import PROMPT_COMMANDS
 from kernel.agent.task_control import TaskControl
 
 
@@ -875,6 +876,7 @@ def test_slash_commands_are_picked_out_of_prompt_text():
     assert parse_slash_command("  /effort high  ") == ("effort", ["high"])
     assert parse_slash_command("/ROLE coder") == ("role", ["coder"])
     assert parse_slash_command("fix the bug") is None
+    assert parse_slash_command("/food плов на двоих") is None, "the core expands it: it goes as a request"
     assert parse_slash_command("/") is None
 
 
@@ -1425,7 +1427,7 @@ def test_every_advertised_command_is_executable():
     advertised = dict(available_commands())
     handlers = set(main.STDIO_COMMANDS)
 
-    assert set(advertised) == handlers | set(ACP_ONLY_COMMANDS)
+    assert set(advertised) == handlers | set(ACP_ONLY_COMMANDS) | set(PROMPT_COMMANDS)
     assert handlers.isdisjoint(ACP_ONLY_COMMANDS)
     assert all(description.strip() for description in advertised.values())
     assert {"commit-message", "terminal"} <= set(advertised)

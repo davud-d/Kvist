@@ -195,8 +195,9 @@ export async function sendGoal(agent, text, images = []) {
   if ((!line && !images.length) || agent.closed !== null || agent.state === "gone") return;
   if (agent.state === "asleep") await wake(agent);
   const slash = line.match(/^\/([\w-]+)(?:\s+(.*))?$/);
-  const known = !images.length && slash && agent.manifest?.slash_commands?.some((c) => c.name === slash[1] || c.aliases?.includes(slash[1]));
-  if (known && !["website", "food"].includes(slash[1])) {
+  const known = !images.length && slash && agent.manifest?.slash_commands?.find((c) => c.name === slash[1] || c.aliases?.includes(slash[1]));
+  // via "goal": the core expands the line itself, so it goes as a request.
+  if (known && known.via !== "goal") {
     runCommand(agent, slash[1], slash[2] ? slash[2].split(/\s+/) : []);
     return;
   }

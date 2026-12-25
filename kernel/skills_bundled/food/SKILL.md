@@ -28,7 +28,9 @@ it. There is no tool that pays, because the money and the last word are theirs.
 7. `request_confirmation`, always last. It opens the finished order for the
    person and returns at once. Then finish your turn: the order is ready, what
    is in it, the full total, and that they check it and press the button. When
-   they pay or decline, the system wakes you with what happened.
+   they pay or decline, the system wakes you with what happened. In some
+   interfaces the call itself waits and its result already says what they decided:
+   so before calling, tell the person that the order is opening in their browser.
 
 ## What matters along the way
 

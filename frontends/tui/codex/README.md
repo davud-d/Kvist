@@ -53,7 +53,7 @@ tmux). `KVIST_MASCOT=pictures` asks for it in another terminal, `off` hides it;
 | `reasoning_*` | the bold title of the thought as the status; the whole thought in the transcript (Ctrl+T) |
 | `input_request` | a list (choice), an approval (confirm: the command or the diff, Yes / Yes always / No, No first) or a prompt (text, secret) |
 | `hello`, `session_title` | the status line: model and effort · folder · session title |
-| `manifest.slash_commands` (`via: "core"`), `plugin_commands` | the `/` popup; `/tui` and `/quit` are answered here |
+| `manifest.slash_commands` (`via: "core"`, or `"goal"` sent as a request), `plugin_commands` | the `/` popup; `/tui` and `/quit` are answered here |
 
 ## The list of sessions
 

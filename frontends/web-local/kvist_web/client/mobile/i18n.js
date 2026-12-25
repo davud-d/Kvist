@@ -29,7 +29,7 @@ const STRINGS = {
         tabActivity: 'ACTIVITY', tabChanges: 'CHANGES', nothingNeeds: 'Nothing needs you right now.', otherSessions: 'OTHER SESSIONS',
         noCalls: 'No tool calls yet.', noOutput: 'No output.', refresh: 'Refresh', openDesk: 'Activity and changes',
         pickSession: 'Pick a session on the left, or start a new one.',
-        copy: 'Copy', close: 'Close', copied: 'Copied.', copyFailed: 'Could not copy.', btwHint: 'ask how it goes',
+        copy: 'Copy', close: 'Close', copied: 'Copied.', copyFailed: 'Could not copy.', btwHint: 'ask how it goes', foodHint: 'pay on the computer',
     },
     ru: {
         tagline: 'твой агент с дивана', quiet: 'Тишина.', waiting: n => `Тебя ждут: ${n}!`,
@@ -60,7 +60,7 @@ const STRINGS = {
         tabActivity: 'ДЕЙСТВИЯ', tabChanges: 'ПРАВКИ', nothingNeeds: 'Сейчас от тебя ничего не нужно.', otherSessions: 'ДРУГИЕ СЕССИИ',
         noCalls: 'Вызовов пока нет.', noOutput: 'Вывода нет.', refresh: 'Обновить', openDesk: 'Действия и правки',
         pickSession: 'Выбери сессию слева или начни новую.',
-        copy: 'Копировать', close: 'Закрыть', copied: 'Скопировано.', copyFailed: 'Не удалось скопировать.', btwHint: 'спросить, как дела',
+        copy: 'Копировать', close: 'Закрыть', copied: 'Скопировано.', copyFailed: 'Не удалось скопировать.', btwHint: 'спросить, как дела', foodHint: 'оплата на компьютере',
     },
 };
 

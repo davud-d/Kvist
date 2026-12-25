@@ -251,10 +251,11 @@ export function App() {
       post({ type: "command", name: "btw", args: question ? [question] : [] })
       return setView("chat")
     }
-    if (!slash) {
+    // "goal": the core expands `/name request` itself, so the line goes as it was typed.
+    if (!slash || route === "goal") {
       // Names only: the agent reads a file itself when it needs the content.
       const files = attachments
-      const line = files.length ? `[Attached files, contents not included, read them if needed: ${files.join(", ")}] ${value}` : value
+      const line = files.length && !slash ? `[Attached files, contents not included, read them if needed: ${files.join(", ")}] ${value}` : value
       beginTurn()
       dispatch({ type: "submit", text: (files.length ? `${value}\n[${files.join(", ")}]` : value) + images.map((_, index) => ` [Image #${index + 1}]`).join("") })
       post({ type: "submit", text: imageGoal(line, images) })

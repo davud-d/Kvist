@@ -166,7 +166,9 @@ export function createCommands(deps: CommandDeps): KeymapCommand[] {
     .filter((command) => command.via && !typed.has(command.name))
     .map((command) => {
       const aliases = [...(command.aliases ?? []), ...(HABITS[command.name] ?? [])].filter((alias) => !typed.has(alias))
-      return named({ id: `kvist.${command.name}`, title: command.description, group: "Kvist", slash: { name: command.name, aliases }, run: (input) => core(command.name, words(input)) })
+      return named({ id: `kvist.${command.name}`, title: command.description, group: "Kvist", slash: { name: command.name, aliases }, run: (input) =>
+        // "goal": the core expands the line itself, so it goes as a request.
+        command.via === "goal" ? kvist.slash(`/${command.name} ${input ?? ""}`.trim()) : core(command.name, words(input)) })
     })
   const plugins = (kvist.manifest()?.plugin_commands ?? [])
     .filter((plugin) => !typed.has(plugin.name))

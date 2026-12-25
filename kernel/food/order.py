@@ -353,13 +353,28 @@ class FoodOrder:
         self._show("confirm", round=asking.round, checkout=eda.checkout_url(place, known is not None), signed_in=known is not None)
         self._front()
         threading.Thread(target=self._wait, args=(asking, eda, known), name="kvist-food", daemon=True).start()
-        then = ("When the person pays or declines, the system wakes you by itself. So do not wait or poll: finish now with an "
-                "ordinary final answer, not marked incomplete, because a stopped task is not woken."
-                if self._can_wake() else
-                "This interface cannot wake you: finish now and ask the person to write to you after they pay or decline.")
-        return (f"The order page is open in the person's browser.\n{self._cart_text()}\n{then} Tell them the order is ready, what is "
-                "in it and the full total, and that they only have to check it and press the button. Do not say it is "
-                "ordered: nothing is paid yet.")
+        if not self._can_wake():
+            return f"The order page was shown in the person's browser.\n{self._cart_text()}"
+        return (f"The order page is open in the person's browser.\n{self._cart_text()}\nWhen the person pays or declines, the "
+                "system wakes you by itself. So do not wait or poll: finish now with an ordinary final answer, not marked "
+                "incomplete, because a stopped task is not woken. Tell them the order is ready, what is in it and the full "
+                "total, and that they only have to check it and press the button. Do not say it is ordered: nothing is paid yet.")
+
+    def wait_for_person(self, stopped: Callable[[], bool]) -> str:
+        """Where nothing can start a turn later (some interfaces even end the core with the answer), the turn itself
+        waits for what the person decides. Empty when there is nothing to wait for."""
+        if self._can_wake():
+            return ""
+        while self._asking is not None or self.has_notice():
+            if notices := self.take_notices():
+                return notices
+            if stopped():
+                with self._lock:
+                    self._withdraw()
+                    self._show("declined")
+                return "The person stopped the task before answering on the order page. Nothing was reported as ordered."
+            time.sleep(0.1)
+        return ""
 
     # --- the person's answer ---------------------------------------------
 
@@ -570,9 +585,16 @@ class FoodClient:
     def list_tools(self) -> list[dict[str, Any]]:
         return TOOLS
 
-    def call_tool(self, name: str, arguments: dict[str, Any], _control: Any) -> dict[str, Any]:
+    def call_tool(self, name: str, arguments: dict[str, Any], control: Any) -> dict[str, Any]:
         try:
             text, failed = self._order.call(name, arguments), False
+            if name == "request_confirmation":
+                control.awaiting_input(True)
+                try:
+                    answer = self._order.wait_for_person(control.interrupted)
+                finally:
+                    control.awaiting_input(False)
+                text = f"{text}\n\n{answer}".strip()
         except EdaError as error:
             text, failed = str(error), True
         return {"isError": failed, "content": [{"type": "text", "text": text}]}

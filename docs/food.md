@@ -19,7 +19,9 @@ Say what you want, or type `/food`:
    The last button is yours to press.
 5. Kvist sees the new order and tells you how long to wait. If you press **Do not order**, you can write what to change.
 
-If the interface cannot wake Kvist by itself, write to it after you pay.
+It works in every Kvist interface: the terminal ones, Kvist Desktop and Pixel, the web page, VS Code, JetBrains and Zed. Where
+Kvist cannot start a turn by itself (the web page, Kvist Desktop, JetBrains, Zed, the Classic Legacy terminal), it waits for your answer
+without ending the turn; stop the task to call the wait off. From a phone the order window opens on the computer, and you pay there.
 
 ## What you need
 

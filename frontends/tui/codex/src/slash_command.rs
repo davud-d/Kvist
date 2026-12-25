@@ -82,8 +82,13 @@ pub fn from_manifest(manifest: &serde_json::Value) -> Vec<SlashCommand> {
     };
     for entry in entries("slash_commands") {
         let name = text(&entry, "name");
-        let served = entry.get("via").and_then(|v| v.as_str()) == Some("core");
-        if !served || name.is_empty() || taken(&commands, &name) {
+        // "goal": the core expands the line itself, so it goes as a request, the way a plugin's does.
+        let kind = match entry.get("via").and_then(|v| v.as_str()) {
+            Some("core") => SlashKind::Core,
+            Some("goal") => SlashKind::Plugin,
+            _ => continue,
+        };
+        if name.is_empty() || taken(&commands, &name) {
             continue;
         }
         let aliases = entry
@@ -92,7 +97,7 @@ pub fn from_manifest(manifest: &serde_json::Value) -> Vec<SlashCommand> {
             .map(|list| list.iter().filter_map(|a| a.as_str().map(str::to_string)).collect())
             .unwrap_or_default();
         let description = lower_first(&text(&entry, "description"));
-        commands.push(SlashCommand { name, description, aliases, kind: SlashKind::Core });
+        commands.push(SlashCommand { name, description, aliases, kind });
     }
     commands.extend(local.iter().cloned());
     for entry in entries("plugin_commands") {
@@ -133,6 +138,7 @@ mod tests {
         let manifest = json!({
             "slash_commands": [
                 {"name": "role", "description": "Choose a role", "via": "core"},
+                {"name": "food", "description": "Order food", "via": "goal"},
                 {"name": "theme", "description": "Classic Legacy only"},
                 {"name": "quit", "description": "core quit", "via": "core"},
                 {"name": "session", "description": "Sessions", "aliases": ["sessions"], "via": "core"}
@@ -141,10 +147,11 @@ mod tests {
         });
         let commands = from_manifest(&manifest);
         let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["role", "session", "agents", "tui", "quit", "deploy"]);
-        assert_eq!(commands[4].kind, SlashKind::Local(LocalCommand::Quit));
-        assert!(commands[1].answers_to("sessions"));
-        assert_eq!(commands[5].kind, SlashKind::Plugin);
+        assert_eq!(names, ["role", "food", "session", "agents", "tui", "quit", "deploy"]);
+        assert_eq!(commands[1].kind, SlashKind::Plugin, "the core expands it, so it goes as a request");
+        assert_eq!(commands[5].kind, SlashKind::Local(LocalCommand::Quit));
+        assert!(commands[2].answers_to("sessions"));
+        assert_eq!(commands[6].kind, SlashKind::Plugin);
         assert_eq!(commands[0].description, "choose a role");
     }
 

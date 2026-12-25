@@ -475,8 +475,8 @@ function command(label) {
         openView(label.slice(5).toLowerCase());
 }
 const commands = () => openPalette('commands', paletteChoice);
-function runCommand({ name, turn }) {
-    if (turn) {
+function runCommand({ name, turn, goal }) {
+    if (turn || goal) {
         // A question comes after the name; the person writes it, and Enter sends the whole line.
         prompt.value = `/${name} `;
         prompt.dispatchEvent(new Event('input'));

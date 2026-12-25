@@ -38,6 +38,12 @@ test('parseCommand: an unknown "/word" is reported, as typed', () => {
     assert.deepEqual(parseCommand('/фыв'), { unknown: '/фыв' });
 });
 
+test('parseCommand: /food goes to the agent as typed, bare or with a wish', () => {
+    assert.equal(parseCommand('/food'), null);
+    assert.equal(parseCommand('/food плов на двоих'), null);
+    assert.deepEqual(matchCommands('fo').map(c => c.name), ['food']);
+});
+
 test('parseCommand: messages and paths stay messages', () => {
     for (const text of ['Explain this project', '/tmp/notes is broken', '/', 'see /model'])
         assert.equal(parseCommand(text), null, text);

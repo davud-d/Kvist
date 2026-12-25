@@ -797,6 +797,7 @@
       { name: "resume", icon: "undo", label: "Resume the unfinished task", run: () => (state.hasCheckpoint ? void resumeTask() : K.toast("Nothing to resume here.")) },
       { name: "council", icon: "sparkle", label: "Ask four read-only members: /council <question>", run: (question) => void startTurnCommand("council", question) },
       { name: "best-of", icon: "branch", label: "Run several executors on a task and pick one: /best-of [N] <task>", run: (question) => void startTurnCommand("best-of", question) },
+      { name: "food", icon: "sparkle", label: "Order food: Kvist fills the cart, you check it and pay", run: (wish) => void startTask(`/food ${wish}`.trim(), []) },
       { name: "review", icon: "review", label: "Open the review panel", run: () => review.setOpen(true) },
       { name: "commit", icon: "branch", label: "Commit the working tree", run: () => void commit() },
       { name: "commands", icon: "terminal", label: "Show the commands drawer", run: () => drawer.setOpen(true) },

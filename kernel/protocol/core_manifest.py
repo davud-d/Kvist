@@ -135,9 +135,11 @@ def _action_types() -> list[str]:
 def _slash_commands(served: frozenset[str]) -> list[dict[str, Any]]:
     """Every command a person can type, and how this core serves it.
 
-    ``via`` is ``"core"`` (send a ``command`` message, which the frontend's own dialogs then follow) or absent (only the
-    Classic Legacy terminal has it, so a frontend does not offer it). ``live`` marks what is taken during a turn too.
+    ``via`` is ``"core"`` (send a ``command`` message, which the frontend's own dialogs then follow), ``"goal"`` (send the
+    typed line as an ordinary request, with or without words after the name) or absent (only the Classic Legacy terminal
+    has it, so a frontend does not offer it). ``live`` marks what is taken during a turn too.
     """
+    from kernel.agent.prompt_commands import PROMPT_COMMANDS
     from kernel.protocol.slash_command_table import (
         LIVE_COMMANDS,
         SLASH_COMMANDS,
@@ -155,7 +157,9 @@ def _slash_commands(served: frozenset[str]) -> list[dict[str, Any]]:
         }
         if cmd.aliases:
             entry["aliases"] = list(cmd.aliases)
-        if cmd.name in served:
+        if cmd.name in PROMPT_COMMANDS:
+            entry["via"] = "goal"
+        elif cmd.name in served:
             entry["via"] = "core"
             if cmd.name in LIVE_COMMANDS or cmd.name in ("compact", "btw"):
                 entry["live"] = True

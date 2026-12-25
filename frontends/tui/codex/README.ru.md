@@ -52,7 +52,7 @@ tmux). `KVIST_MASCOT=pictures` включает её в другом терми�
 | `reasoning_*` | жирный заголовок мысли — в статусе; вся мысль — в транскрипте (Ctrl+T) |
 | `input_request` | список (choice), одобрение (confirm: команда или дифф, «Да / Да, больше не спрашивать / Нет», выбрано «Нет») или поле ввода (text, secret) |
 | `hello`, `session_title` | строка статуса: модель и усилие · папка · название сессии |
-| `manifest.slash_commands` (`via: "core"`), `plugin_commands` | попап `/`; `/tui` и `/quit` обрабатываются здесь |
+| `manifest.slash_commands` (`via: "core"` или `"goal"`, она уходит как просьба), `plugin_commands` | попап `/`; `/tui` и `/quit` обрабатываются здесь |
 
 ## Список сессий
 

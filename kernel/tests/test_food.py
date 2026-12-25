@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -274,10 +275,50 @@ def test_the_page_answers_nobody_else(food):
     assert unknown.value.code == 404
 
 
-def test_without_wakeups_the_model_is_told_to_ask_the_person(food):
+class Control:
+    def __init__(self):
+        self.states, self.stop = [], False
+
+    def awaiting_input(self, waiting):
+        self.states.append(waiting)
+
+    def interrupted(self):
+        return self.stop
+
+
+def shown_from_a_thread(food):
+    """request_confirmation as an interface without wake-ups runs it: the call itself waits."""
     food._can_wake = lambda: False
     fill(food)
-    assert "cannot wake you" in ask(food)
+    food.call("check_address", {})
+    control, result = Control(), []
+    worker = threading.Thread(target=lambda: result.append(FoodClient(food).call_tool("request_confirmation", {}, control)))
+    worker.start()
+    deadline = time.monotonic() + 5
+    while state(food)["phase"] != "confirm":
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    return control, worker, result
+
+
+def test_without_wakeups_the_call_itself_waits_for_the_person(food):
+    control, worker, result = shown_from_a_thread(food)
+    assert worker.is_alive() and control.states == [True]
+
+    answer(food, round=state(food)["round"], answer="decline", words="без лука")
+    worker.join(5)
+    assert "без лука" in result[0]["content"][0]["text"] and control.states == [True, False]
+    assert not food.has_notice(), "told once"
+
+
+def test_a_stop_ends_the_wait_and_the_page_takes_no_answer(food):
+    control, worker, result = shown_from_a_thread(food)
+    round_ = state(food)["round"]
+    control.stop = True
+    worker.join(5)
+
+    assert "stopped the task" in result[0]["content"][0]["text"]
+    assert answer(food, round=round_, answer="pay") is False
 
 
 def test_a_bad_call_is_an_error_for_the_model_not_a_crash(food):
@@ -455,3 +496,15 @@ def test_the_answer_is_news_that_wakes_the_agent(agent):
     assert agent.has_background_news()
     _collect_food_note(agent)
     assert "declined" in agent._state.job_note
+
+
+def test_every_frontend_learns_of_the_command_and_the_cloud_does_not(monkeypatch):
+    from kernel.protocol.core_manifest import build_manifest
+
+    def offered():
+        return {entry["name"]: entry.get("via") for entry in build_manifest(commands=("role",))["slash_commands"]}
+
+    monkeypatch.delenv("KVIST_CLOUD_WORKSPACE", raising=False)
+    assert offered()["food"] == "goal"
+    monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
+    assert "food" not in offered()

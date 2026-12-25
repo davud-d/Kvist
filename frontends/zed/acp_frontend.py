@@ -43,7 +43,9 @@ from acp_events import AcpEventTranslator
 from acp_stdio import stdio_streams
 from kernel.agent.agent_state import DEFAULT_MAX_STEPS
 from kernel.agent.shell_mode import shell_command
+from kernel.agent.prompt_commands import PROMPT_COMMANDS
 from kernel.bestof.turns import TURN_COMMANDS
+from kernel.protocol.slash_command_table import SLASH_COMMANDS
 from kernel.protocol.mentions import attached
 
 # Stable protocol version this agent implements. ``InitializeRequest`` may
@@ -1459,7 +1461,9 @@ def parse_slash_command(text: str) -> tuple[str, list[str]] | None:
     if not body:
         return None
     parts = body.split()
-    return parts[0].casefold(), parts[1:]
+    name = parts[0].casefold()
+    # The core expands these itself: the line is a request, not a command.
+    return None if name in PROMPT_COMMANDS else (name, parts[1:])
 
 
 def available_commands() -> list[tuple[str, str]]:
@@ -1473,6 +1477,7 @@ def available_commands() -> list[tuple[str, str]]:
     """
     descriptions = {name: f"Kvist /{name}" for name in _stdio_commands()}
     descriptions.update(ACP_ONLY_COMMANDS)
+    descriptions.update({command.name: command.description for command in SLASH_COMMANDS if command.name in PROMPT_COMMANDS})
     return sorted(descriptions.items())
 
 

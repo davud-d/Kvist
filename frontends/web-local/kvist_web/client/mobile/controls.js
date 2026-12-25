@@ -7,7 +7,7 @@ import { t } from './i18n.js';
 // The core's own commands do the work (model, reasoning, role), so a change is saved the way the other
 // interfaces save it, and the answer comes back as a command_result event.
 
-const PHONE = ['model', 'reasoning', 'role', 'btw', 'diff', 'new', 'stop'];
+const PHONE = ['model', 'reasoning', 'role', 'btw', 'food', 'diff', 'new', 'stop'];
 const KIND = { model: 'model', reasoning: 'effort', role: 'role' };
 const effortLabel = value => (value === 'false' ? 'off' : value);
 
@@ -19,6 +19,7 @@ export function createControls(ctx) {
         reasoning: () => effortLabel(String(ctx.hello().effort ?? '')),
         role: () => ctx.hello().role || '',
         btw: () => t('btwHint'),
+        food: () => t('foodHint'),
     };
 
     function main() {
@@ -97,9 +98,9 @@ export function createControls(ctx) {
     function run(name) {
         if (name === 'model' || name === 'reasoning' || name === 'role') return choose(name);
         if (name === 'diff') return diff();
-        if (name === 'btw') {
+        if (name === 'btw' || name === 'food') {
             closeMenu();
-            ctx.prefill('/btw ');
+            ctx.prefill(`/${name} `);
             return Promise.resolve();
         }
         if (name === 'new') {
