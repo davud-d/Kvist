@@ -13,6 +13,7 @@ from kernel.protocol.frontend_protocol import (
     ActionOutputEvent,
     CallBeginEvent,
     CallStreamEvent,
+    PURPOSE_OPEN_LINK,
     PURPOSE_QUESTION,
     ActionResultEvent,
     ArtifactEvent,
@@ -813,6 +814,16 @@ class EventStreamUI:
             purpose=purpose,
             run_id=run_id,
         ).value
+
+    def ask_with_link(self, title: str, link: str, options: list[dict[str, str]]) -> str | None:
+        """Ask while something waits in the browser; ``close_link`` takes the question back when it is over."""
+        return self._channel.request(
+            "choice", shown_text(title), body=shown_text(link), options=[_shown_option(option) for option in options],
+            purpose=PURPOSE_OPEN_LINK,
+        ).value
+
+    def close_link(self) -> None:
+        self._channel.close_requests("answered", purpose=PURPOSE_OPEN_LINK)
 
     def dive_request(self, action: str, params: dict) -> str | None:
         return self._channel.request(

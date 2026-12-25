@@ -19,6 +19,13 @@ export interface DialogKey extends KeyLike {
 // `value: null` is a cancelled dialog.
 export type Done = { value: string | null }
 
+// The option whose own key was pressed; the same key on a Russian layout counts too.
+export function keyedOption(options: readonly InputOption[], input: string): InputOption | undefined {
+  const pressed = input.toLowerCase()
+  return options.find((option) => option.key && (pressed === option.key || pressed === CYRILLIC_KEYS[option.key]))
+}
+const CYRILLIC_KEYS: Record<string, string> = { c: "с" }
+
 // Every word of the query must occur in the label or the description.
 export function filterOptions(options: readonly InputOption[], query: string): InputOption[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)

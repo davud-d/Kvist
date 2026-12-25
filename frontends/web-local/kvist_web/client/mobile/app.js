@@ -122,6 +122,7 @@ function reconcile(event) {
     if (kind === 'agent.state_changed' && typeof event.state === 'string') setExecution(event.state);
     else if (['status', 'step', 'live_start', 'stream_start', 'stream_chunk'].includes(kind)) setExecution('running');
     else if (kind === 'input_request') setExecution('waiting_for_user');
+    else if (kind === 'input_closed') setExecution('running');
     else if (kind === 'command_result') setExecution('idle');
     else if (kind === 'turn_end') setExecution(event.stopped_by_user ? 'stopped' : 'finished');
     else if (kind === 'error') setExecution('failed');

@@ -1,22 +1,18 @@
 # -*- coding: utf-8 -*-
-"""Yandex Eda as its own site uses it, called from a tab of the order window.
+"""Yandex Eda through the requests its own site makes.
 
-There is no public interface for ordering, so these are the site's own requests: they may change without notice, and
-every reader here tolerates a missing field. The requests are made by the page itself, so the site's cookies, the
-cart and the sign-in are the ones the person sees in the window.
+There is no public interface for ordering, so these may change without notice, and every reader here tolerates a missing
+field. The sign-in and how the requests travel are ``site.Site``'s business.
 """
 from __future__ import annotations
 
 import json
-import time
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from kernel.browser_mcp.drivers import DriverError
-
-READY_TIMEOUT = 25.0
+from kernel.food.site import Site, SiteError
 
 
 class EdaError(Exception):
@@ -25,6 +21,10 @@ class EdaError(Exception):
 
 class SignedOut(EdaError):
     """Only a signed-in person can see this."""
+
+
+class NotThere(EdaError):
+    """The restaurant or the dish is not served: closed for the night, gone, or another address."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +85,7 @@ class Dish:
     description: str
     available: bool
     groups: tuple[OptionGroup, ...]
+    contents: str = ""  # what it is made of, only when the restaurant says so
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,11 +108,16 @@ class CartLine:
     dish: str
     name: str
     options: tuple[str, ...]
-    option_ids: frozenset[str]
+    chosen: tuple[tuple[str, tuple[str, ...]], ...]  # group id, option ids
     quantity: int
     price: Decimal
     full_price: Decimal
+    weight: str
     picture: str
+
+    @property
+    def option_ids(self) -> frozenset[str]:
+        return frozenset(option for _group, options in self.chosen for option in options)
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,100 +132,63 @@ class Cart:
     problems: tuple[str, ...]
 
 
-# Runs in the page. ``eda_web`` is where the site keeps the device id its cart belongs to.
-_CALL = """(async () => {
-  const [method, url, body, language] = %s;
-  let device = '';
-  try { device = JSON.parse(decodeURIComponent(document.cookie.match(/eda_web=([^;]+)/)[1])).app.xDeviceId || ''; } catch (_) {}
-  const headers = {'Accept': 'application/json', 'Accept-Language': language, 'X-Platform': 'desktop_web', 'X-Device-Id': device};
-  if (body !== null) headers['Content-Type'] = 'application/json';
-  const reply = await fetch(url, {method, credentials: 'include', headers, body: body === null ? undefined : JSON.stringify(body)});
-  return JSON.stringify({status: reply.status, text: await reply.text()});
-})()"""
-
-_READY = """JSON.stringify({host: location.host, path: location.pathname,
-  ready: document.readyState !== 'loading' && !globalThis.kvistLeaving && document.cookie.includes('xDeviceId')})"""
-
-_KEEP_ADDRESS = """(() => {
-  const address = %s;
-  const point = {lat: address.lat, lon: address.lon};
-  const kept = {...point, selectedAddressGeoPoint: point};
-  const cookie = JSON.parse(decodeURIComponent(document.cookie.match(/eda_web=([^;]+)/)[1]));
-  Object.assign(cookie.app, kept);
-  document.cookie = 'eda_web=' + encodeURIComponent(JSON.stringify(cookie)) + '; path=/; max-age=31536000';
-  const stored = JSON.parse(localStorage.getItem('eda_web') || '{"app":{}}');
-  stored.app = {...stored.app, ...kept, lastSelectedAddress: address};
-  localStorage.setItem('eda_web', JSON.stringify(stored));
-  return '';
-})()"""
-
-
 class Eda:
-    """One country's site in one tab. Calls may come from two threads: the driver numbers them itself."""
+    """One country's service. Calls may come from two threads."""
 
-    def __init__(self, driver: Any, country: Country, language: str) -> None:
+    def __init__(self, country: Country, language: str) -> None:
         self.country = country
-        self._driver = driver
-        self._language = language
-        self._tab = driver.new_tab()
-        self._load()
-
-    def _load(self) -> None:
-        # Navigation is only started here, so the page being left must not pass for the new one.
-        self._driver.evaluate(self._tab, "globalThis.kvistLeaving = true; ''")
-        self._driver.navigate(self._tab, f"https://{self.country.host}/")
-        self._wait_ready()
-
-    def _wait_ready(self) -> None:
-        deadline = time.monotonic() + READY_TIMEOUT
-        state: dict[str, Any] = {}
-        settled = ""
-        while time.monotonic() < deadline:
-            try:
-                state = json.loads(self._driver.evaluate(self._tab, _READY))
-            except DriverError:
-                state = {}  # the page is changing under us: the site redirects to its language on the first visit
-            if state.get("ready") and state.get("host") == self.country.host:
-                # The first visit is sent on to the site's page in the person's language a moment later.
-                if settled == state["path"]:
-                    return
-                settled = state["path"]
-            time.sleep(0.3)
-        if "captcha" in str(state.get("path", "")):
-            raise EdaError(_CAPTCHA)
-        raise EdaError(f"{self.country.host} did not load in {READY_TIMEOUT:.0f} s; check the internet connection.")
+        self._site = Site(country.host, language)
 
     def call(self, method: str, path: str, body: Any = None, *, repeatable: bool = True) -> Any:
-        """One request. A ``repeatable`` one is sent again when the page was replaced under it: the site reloads
-        itself now and then, and what was sent to a page that is gone may or may not have arrived."""
-        script = _CALL % json.dumps([method, path, body, self._language])
+        """One request. A ``repeatable`` one is sent again when no answer came: whether the first arrived is not known."""
         try:
-            reply = json.loads(self._driver.evaluate(self._tab, script, 30.0))
-        except DriverError as error:
-            if repeatable and self._tab_is_open():
-                self._wait_ready()
+            status, text = self._site.request(method, path, body)
+        except SiteError as error:
+            if repeatable:
                 return self.call(method, path, body, repeatable=False)
-            raise EdaError(f"The order window did not answer ({error}). If the person closed it, call activate again; "
-                           "after a change of the cart look at the cart first.") from None
+            raise EdaError(f"Yandex Eda did not answer ({error}). Check the internet connection; after a change of the cart "
+                           "look at the cart first.") from None
         try:
-            data = json.loads(reply["text"])
+            data = json.loads(text)
         except ValueError:
             data = None
-        if reply["status"] == 401:
-            raise SignedOut("The person is not signed in to Yandex in the order window.")
+        if status == 401:
+            raise SignedOut("The person is not signed in to Yandex.")
         if not isinstance(data, (dict, list)):
-            if "captcha" in reply["text"].lower():
+            if "captcha" in text.lower():
                 raise EdaError(_CAPTCHA)
-            raise EdaError(f"Yandex Eda answered {reply['status']} without data.")
-        if reply["status"] >= 400:
-            raise EdaError(f"Yandex Eda refused ({reply['status']}): {_message(data) if isinstance(data, dict) else ''}")
+            raise EdaError(f"Yandex Eda answered {status} without data.")
+        if status == 404:
+            raise NotThere("Yandex Eda has nothing under this id for this address now.")
+        if status >= 400:
+            raise EdaError(f"Yandex Eda refused ({status}): {_message(data) if isinstance(data, dict) else ''}")
         return data
 
-    def _tab_is_open(self) -> bool:
+    # --- sign-in ---------------------------------------------------------
+
+    @property
+    def signed_in(self) -> bool:
+        return self._site.signed_in
+
+    def take_sign_in(self, cookies: list[dict[str, Any]]) -> bool:
+        """Use the sign-in of a browser; it is kept only when the service accepts it."""
+        self._site.adopt(cookies)
         try:
-            return any(tab.id == self._tab for tab in self._driver.tabs())
-        except DriverError:
+            self.orders()
+        except SignedOut:
             return False
+        self._site.save()
+        return True
+
+    def forget_sign_in(self) -> None:
+        self._site.forget()
+
+    def sign_in_url(self) -> str:
+        home = f"https://{self.country.host}/"
+        return f"https://{self.country.passport}/auth?" + urlencode({"origin": self.country.host, "retpath": home, "backpath": home})
+
+    def close(self) -> None:
+        self._site.close()
 
     # --- address ---------------------------------------------------------
 
@@ -260,17 +229,6 @@ class Eda:
         except EdaError:
             return None  # a convenience: the saved addresses remain
 
-    def sign_in_url(self, back: str = "") -> str:
-        back = back or f"https://{self.country.host}/"
-        return f"https://{self.country.passport}/auth?" + urlencode(
-            {"origin": self.country.host, "retpath": back, "backpath": back})
-
-    def keep_address(self, address: Address) -> None:
-        """Make the site itself deliver to ``address``, so its checkout opens with it."""
-        self._driver.evaluate(self._tab, _KEEP_ADDRESS % json.dumps(address.site))
-        # The running page would write its old address back.
-        self._load()
-
     # --- restaurants and dishes ------------------------------------------
 
     def search(self, text: str, address: Address) -> list[dict[str, Any]]:
@@ -286,7 +244,10 @@ class Eda:
 
     def place(self, slug: str, address: Address) -> Place:
         query = urlencode({**_point(address), "shippingType": "delivery"})
-        reply = self.call("GET", f"/api/v2/catalog/{quote(slug, safe='')}?{query}")
+        try:
+            reply = self.call("GET", f"/api/v2/catalog/{quote(slug, safe='')}?{query}")
+        except NotThere:
+            raise NotThere("This restaurant is not open for this address now. Search again and take one from the list.") from None
         return read_place((reply.get("payload") or {}).get("foundPlace") or {}, slug)
 
     def menu(self, slug: str, address: Address) -> list[Dish]:
@@ -305,6 +266,10 @@ class Eda:
         self.call("POST", f"/api/v1/cart/add_bulk?{_cart_query(place, address)}",
                   {"items": [item], "place_slug": place.slug, "place_business": place.business}, repeatable=False)
 
+    def change(self, place: Place, address: Address, line: str, quantity: int, options: list[dict[str, Any]]) -> None:
+        self.call("PUT", f"/api/v1/cart/{quote(line, safe='')}?{_cart_query(place, address)}",
+                  {"quantity": quantity, "item_options": options})
+
     def remove(self, place: Place, address: Address, line: str) -> None:
         self.call("DELETE", f"/api/v1/cart/{quote(line, safe='')}?{_cart_query(place, address)}")
 
@@ -314,16 +279,14 @@ class Eda:
         """The person's latest orders, newest first; ``SignedOut`` before they sign in."""
         return read_orders(self.call("POST", "/eats/v1/orders-info/v1/orders", {"goods_items_limit": 5}))
 
-    def checkout_url(self, place: Place, signed_in: bool) -> str:
-        checkout = f"https://{self.country.host}/checkout?" + urlencode({"placeSlug": place.slug})
-        if signed_in:
-            return checkout
-        # The site sends a signed-out visitor of its checkout to the main page, so the sign-in comes first.
-        return self.sign_in_url(checkout + "&auth_from=cart")
+    def checkout_url(self, place: Place, address: Address) -> str:
+        """The page where the person pays. The coordinates make it open with this address, not the last one used there."""
+        return f"https://{self.country.host}/checkout?" + urlencode(
+            {"placeSlug": place.slug, "lat": address.latitude, "lon": address.longitude})
 
 
-_CAPTCHA = ("Yandex asks to confirm that a person is there. Ask the person to pass the check in the Yandex Eda tab of the "
-            "order window, then repeat the call.")
+_CAPTCHA = ("Yandex asks to confirm that a person is there. Ask the person to open Yandex Eda in their browser and pass the check, "
+            "then call activate with sign_in_again.")
 
 
 def _point(address: Address) -> dict[str, float]:
@@ -417,6 +380,10 @@ def read_place(found: dict[str, Any], slug: str) -> Place:
         terms=_text(place.get("deliveryConditions")), other_branch=str(where.get("availableSlug") or ""))
 
 
+# The menu heads this part in the language asked for.
+_CONTENTS_TITLES = frozenset({"состав", "ингредиенты", "ingredients", "composition", "курамы", "tarkibi"})
+
+
 def read_menu(reply: dict[str, Any]) -> list[Dish]:
     dishes: dict[str, Dish] = {}
     for section in _list(reply.get("payload") or {}, "categories"):
@@ -435,7 +402,9 @@ def _dish(item: dict[str, Any], section: str) -> Dish:
     return Dish(
         id=str(item.get("id")), name=_text(item.get("name")), section=section, price=money(promo) if promo else full,
         full_price=full, weight=_text(item.get("weight")), description=_text(item.get("description")),
-        available=bool(item.get("available", True)), groups=tuple(_group(group) for group in _list(item, "optionsGroups")))
+        available=bool(item.get("available", True)), groups=tuple(_group(group) for group in _list(item, "optionsGroups")),
+        contents=next((_text(part) for part in _list(item, "descriptions")
+                       if _text(part.get("title")).casefold() in _CONTENTS_TITLES), ""))
 
 
 def _group(group: dict[str, Any]) -> OptionGroup:
@@ -473,12 +442,15 @@ def read_cart(reply: dict[str, Any], host: str) -> Cart:
 
 def _line(item: dict[str, Any], host: str) -> CartLine:
     full = money(item.get("decimal_price") or item.get("price"))
-    chosen = [option for group in _list(item, "item_options") for option in _list(group, "group_options")]
+    groups = _list(item, "item_options")
     picture = str(((item.get("place_menu_item") or {}).get("picture") or {}).get("uri") or "")
     return CartLine(
         id=str(item.get("id")), dish=str(item.get("item_id")), name=_text(item.get("name")),
-        options=tuple(_text(option.get("name")) for option in chosen),
-        option_ids=frozenset(str(option.get("id")) for option in chosen), quantity=int(item.get("quantity") or 1),
+        options=tuple(_text(option.get("name")) for group in groups for option in _list(group, "group_options")),
+        chosen=tuple((str(group.get("group_id")), tuple(
+            str(option.get("id")) for option in _list(group, "group_options") for _ in range(int(option.get("quantity") or 1))))
+            for group in groups),
+        quantity=int(item.get("quantity") or 1), weight=_text(item.get("weight")),
         price=money(item["decimal_promo_price"]) if item.get("decimal_promo_price") else full, full_price=full,
         picture=f"https://{host}{picture.replace('{w}', '300').replace('{h}', '300')}" if picture.startswith("/images/") else "")
 

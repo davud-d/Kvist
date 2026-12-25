@@ -299,6 +299,11 @@ def _bridge(errors: list[str]) -> BridgeDriver | None:
     return None
 
 
+def open_bridge() -> BridgeDriver | None:
+    """The person's own browser through its bridge, or None when no running browser has it."""
+    return _bridge([]) if sys.platform != "win32" else None
+
+
 def connect(spec: str = "", *, browser: str = "") -> CdpDriver | BidiDriver | BridgeDriver:
     errors: list[str] = []
     if spec and browser:

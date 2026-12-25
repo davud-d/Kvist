@@ -11,6 +11,8 @@ pub struct Choice {
     pub value: String,
     pub label: String,
     pub detail: String,
+    /// The letter that takes this choice at once.
+    pub key: Option<char>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,7 +72,8 @@ impl Ask {
                         let value = option.get("value")?.as_str()?.to_string();
                         let label = option.get("label").and_then(Value::as_str).unwrap_or(&value).to_string();
                         let detail = option.get("description").and_then(Value::as_str).unwrap_or("").to_string();
-                        Some(Choice { value, label, detail })
+                        let key = option.get("key").and_then(Value::as_str).and_then(|key| key.chars().next());
+                        Some(Choice { value, label, detail, key })
                     })
                     .collect();
                 let selected = choices.iter().position(|c| c.value == current).unwrap_or(0);
@@ -106,6 +109,14 @@ impl Ask {
             help: String::new(),
             body: Body::Choice { query: String::new(), choices, selected, scroll: 0 },
         }
+    }
+
+    /// The answer of the choice whose own letter was typed, on a Latin or a Russian layout.
+    pub fn keyed(&self, typed: char) -> Option<Value> {
+        let Body::Choice { choices, .. } = &self.body else { return None };
+        let typed = if matches!(typed, 'с' | 'С') { 'c' } else { typed.to_ascii_lowercase() };
+        let choice = choices.iter().find(|choice| choice.key == Some(typed))?;
+        Some(serde_json::json!({"request_id": self.request_id, "value": choice.value}))
     }
 
     pub fn picked(&self) -> Option<Answer> {
@@ -366,5 +377,15 @@ mod tests {
     fn unknown_kinds_and_missing_ids_are_not_shown() {
         assert!(Ask::from_request(&json!({"request_id": "x", "kind": "colour"})).is_none());
         assert!(Ask::from_request(&json!({"kind": "text"})).is_none());
+    }
+
+    #[test]
+    fn a_choice_with_a_key_is_taken_by_it_on_either_layout() {
+        let ask = Ask::from_request(&json!({"type": "input_request", "request_id": "r1", "kind": "choice", "title": "Waiting",
+            "options": [{"value": "guest", "label": "Go on"}, {"value": "copy", "label": "Copy the link (C)", "key": "c"}]})).unwrap();
+        for typed in ['c', 'C', 'с', 'С'] {
+            assert_eq!(ask.keyed(typed), Some(json!({"request_id": "r1", "value": "copy"})), "{typed}");
+        }
+        assert_eq!(ask.keyed('g'), None);
     }
 }

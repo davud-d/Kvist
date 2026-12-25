@@ -741,6 +741,12 @@
         focus = focus || button
       }
       panel.append(list)
+      // An option may have a key of its own; "с" is the same key on a Russian layout.
+      panel.addEventListener("keydown", (event) => {
+        const pressed = event.key === "с" ? "c" : event.key.toLowerCase()
+        const keyed = (request.options || []).find((option) => option.key === pressed)
+        if (keyed && !event.ctrlKey && !event.metaKey) { event.preventDefault(); void answer(request, { value: keyed.value }) }
+      })
       actions.append(h("button", { class: "btn", type: "button", onclick: () => void answer(request, { value: null }) }, "Cancel"))
     } else {
       const secret = request.kind === "secret"

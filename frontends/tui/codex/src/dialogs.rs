@@ -41,7 +41,7 @@ struct Request {
     help: String,
     current: String,
     timeout: Option<f64>,
-    options: Vec<(String, String, String)>,
+    options: Vec<(String, String, String, Option<char>)>,
     /// What a confirmation is about: `{kind: "command", command, reason}` or
     /// `{kind: "overwrite", path, diff}`.
     subject: Option<Value>,
@@ -59,7 +59,7 @@ impl Request {
                 all.iter()
                     .map(|o| {
                         let field = |key: &str| o.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-                        (field("value"), field("label"), field("description"))
+                        (field("value"), field("label"), field("description"), field("key").chars().next())
                     })
                     .collect()
             })
@@ -319,7 +319,7 @@ fn choice_view(tx: AppEventSender, request: Request) -> ListSelectionView {
     let items = request
         .options
         .iter()
-        .map(|(value, label, description)| {
+        .map(|(value, label, description, key)| {
             let id = request.id.clone();
             let chosen = value.clone();
             SelectionItem {
@@ -328,6 +328,7 @@ fn choice_view(tx: AppEventSender, request: Request) -> ListSelectionView {
                 is_current: !request.current.is_empty() && *value == request.current,
                 actions: vec![Box::new(move |tx: &AppEventSender| reply(tx, json!({"request_id": id, "value": chosen})))],
                 dismiss_on_select: true,
+                display_shortcut: key.map(|key| crate::key_hint::plain(crossterm::event::KeyCode::Char(key))),
                 search_value: Some(format!("{label} {value}")),
                 ..Default::default()
             }
@@ -405,6 +406,18 @@ mod tests {
         let mut view = choice_view(AppEventSender::new(tx), Request::parse(&event));
         view.handle_key_event(key(KeyCode::Esc));
         assert_eq!(sent(&mut rx), [json!({"request_id": "r1", "value": null})]);
+    }
+
+    #[test]
+    fn a_choice_with_a_key_is_taken_by_it_on_either_layout() {
+        for typed in ['c', 'с'] {
+            let (tx, mut rx) = unbounded_channel();
+            let event = json!({"type": "input_request", "request_id": "r1", "kind": "choice", "title": "Waiting",
+                "options": [{"value": "guest", "label": "Go on"}, {"value": "copy", "label": "Copy the link (C)", "key": "c"}]});
+            let mut view = choice_view(AppEventSender::new(tx), Request::parse(&event));
+            view.handle_key_event(key(KeyCode::Char(typed)));
+            assert_eq!(sent(&mut rx), [json!({"request_id": "r1", "value": "copy"})], "{typed}");
+        }
     }
 
     #[test]

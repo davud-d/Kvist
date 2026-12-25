@@ -240,6 +240,17 @@ class CdpDriver:
         result = self._call("Page.captureScreenshot", {"format": "jpeg", "quality": 85}, self._session(tab), 30.0)
         return base64.b64decode(result["data"])
 
+    def cookies(self, host: str) -> list[dict[str, Any]]:
+        """The cookies a request to ``https://host/`` carries, for a sign-in the person made for Kvist."""
+        tab = next((tab.id for tab in self.tabs()), "")
+        if not tab:
+            raise DriverError("the browser has no open page")
+        found = self._call("Network.getCookies", {"urls": [f"https://{host}/"]}, self._session(tab)).get("cookies") or []
+        return [{key: item.get(key) for key in ("name", "value", "domain", "path")} for item in found]
+
+    def quit(self) -> None:
+        self._call("Browser.close")
+
     def close(self) -> None:
         self._rpc.close()
 
@@ -380,6 +391,17 @@ class BidiDriver:
                             {"context": tab, "format": {"type": "image/jpeg", "quality": 0.85}}, 30.0)
         return base64.b64decode(result["data"])
 
+    def cookies(self, host: str) -> list[dict[str, Any]]:
+        """The cookies a request to ``https://host/`` carries, for a sign-in the person made for Kvist."""
+        found = self._call("storage.getCookies", {}).get("cookies") or []
+        rows = [{"name": item.get("name"), "value": (item.get("value") or {}).get("value"), "domain": str(item.get("domain") or ""),
+                 "path": item.get("path")} for item in found if (item.get("value") or {}).get("type") == "string"]
+        return [row for row in rows if host == row["domain"]
+                or (row["domain"].startswith(".") and f".{host}".endswith(row["domain"]))]
+
+    def quit(self) -> None:
+        self._call("browser.close", {})
+
     def close(self) -> None:
         try:
             # Through the relay this only releases what this server holds; the session stays.
@@ -496,6 +518,10 @@ class BridgeDriver:
 
     def screenshot(self, tab: str) -> bytes:
         return base64.b64decode(self._call("screenshot", {"tab": tab}, 30.0))
+
+    def cookies(self, host: str) -> list[dict[str, Any]]:
+        """The cookies of a food delivery site; the bridge gives those of no other host."""
+        return self._call("cookies", {"host": host}) or []
 
     def close(self) -> None:
         # The bridge cleans up after a client the moment its socket closes.

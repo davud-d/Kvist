@@ -8,6 +8,7 @@ import path from "node:path"
 import { ErrorBoundary, createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js"
 
 import { subjectOf } from "../../ink/approval"
+import { keyedOption } from "../../ink/dialog"
 import { englishOnly } from "../../ink/format"
 import type { InputRequest } from "../../ink/protocol"
 import { createTuiClipboard } from "./oc/tui/clipboard"
@@ -109,6 +110,12 @@ function showRequest(request: InputRequest, dialog: DialogContext, answer: (valu
   const cancelled = request.kind === "confirm" ? false : null
   const render = () => {
     if (request.kind === "choice") {
+      useKeyboard((event) => {
+        const option = keyedOption(request.options ?? [], event.sequence)
+        if (!option || event.ctrl || event.meta) return
+        event.preventDefault()
+        finish(option.value)
+      })
       return (
         <DialogSelect
           title={text(request.title)}

@@ -283,6 +283,11 @@ impl ListSelectionView {
         if self.is_searchable {
             return None;
         }
+        // The same key on a Russian layout.
+        let key_event = match key_event.code {
+            KeyCode::Char('с' | 'С' | 'C') => KeyEvent { code: KeyCode::Char('c'), ..key_event },
+            _ => key_event,
+        };
         let idx = self
             .items
             .iter()

@@ -1518,6 +1518,8 @@ class _Waiter:
 PURPOSE_BESTOF_DECISION = "bestof_decision"
 # The model's own question to the person (``ask_user``); the answer may be words that are none of its options.
 PURPOSE_QUESTION = "question"
+# Something waits in the browser: the options may name a ``key`` that takes them, and the core closes the dialog itself.
+PURPOSE_OPEN_LINK = "open_link"
 
 
 # Put on the out-queue by ``FrontendChannel.wake``; never handed to a consumer.

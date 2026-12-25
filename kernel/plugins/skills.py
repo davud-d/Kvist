@@ -126,12 +126,14 @@ def _blender_question(opened: str | None, ru: bool) -> tuple[str, str]:
 
 def _food_question(ru: bool) -> tuple[str, str]:
     if ru:
-        return ("Открыть окно для заказа еды?",
-                "Kvist откроет отдельное окно твоего браузера с Яндекс Едой, найдёт ресторан и соберёт корзину. Яндекс увидит "
-                "поиск и адрес доставки. Входишь и платишь только ты. Спрошу один раз.")
-    return ("Open a window to order food?",
-            "Kvist opens a separate window of your browser with Yandex Eda, finds a restaurant and fills the cart. Yandex sees "
-            "the searches and the delivery address. Only you sign in and pay. This is asked once.")
+        return ("Разрешить Kvist заказывать еду?",
+                "Вы один раз войдёте в Яндекс в браузере, и Kvist сохранит этот вход в файле на этом компьютере. Отдельного входа "
+                "только для Еды у Яндекса нет: сохранённый открывает весь аккаунт. Kvist отправляет его только сайту Яндекс Еды, "
+                "модель его не видит. Удалить: попросите Kvist забыть вход. Платите только вы, на странице Яндекса.")
+    return ("Let Kvist order food?",
+            "You sign in to Yandex once in the browser, and Kvist keeps that sign-in in a file on this computer. Yandex has no "
+            "sign-in for food alone: the kept one opens the whole account. Kvist sends it only to the site of Yandex Eda, and the "
+            "model never sees it. To delete it, ask Kvist to forget the sign-in. Only you pay, on Yandex's page.")
 
 
 class SkillManager:
@@ -234,7 +236,7 @@ class SkillManager:
         elif not entry.available:
             state = f"unavailable: {entry.reason}"
         elif self._connector(entry):
-            state = "opens Blender + MCP" if entry.id == "blender" else "opens an order window + tools"
+            state = "opens Blender + MCP" if entry.id == "blender" else "connects the order tools"
         else:
             state = "instructions only" if entry.manifest and entry.manifest.kind != KIND_TOOLS else \
                 f"{len(entry.manifest.tools) if entry.manifest else 0} tools"
@@ -702,7 +704,7 @@ class SkillManager:
 
         agent = self._agent
         if os.environ.get("KVIST_CLOUD_WORKSPACE") == "1":
-            raise SkillUseError("Food is ordered from Kvist on the person's own computer: the order window opens there. "
+            raise SkillUseError("Food is ordered from Kvist on the person's own computer, where their sign-in is kept. "
                                 "Here you can only help them choose.")
         if agent.is_helper or not agent.config.interactive or agent.unattended:
             raise SkillUseError("Ordering food needs the person at the screen: only they can pay.")
@@ -711,7 +713,7 @@ class SkillManager:
         if SERVER in self.mcp_attached:
             return {"tools": _mcp_tool_list(self.mcp_attached[SERVER])}
         # Asked once per computer, not per project: dinner has nothing to do with the folder Kvist is open in.
-        if self.grants.get("food", "window", config_dir()) is None:
+        if self.grants.get("food", "sign-in", config_dir()) is None:
             title, body = _food_question(self._language() == "ru")
             agent.control.awaiting_input(True)
             try:
@@ -719,10 +721,11 @@ class SkillManager:
             finally:
                 agent.control.awaiting_input(False)
             if not approved or agent.control.interrupted():
-                raise SkillUseError(refusal_note(agent.executor.approvals) or "The person did not allow the order window.")
-            self.grants.put("food", "window", config_dir(), {"window": {}})
+                raise SkillUseError(refusal_note(agent.executor.approvals) or "The person did not allow ordering food.")
+            self.grants.put("food", "sign-in", config_dir(), {"sign-in": {}})
         if agent.food is None:
-            agent.food = FoodOrder(self._language, lambda: agent.wake_listener is not None, agent._background_finished)
+            agent.food = FoodOrder(self._language, lambda: agent.wake_listener is not None, agent._background_finished,
+                                   agent._ui)
         client = FoodClient(agent.food)
         server = ServerConfig(name=SERVER, command=[], env={}, sandbox="none", network=True, workspace="none",
                               readonly_tools=READONLY, description="Food order")

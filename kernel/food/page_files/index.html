@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="google" content="notranslate">
+<meta name="color-scheme" content="light only">
+<!-- Dark Reader repaints the yellow button and its text into an unreadable pair. -->
+<meta name="darkreader-lock">
+<title>Kvist</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main class="page" id="page" hidden>
+  <section class="sheet order">
+    <div class="head"><h1 id="restaurant"></h1><button class="plain" id="wrong" type="button"></button></div>
+    <div class="facts">
+      <span class="fact" id="arrival"></span>
+      <button class="fact" id="move" type="button" aria-expanded="false" aria-controls="places"></button>
+      <a class="fact" id="map" target="_blank" rel="noopener noreferrer"></a>
+    </div>
+    <div class="choices" id="places" hidden>
+      <div id="saved"></div>
+      <input id="search" maxlength="200" autocomplete="off">
+      <div id="found"></div>
+      <p class="refused" id="refused" role="alert" hidden></p>
+    </div>
+    <ul id="dishes"></ul>
+    <div class="more" id="more"><h2 id="more-title"></h2><div id="offers"></div></div>
+  </section>
+
+  <section class="sheet bill">
+    <h2 id="bill-title"></h2>
+    <div class="rows" id="fees"></div>
+    <p class="where quiet" id="where"></p>
+    <div class="till" id="till" data-state="ready">
+      <div id="ask">
+        <div class="buttons">
+          <button class="big go" id="go" type="button"></button>
+          <button class="big no" id="no" type="button" tabindex="-1" aria-hidden="true"></button>
+        </div>
+        <p class="hint quiet" id="hint" role="status" hidden></p>
+      </div>
+      <div class="outcome" id="outcome" role="status" hidden>
+        <svg class="token" viewBox="0 0 84 84" aria-hidden="true"><circle class="disc" cx="42" cy="42" r="42"/><circle class="arc" cx="42" cy="42" r="34"/><path class="tick" d="M25 43.5 37 55l23-25"/></svg>
+        <div><strong id="said"></strong><span class="quiet" id="after"></span></div>
+      </div>
+    </div>
+  </section>
+  <p class="signed quiet"><span id="signed"></span><select id="language" aria-label="Language"></select></p>
+</main>
+<section class="sheet over" id="over" hidden><h1 id="over-title"></h1><p id="over-text"></p></section>
+</body>
+</html>

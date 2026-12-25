@@ -160,6 +160,8 @@ pub struct Choice {
     pub value: String,
     pub label: String,
     pub detail: String,
+    /// The letter that takes this choice at once.
+    pub key: Option<char>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1220,7 +1222,7 @@ fn ask_of(event: &Value) -> Ask {
         .and_then(Value::as_array)
         .map(|all| {
             all.iter()
-                .map(|o| Choice { value: text_of(o, "value"), label: text_of(o, "label"), detail: text_of(o, "description") })
+                .map(|o| Choice { value: text_of(o, "value"), label: text_of(o, "label"), detail: text_of(o, "description"), key: text_of(o, "key").chars().next() })
                 .collect()
         })
         .unwrap_or_default();

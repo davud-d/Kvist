@@ -1490,6 +1490,12 @@ impl App {
                 self.dialog_selected = count - 1;
                 self.answer_front(true, now);
             }
+            // The same key on a Russian layout types a Cyrillic letter.
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL)
+                && ask.choices.iter().any(|choice| choice.key == Some(latin(c))) => {
+                self.dialog_selected = ask.choices.iter().position(|choice| choice.key == Some(latin(c))).unwrap_or(0);
+                self.answer_front(true, now);
+            }
             KeyCode::Char(c) if kind == AskKind::Choice && c.is_ascii_digit() => {
                 let index = c.to_digit(10).unwrap_or(0) as usize;
                 if (1..=count).contains(&index) {
@@ -1821,7 +1827,7 @@ impl App {
             kind: AskKind::Choice,
             title: strings().interface_title.into(),
             body: String::new(),
-            choices: choices.iter().map(|&(value, label, detail)| Choice { value: value.into(), label: label.into(), detail: detail.into() }).collect(),
+            choices: choices.iter().map(|&(value, label, detail)| Choice { value: value.into(), label: label.into(), detail: detail.into(), key: None }).collect(),
             current: "space".into(),
             help: String::new(),
             remember: false,
@@ -2183,6 +2189,11 @@ fn run_loop(app: &mut App, terminal: &mut Terminal<CrosstermBackend<io::Stdout>>
         }
     }
     Ok(())
+}
+
+/// The Latin letter of a key: the same one types a Cyrillic letter on a Russian layout.
+fn latin(typed: char) -> char {
+    if matches!(typed, 'с' | 'С') { 'c' } else { typed.to_ascii_lowercase() }
 }
 
 #[cfg(test)]
@@ -2570,6 +2581,22 @@ mod tests {
         assert_eq!(terminal.backend().buffer()[(no.x + 1, no.y)].bg, app.palette.hover, "the dialog's own button lights up");
         app.mouse_down(no.x + 1, no.y, now);
         assert!(app.session.asks.is_empty(), "clicking the button answers the dialog");
+    }
+
+    #[test]
+    fn a_choice_with_a_key_is_taken_by_it_on_either_layout() {
+        for typed in ['c', 'C', 'с', 'С'] {
+            let now = Instant::now();
+            let mut app = app();
+            app.on_core(&json!({"type": "input_request", "kind": "choice", "request_id": "q", "title": "Waiting",
+                "options": [{"value": "guest", "label": "Go on"}, {"value": "copy", "label": "Copy the link (C)", "key": "c"}]}), now);
+            app.prepare_dialog();
+            app.on_key(key(KeyCode::Char('g')), now);
+            assert_eq!(app.session.asks.len(), 1, "no other letter answers");
+            app.on_key(key(KeyCode::Char(typed)), now);
+            assert!(app.session.asks.is_empty(), "{typed}");
+            assert_eq!(app.dialog_selected, 1);
+        }
     }
 
     #[test]

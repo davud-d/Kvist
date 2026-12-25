@@ -8,6 +8,7 @@ import {
   counterLabel,
   filterOptions,
   initialChoice,
+  keyedOption,
   pasteChoice,
   pasteLine,
   stepChoice,
@@ -163,4 +164,11 @@ test("/tui offers every interface, the running one is among them, and the values
   assert.ok(values.includes(frontendOf("claude")))
   assert.deepEqual(values, ["tui", "claude", "claude-full", "opencode", "codex", "codex-full", "space", "glass", "voice", "terminal"])
   assert.equal(new Set(values).size, values.length)
+})
+
+test("an option with a key of its own is taken by it, on a Russian layout too", () => {
+  const options = [{ value: "copy", label: "Copy the link (C)", key: "c" }, { value: "guest", label: "Go on" }]
+  for (const pressed of ["c", "C", "с", "С"]) assert.equal(keyedOption(options, pressed)?.value, "copy", pressed)
+  assert.equal(keyedOption(options, "g"), undefined)
+  assert.equal(keyedOption(options, ""), undefined)
 })

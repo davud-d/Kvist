@@ -305,12 +305,14 @@ Inbound request / response:
 | `kind:str` | one of `choice`, `text`, `secret`, `confirm` |
 | `title:str` | short prompt |
 | `body:str` | longer text (e.g. a diff, or argv+reason for `confirm`) |
-| `options:object[]\|null` | for `choice`: `[{"value","label"[,"description"]}, …]` |
+| `options:object[]\|null` | for `choice`: `[{"value","label"[,"description"][,"key"]}, …]`; pressing `key` (one letter, also on a Cyrillic layout) takes that option at once |
 | `current_value:str` | current/default value (empty for `secret`) |
 | `help_text:str` | optional hint |
 | `timeout_seconds:number` | optional (auto mode): unanswered after this long counts as "no" |
 | `purpose:str` | optional, sent only when non-empty: what the answer decides. `"question"` is the model's own question (`ask_user`): the options are its answers with their `description`s, then `__kvist_other__` (an answer in the person's own words) and `__kvist_skip__`; a frontend may take the words in the same dialog and reply with them as `value`, since any value that is not one of the options is that answer. `"bestof_decision"` is the person's choice of the result of a best-of run (`run_id` names the run); its answers are `accept`, `diff`, `other`, `discard`, `diff:<executor_id>` and `pick:<executor_id>` (§8c, `best-of`), and a closed dialog postpones the run. A frontend may give such a dialog its own view; one that does not know the value shows it as the ordinary `choice` it is |
 | `run_id:str` | optional, sent only when non-empty: the best-of run the dialog belongs to (`bestof_started.run_id`) |
+
+**`purpose: "open_link"`.** Something waits in the browser (a sign-in). `body` is the link, one option copies it and has `"key": "c"`; the core copies and asks again, and takes the question back itself (`input_closed`) when the wait is over.
 
 **`purpose: "dive"`** is local to the Dive overlay. The skill sends an `input_request` of `kind: "text"` with JSON fields `tool` and `params` in `body`. Only after review does the overlay return a JSON string in `value` containing `window` and base64 `jpeg` for `observe` or `sent` for `interact`. A refusal returns `null`. Frames stay out of session history.
 

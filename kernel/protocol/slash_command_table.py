@@ -134,7 +134,7 @@ LIVE_COMMANDS = frozenset({"effort", "models", "mode", "catalog", "changes", "co
 
 def command_is_visible(name: str) -> bool:
     if name == "food":
-        # The order window opens on the person's own computer (kernel/food).
+        # The sign-in is kept on the person's own computer only (kernel/food).
         return os.getenv("KVIST_CLOUD_WORKSPACE") != "1"
     if name not in ("gmail", "telegram"):
         return True

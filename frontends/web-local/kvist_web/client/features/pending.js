@@ -125,6 +125,15 @@ export function renderPending(panel, event, respond) {
     if (options.length) {
         const list = choiceList(event, options, 'pending-title');
         actions.append(button('primary-button', 'Continue', () => respond({ value: list.value() })));
+        // An option may have a key of its own; "с" is the same key on a Russian layout.
+        list.node.addEventListener('keydown', event => {
+            const pressed = event.key === 'с' ? 'c' : event.key.toLowerCase();
+            const keyed = (event.ctrlKey || event.metaKey) ? undefined : (panel.pendingOptions || []).find(option => option.key === pressed);
+            if (!keyed) return;
+            event.preventDefault();
+            respond({ value: keyed.value });
+        });
+        panel.pendingOptions = event.options;
         panel.append(list.node, actions);
         return list.node.querySelector('input:checked');
     }

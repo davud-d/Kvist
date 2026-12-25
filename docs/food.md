@@ -11,40 +11,46 @@ Say what you want, or type `/food`:
 /food plov for two, up to 1500 som
 ```
 
-1. The first time, Kvist asks to open the order window, and the window asks you to sign in to Yandex. Both happen once: the
-   sign-in, the country and the address are remembered. **Go on without signing in** skips it until the payment.
-2. The window shows your cart as it fills. Kvist picks a restaurant or offers a few, as you prefer.
-3. When the order is ready, the page shows every dish, packaging, delivery, the service fee, the full total and what is
-   left of your budget. The address comes from your last order; **Choose another address** offers your saved ones and a search, and
-   the total is counted again.
-4. **Go to payment at Yandex** opens the payment page. The last button is yours to press.
-5. Kvist sees the new order and tells you how long to wait. If you press **Do not order**, you can write what to change.
+1. The first time, Kvist asks whether it may order food and opens the Yandex sign-in in your browser. A dialog waits: "Did not
+   open? Press C to copy the link". It closes by itself once you are in. This happens once: the sign-in, the country and the
+   address are remembered. **Go on without signing in** puts it off until the payment.
+2. Kvist finds a restaurant and fills the cart by itself, without a browser window. The address comes from your last order.
+3. When the order is ready, its page opens in your browser: dishes with their contents, packaging, delivery, the service fee and
+   the full total. There you can change quantities, add what the restaurant offers and choose another address; the total is counted
+   again at once.
+4. **Pay**, then **Confirm**, opens Yandex's payment page. You choose the card and press the last button there. When the order
+   appears in your account, Kvist's page shows it and closes, and Kvist tells you how long to wait.
+5. **Something is wrong** takes you back to Kvist: it asks what to fix, the cart is kept.
 
 It works in every Kvist interface: the terminal ones, Kvist Desktop and Pixel, the web page, VS Code, JetBrains and Zed. Where
-Kvist cannot start a turn by itself (the web page, Kvist Desktop, JetBrains, Zed, the Classic Legacy terminal), it waits for your answer
-without ending the turn; stop the task to call the wait off. From a phone the order window opens on the computer, and you pay there.
+Kvist cannot start a turn by itself (the web page, Kvist Desktop, JetBrains, Zed, the Classic Legacy terminal), it waits for your
+answer without ending the turn; stop the task to call the wait off. From a phone, the pages open on the computer.
 
-## What you need
+## Which browser
 
-A browser: Chrome, Edge, Brave, Chromium, Vivaldi, Yandex Browser, Firefox, LibreWolf or Waterfox. Nothing else is
-installed. Kvist looks for it on Windows, macOS, Linux, FreeBSD, OpenBSD and NetBSD. If yours is in an unusual place, name it:
-`KVIST_FOOD_BROWSER=/path/to/browser`.
+With the [Kvist bridge](browser-mcp.md) in Firefox, Waterfox or LibreWolf, everything opens in the browser you use. After updating
+Kvist, run `kvist --browser-bridge install` and restart that browser once: an older bridge cannot hand the sign-in over.
+
+Without the bridge, the order page opens in your usual browser, while the sign-in and the payment open in a separate window of an
+installed browser: Chrome, Edge, Brave, Chromium, Vivaldi, Yandex Browser, Firefox, LibreWolf or Waterfox, your default one first.
+Another browser cannot hand the sign-in to Kvist. Nothing else is installed. Kvist looks for a browser on Windows, macOS, Linux,
+FreeBSD, OpenBSD and NetBSD; name one in an unusual place with `KVIST_FOOD_BROWSER=/path/to/browser`.
 
 ## Money and privacy
 
 - Kvist has no tool that pays. It never asks for a card, a phone number or a code.
-- The window has its own browser profile in `~/.kvist/plugins/data/food/`, separate from your usual one. The Yandex sign-in
-  and your last delivery address stay there: delete that folder to forget them. A snap browser and OpenBSD's packages keep it in the browser's own folder, in
-  `kvist-food`.
-- While the window is open, it accepts control from programs on this computer. On a computer you share with others, close it
-  after ordering.
+- **The kept sign-in opens your whole Yandex account**, mail and disk included: Yandex has no separate one for food. It lies in
+  `~/.kvist/plugins/data/food/`, in a file only your user can read. Kvist sends it to the site of Yandex Eda and nowhere else, and
+  the model never sees it. On a computer you share, or if that is too much, use **Go on without signing in**.
+- To delete the sign-in and the remembered address, ask: "forget my Yandex sign-in". To end it at Yandex too, sign out of all
+  devices in your Yandex ID.
 - After the sign-in Kvist reads your latest orders and saved addresses, to know where to deliver and whether an order went through.
-- Yandex sees the searches and the delivery address, as on its site. The model you use sees them too.
+- Yandex sees the searches and the delivery address, as on its site. The model you use sees them too, and what you order.
 
 ## Limits
 
 - Yandex has no official interface for ordering, so Kvist uses the requests of its site. They may stop working when the site
   changes. Then Kvist says so, and you can order in the Yandex Go app.
 - Restaurants only, without grocery shops.
-- In Kvist Cloud, ordering is not available: your Yandex sign-in would have to live on a server.
+- In Kvist Cloud, ordering is not available: your Yandex sign-in would have to lie on a server.
 - Kvist cannot tell what a menu leaves out. With an allergy, ask the restaurant.

@@ -10,6 +10,7 @@ import {
   counterLabel,
   filterOptions,
   initialChoice,
+  keyedOption,
   pasteChoice,
   pasteLine,
   stepChoice,
@@ -341,6 +342,8 @@ function Choice({ request, onAnswer }: Props) {
   useInput((input, key) => {
     // PgUp/PgDn move the text above when it does not fit.
     if (scrolls && (key.pageUp || key.pageDown)) return
+    const keyed = keyedOption(options, input)
+    if (keyed && !key.ctrl && !key.meta) return dialog.settle(keyed.value, onAnswer)
     apply(stepChoice(dialog.get(), options, size, input, key))
   })
   usePaste((text) => dialog.set(pasteChoice(dialog.get(), text)))

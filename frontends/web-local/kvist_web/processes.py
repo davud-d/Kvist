@@ -38,6 +38,8 @@ _TRANSIENT_CORE_EVENTS = frozenset(
         "job_output",
         "context",
         "command_result",
+        # The core took a question back (UI_API.md section 7, `open_link`).
+        "input_closed",
         # The answer to /btw: never part of the conversation.
         "btw",
         # Written by stdio-multi straight to stdout, like command_result (the real session after a foreign-state question).
@@ -336,6 +338,9 @@ class SessionProcess:
             elif kind == "input_request":
                 self._snapshot.state = ExecutionState.WAITING
                 self._snapshot.pending_input = event
+            elif kind == "input_closed":
+                self._snapshot.pending_input = None
+                self._snapshot.state = ExecutionState.RUNNING
             elif kind == "error":
                 self._snapshot.state = ExecutionState.FAILED
                 self._snapshot.error = str(event.get("message", "Kvist failed."))

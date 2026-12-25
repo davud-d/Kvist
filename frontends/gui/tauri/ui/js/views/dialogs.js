@@ -94,8 +94,12 @@ function choiceDialog(agent, request) {
     title: localized(request.title),
     content: [request.body ? h("pre", { class: "call-output" }, request.body) : null, request.help_text ? h("p", { class: "dim" }, localized(request.help_text)) : null, options.length > 7 ? filter : null, list, countdown(request)],
     cancel: () => answer(agent, request, { value: null }),
+    keyed: (key) => options.find((option) => option.key && [option.key, CYRILLIC_KEYS[option.key]].includes(key.toLowerCase())),
+    choose,
   };
 }
+// The same key on a Russian layout.
+const CYRILLIC_KEYS = { c: "с" };
 
 function textDialog(agent, request) {
   const secret = request.kind === "secret";
@@ -129,6 +133,12 @@ export function makeDialog(agent) {
     if (event.key === "Escape") {
       event.stopPropagation();
       spec.cancel();
+      return;
+    }
+    const option = event.ctrlKey || event.metaKey ? undefined : spec.keyed?.(event.key);
+    if (option) {
+      event.preventDefault();
+      spec.choose(option);
     }
   });
   const scrim = h("div", { class: "scrim", data: { request: request.request_id } }, card);

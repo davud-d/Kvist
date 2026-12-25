@@ -121,6 +121,8 @@
 
   // --- requests ------------------------------------------------------------------------------
 
+  const COOKIE_HOSTS = new Set(["eda.yandex.kg", "eda.yandex.uz"]);
+
   const methods = {
     hello: () => ({ product: `${Services.appinfo.name} ${Services.appinfo.version}`, version: VERSION }),
 
@@ -163,6 +165,15 @@
         triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
       });
       return null;
+    },
+
+    // The sign-in the person makes for ordering food (kernel/food/signin.py). Two hosts and no others: whoever talks to
+    // the bridge must not be able to take the sign-in of any site out of the browser. What Yandex sets for its whole
+    // domain comes along, since a request to these hosts carries it.
+    cookies({ host }) {
+      if (!COOKIE_HOSTS.has(host)) throw new BridgeError("the bridge gives no cookies of this site");
+      return Services.cookies.getCookiesFromHost(host, {}).filter(cookie => !cookie.isPartitioned)
+        .map(cookie => ({ name: cookie.name, value: cookie.value, domain: cookie.host, path: cookie.path }));
     },
 
     evaluate: ({ tab, expression, timeout }) => callFrame(tabOf(tab), "evaluate", { expression }, timeout || 15000),

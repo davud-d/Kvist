@@ -7,6 +7,8 @@ export interface InputOption {
   value: string
   label: string
   description?: string
+  // One letter that takes this option at once.
+  key?: string
 }
 
 // What an approval is about; older cores omit it (UI_API.md §7, input_request).

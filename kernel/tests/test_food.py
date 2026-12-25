@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -14,8 +15,8 @@ from types import SimpleNamespace
 import pytest
 
 from kernel.food import eda as eda_module
+from kernel.food import link_dialog, signin, site, window
 from kernel.food import order as order_module
-from kernel.food import window
 from kernel.food.eda import Address, Eda, EdaError, SignedOut, read_cart, read_menu, read_place
 from kernel.food.order import FoodClient, FoodOrder, choose_options
 
@@ -23,12 +24,13 @@ HOME = Address("Tashkent, Amir Temur Avenue, 107", 41.34, 69.28)
 MENU = {"payload": {"categories": [
     {"name": "Offers", "dynamicId": "promo", "items": [{"id": 1, "name": "Лаваш", "price": 37000}]},
     {"name": "Лаваш", "items": [
-        {"id": 1, "name": "Лаваш", "decimalPrice": "37000", "description": "Курица, чипсы", "optionsGroups": [
+        {"id": 1, "name": "Лаваш", "decimalPrice": "37000", "description": "Курица, чипсы", "descriptions": [{"title": "Ингредиенты", "text": "курица, лаваш"}], "optionsGroups": [
             {"id": 7, "name": "Extra", "maxSelected": 9, "options": [{"id": 71, "name": "Сыр", "decimalPrice": "3000"}]}]},
         {"id": 2, "name": "Зелёный салат", "decimalPrice": "20000", "decimalPromoPrice": "15000"},
         {"id": 3, "name": "Сет", "decimalPrice": "60000", "optionsGroups": [
             {"id": 8, "name": "Drink", "required": True, "minSelected": 1, "maxSelected": 1,
-             "options": [{"id": 81, "name": "Чай"}, {"id": 82, "name": "Кола"}]}]}]}]}}
+             "options": [{"id": 81, "name": "Чай"}, {"id": 82, "name": "Кола"}]}]}]},
+    {"name": "Соусы", "items": [{"id": 4, "name": "Чесночный соус", "decimalPrice": "5000"}]}]}}
 
 
 def place(slug="lavash", delivers=True):
@@ -40,9 +42,15 @@ def place(slug="lavash", delivers=True):
 class FakeEda:
     """The site's behaviour the order depends on: fees that fall with the size, options that split lines."""
 
-    def __init__(self, _driver, country, _language):
+    def __init__(self, country, _language):
         self.country, self.signed_in, self.placed, self.lines = country, False, [], {}
         self.saved, self.ordered_to = [], None
+
+    def close(self):
+        pass
+
+    def forget_sign_in(self):
+        self.signed_in = False
 
     def saved_addresses(self):
         return self.saved
@@ -50,37 +58,34 @@ class FakeEda:
     def order_address(self, _order):
         return self.ordered_to
 
-    def sign_in_url(self):
-        return "https://passport.yandex.uz/auth"
-
     def suggest(self, text):
         return [{"title": {"text": "Чуй, 155 (устаревший)"}, "position": [1, 1]}, {"title": {"text": text}, "position": [69.28, 41.34]}]
 
     def finalize(self, suggestion):
         return Address(suggestion["title"]["text"], suggestion["position"][1], suggestion["position"][0])
 
-    def keep_address(self, address):
-        self.kept = address
-
-    def place(self, slug, _address):
-        return place(slug, delivers=slug != "far" and _address.text != "Самарканд")
+    def place(self, slug, address):
+        return place(slug, delivers=slug != "far" and address.text != "Самарканд")
 
     def menu(self, _slug, _address):
         return read_menu(MENU)
 
     def add(self, _place, _address, dish, quantity, options):
-        chosen = tuple(option for group in options for option in group["group_options"])
-        self.lines[f"line-{dish}-{chosen}"] = (dish, quantity, chosen)
+        self.lines[f"line-{len(self.lines)}-{dish}"] = (dish, quantity, options)
+
+    def change(self, _place, _address, line, quantity, options):
+        self.lines[line] = (self.lines[line][0], quantity, options)
 
     def remove(self, _place, _address, line):
         del self.lines[line]
 
     def cart(self, _place, _address):
-        prices = {"1": 37000, "2": 20000, "3": 60000}
+        prices = {"1": 37000, "2": 20000, "3": 60000, "4": 5000}
         items = [{"id": line, "item_id": int(dish), "name": f"dish {dish}", "quantity": quantity,
-                  "decimal_price": str(prices[dish] + 3000 * chosen.count("71")),
-                  "item_options": [{"group_options": [{"id": int(option), "name": f"option {option}"} for option in chosen]}]}
-                 for line, (dish, quantity, chosen) in self.lines.items()]
+                  "decimal_price": str(prices[dish] + 3000 * sum(group["group_options"].count("71") for group in options)),
+                  "item_options": [{"group_id": group["group_id"], "group_options": [
+                      {"id": int(option), "name": f"option {option}"} for option in group["group_options"]]} for group in options]}
+                 for line, (dish, quantity, options) in self.lines.items()]
         dishes = sum(int(item["decimal_price"]) * item["quantity"] for item in items)
         delivery, service = (0, 4990) if dishes >= 50000 else (7000, 12990)
         return read_cart({"place_slug": "lavash", "items": items, "decimal_subtotal": str(dishes + 1000),
@@ -93,8 +98,41 @@ class FakeEda:
             raise SignedOut("not signed in")
         return self.placed
 
-    def checkout_url(self, _place, signed_in):
-        return "https://eda.yandex.uz/checkout" if signed_in else "https://passport.yandex.uz/auth"
+    def checkout_url(self, _place, address):
+        return f"https://eda.yandex.uz/checkout?lat={address.latitude}"
+
+
+class Browser:
+    """The person's browser: the tabs Kvist opened there."""
+
+    def __init__(self):
+        self.opened, self.closed = [], []
+
+    def open(self, url):
+        self.opened.append(url)
+        browser = self
+        driver = SimpleNamespace(close=lambda: None, activate=lambda tab: browser.opened.append(f"front {tab}"),
+                                 tabs=lambda: [SimpleNamespace(id="t1")] if "t1" not in browser.closed else [],
+                                 close_tab=browser.closed.append)
+        return signin.Tab(driver, "t1", own_window=False)
+
+
+@pytest.fixture
+def food(monkeypatch, tmp_path):
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr(order_module, "Eda", FakeEda)
+    monkeypatch.setattr(order_module, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(order_module, "_local_country", lambda: "")
+    browser = Browser()
+    monkeypatch.setattr(signin, "open_in_person_browser", browser.open)
+    monkeypatch.setattr(signin, "open_tab", browser.open)
+    monkeypatch.setattr(signin, "sign_in", lambda *_args: pytest.fail("no sign-in was expected"))
+    woken = []
+    order = FoodOrder(lambda: "ru", lambda: True, lambda: woken.append(True), SimpleNamespace())
+    order.woken, order.browser = woken, browser
+    order._guest = True  # the tests of the sign-in turn it off
+    yield order
+    order.close()
 
 
 class Control:
@@ -108,138 +146,15 @@ class Control:
         return self.stop
 
 
-class FakeDriver:
-    def __init__(self, url):
-        self.open = [SimpleNamespace(id="page", url=url, title="")]
-        self.closed = False
-
-    def tabs(self):
-        if self.closed:
-            raise order_module.DriverError("closed")
-        return self.open
-
-    def activate(self, _tab):
-        pass
-
-    def close(self):
-        pass
-
-
-@pytest.fixture
-def food(monkeypatch, tmp_path):
-    monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path / "config"))
-    monkeypatch.setattr(order_module, "open_window", FakeDriver)
-    monkeypatch.setattr(order_module, "Eda", FakeEda)
-    monkeypatch.setattr(order_module, "POLL_SECONDS", 0.01)
-    woken = []
-    order = FoodOrder(lambda: "ru", lambda: True, lambda: woken.append(True))
-    order.woken = woken
-    order._guest = True  # the tests of the sign-in turn it off
-    yield order
-    order.close()
-
-
 def post(food, name, **body):
-    host = food._page.url.rsplit("/", 1)[0]
-    request = urllib.request.Request(f"{food._page.url}/{name}", json.dumps(body).encode(), {"Origin": host})
+    host = food._page.url.split("/", 3)
+    request = urllib.request.Request(food._page.url + name, json.dumps(body).encode(), {"Origin": "/".join(host[:3])})
     with urllib.request.urlopen(request, timeout=5) as reply:
         return json.load(reply)
 
 
-def until(condition):
-    deadline = time.monotonic() + 5
-    while not condition():
-        assert time.monotonic() < deadline, "it did not happen"
-        time.sleep(0.01)
-
-
-def activating(food, monkeypatch, **arguments):
-    """activate on a thread of its own, waiting for the sign-in."""
-    food._guest = False
-    monkeypatch.setattr(order_module, "SIGN_IN_POLL_SECONDS", 0.01)
-    control, result = Control(), []
-    call = lambda: result.append(FoodClient(food).call_tool("activate", arguments, control)["content"][0]["text"])  # noqa: E731
-    worker = threading.Thread(target=call)
-    worker.start()
-    until(lambda: food._page and state(food)["phase"] == "signin" or not worker.is_alive())
-    return control, worker, result
-
-
-SAVED = [Address("Чуй 419, кв 5", 42.8762, 74.6145, {"id": 11}), Address("Манаса 40", 42.86, 74.59, {"id": 12})]
-
-
-def test_the_first_time_waits_for_the_sign_in_and_takes_the_last_orders_address(food, monkeypatch):
-    _control, worker, result = activating(food, monkeypatch, country="kg")
-    assert worker.is_alive() and state(food)["sign_in"].startswith("https://passport.")
-    site = food._eda
-    site.placed = [{"id": "7", "restaurant": "Faiza", "date": "", "total": "", "status": "Delivered"}]
-    site.saved, site.ordered_to = SAVED[::-1], Address("Чуй проспект, 419", 42.87621, 74.61453)
-    site.signed_in = True
-    worker.join(5)
-
-    assert "Delivery address: Чуй 419, кв 5" in result[0] and "last order" in result[0]
-    assert "1. Манаса 40" in result[0]
-    assert site.kept.site == {"id": 11}, "the saved address brings its flat along"
-
-
-def test_the_country_and_the_address_are_remembered_for_the_next_kvist(food, monkeypatch):
-    fill(food)
-    again = FoodOrder(lambda: "ru", lambda: True, lambda: None)
-    again._guest = True
-    try:
-        text = again.call("activate", {})
-        assert again._eda.country.code == "uz" and "Delivery address: Amir Temur 107" in text
-    finally:
-        again.close()
-
-
-def test_an_unknown_country_is_asked_for(food):
-    with pytest.raises(EdaError, match="ask the person"):
-        food.call("activate", {})
-
-
-def test_the_person_may_go_on_without_signing_in(food, monkeypatch):
-    _control, worker, result = activating(food, monkeypatch, country="kg")
-    assert post(food, "answer", answer="guest") == {"counted": True}
-    worker.join(5)
-    assert "without signing in" in result[0] and state(food)["phase"] == "gathering"
-
-
-def test_a_stop_ends_the_wait_for_the_sign_in(food, monkeypatch):
-    control, worker, result = activating(food, monkeypatch, country="kg")
-    control.stop = True
-    worker.join(5)
-    assert "stopped the task" in result[0]
-
-
-def test_another_address_can_be_chosen_on_the_order_page(food):
-    fill(food)
-    food._saved = SAVED
-    ask(food)
-    before = state(food)
-    assert before["saved"] == ["Чуй 419, кв 5", "Манаса 40"]
-
-    assert post(food, "address", round=before["round"], source="saved", index=1) == {"refused": ""}
-    after = state(food)
-    assert after["address"] == "Манаса 40" and after["phase"] == "confirm" and after["round"] > before["round"]
-    assert answer(food, round=before["round"], answer="pay") is False, "the total may have changed since that click"
-
-    assert post(food, "suggest", words="Навои 1")["found"][1].startswith("Навои 1")
-    assert post(food, "address", round=after["round"], source="found", index=1) == {"refused": ""}
-    answer(food, round=state(food)["round"], answer="decline")
-    assert "changed the address to Навои 1" in notice(food)
-
-
-def test_an_address_the_restaurant_does_not_serve_changes_nothing(food):
-    fill(food)
-    food._saved = [Address("Самарканд", 39.65, 66.96)]
-    ask(food)
-    shown = state(food)
-
-    assert post(food, "address", round=shown["round"], source="saved", index=0) == {"refused": "no_delivery"}
-    assert state(food)["address"] == shown["address"]
-    assert post(food, "address", round=shown["round"], source="saved", index=9) == {"refused": "late"}
-    assert answer(food, round=shown["round"], answer="decline") is True
+def activate(food, **arguments):
+    return food.call("activate", {"language": "ru", **arguments})
 
 
 @pytest.mark.parametrize("reply", [
@@ -257,8 +172,107 @@ def test_an_orders_address_is_found_wherever_it_lies_and_missing_is_no_error():
     assert eda_module.read_order_address({"order": {"sum": 5}, "x": []}) is None
 
 
+SAVED = [Address("Чуй 419, кв 5", 42.8762, 74.6145, {"id": 11}), Address("Манаса 40", 42.86, 74.59, {"id": 12})]
+
+
+def until(condition):
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline, "it did not happen"
+        time.sleep(0.01)
+
+
+def test_the_first_time_signs_in_and_takes_the_last_orders_address(food, monkeypatch):
+    def sign_in(eda, *_args):
+        eda.signed_in, eda.saved, eda.ordered_to = True, SAVED[::-1], Address("Чуй проспект, 419", 42.87621, 74.61453)
+        eda.placed = [{"id": "7", "restaurant": "Faiza", "date": "", "total": "", "status": "Delivered"}]
+        return True
+
+    food._guest = False
+    monkeypatch.setattr(signin, "sign_in", sign_in)
+    text = activate(food, country="kg")
+
+    assert "signed in" in text and "Delivery address: Чуй 419, кв 5" in text and "last order" in text and "1. Манаса 40" in text
+    assert food._address.site == {"id": 11}, "the saved address brings its flat along"
+    monkeypatch.setattr(signin, "sign_in", lambda *_args: pytest.fail("asked twice"))
+    activate(food)
+
+
+def test_a_sign_in_that_yandex_ended_is_asked_for_again(food, monkeypatch):
+    activate(food, country="kg")
+    asked = []
+    food._guest = False
+    food._eda.signed_in = True
+
+    def ended():
+        raise SignedOut("ended")
+
+    monkeypatch.setattr(food._eda, "orders", ended)
+    monkeypatch.setattr(signin, "sign_in", lambda *_args: asked.append(1))
+    activate(food)
+    assert asked == [1]
+
+
+def test_the_country_and_the_address_are_remembered_for_the_next_kvist(food):
+    fill(food)
+    again = FoodOrder(lambda: "ru", lambda: True, lambda: None, SimpleNamespace())
+    again._guest = True
+    try:
+        text = activate(again)
+        assert again._eda.country.code == "uz" and "Delivery address: Amir Temur 107" in text
+    finally:
+        again.close()
+
+
+def test_forgetting_deletes_the_sign_in_and_the_addresses(food, tmp_path):
+    fill(food)
+    kept = tmp_path / "config" / "plugins" / "data" / "food"
+    (kept / "session-eda.yandex.uz.json").write_text("{}")
+    food.call("forget_sign_in", {})
+    assert not list(kept.iterdir())
+
+
+def test_the_time_zone_answers_for_the_country(food, monkeypatch):
+    assert "ask the person" in activate(food)
+    monkeypatch.undo()
+    monkeypatch.setenv("TZ", ":Asia/Bishkek")
+    assert order_module._local_country() == "kg"
+    monkeypatch.setenv("TZ", "Asia/Tashkent")
+    assert order_module._local_country() == "uz"
+    monkeypatch.setenv("TZ", "Europe/Paris")
+    assert order_module._local_country() == ""
+
+
+def test_another_address_can_be_chosen_on_the_order_page(food):
+    fill(food)
+    food._saved = SAVED
+    ask(food)
+    before = state(food)
+    assert before["saved"] == ["Чуй 419, кв 5", "Манаса 40"]
+
+    assert post(food, "address", round=before["round"], source="saved", index=1) == {"refused": ""}
+    after = state(food)
+    assert after["address"] == "Манаса 40" and after["phase"] == "confirm" and after["round"] > before["round"]
+
+    assert post(food, "suggest", round=0, words="Навои 1")["found"][1].startswith("Навои 1")
+    assert post(food, "address", round=after["round"], source="found", index=1) == {"refused": ""}
+    post(food, "wrong", round=state(food)["round"])
+    assert "It went to Навои 1" in notice(food)
+
+
+def test_an_address_the_restaurant_does_not_serve_changes_nothing(food):
+    fill(food)
+    food._saved = [Address("Самарканд", 39.65, 66.96)]
+    ask(food)
+    shown = state(food)
+
+    assert post(food, "address", round=shown["round"], source="saved", index=0) == {"refused": "no_delivery"}
+    assert state(food)["address"] == shown["address"]
+    assert post(food, "wrong", round=shown["round"]) == {"refused": ""}
+
+
 def fill(food, **cart):
-    food.call("activate", {"country": "uz", "address": "Amir Temur 107"})
+    activate(food, country="uz", address="Amir Temur 107")
     food.call("check_address", {"choose": 2})
     food.call("enter_restaurant", {"restaurant": "lavash"})
     return food.call("change_cart", cart or {"dish": "1", "quantity": 1})
@@ -270,15 +284,8 @@ def ask(food):
 
 
 def state(food):
-    with urllib.request.urlopen(food._page.url + "/state", timeout=5) as reply:
+    with urllib.request.urlopen(food._page.url + "state", timeout=5) as reply:
         return json.load(reply)
-
-
-def answer(food, origin=None, **body):
-    host = food._page.url.rsplit("/", 1)[0]
-    request = urllib.request.Request(food._page.url + "/answer", json.dumps(body).encode(), {"Origin": origin or host})
-    with urllib.request.urlopen(request, timeout=5) as reply:
-        return json.load(reply)["counted"]
 
 
 def notice(food):
@@ -341,17 +348,19 @@ def test_a_restaurant_that_does_not_deliver_there_names_its_near_branch(food):
         food.call("enter_restaurant", {"restaurant": "far"})
 
 
-def test_a_decline_wakes_with_the_persons_words(food):
+def test_something_wrong_wakes_the_agent_to_ask(food):
     fill(food)
-    text = ask(food)
-    assert "Do not say it is ordered" in text
+    assert "Do not say it is ordered" in ask(food)
     shown = state(food)
-    assert shown["phase"] == "confirm" and shown["total"] == "57990" and shown["signed_in"] is False
+    assert shown["phase"] == "confirm" and shown["total"] == "57990" and shown["lines"][0]["contents"] == "курица, лаваш"
+    assert food.browser.opened == [food._page.url]
 
-    assert answer(food, round=shown["round"], answer="decline", words="без лука") is True
+    assert post(food, "wrong", round=shown["round"]) == {"refused": ""}
     told = notice(food)
-    assert "declined" in told and "без лука" in told and food.woken
-    assert state(food)["phase"] == "declined"
+    assert "something is wrong" in told and "Ask them" in told and food.woken
+    assert state(food)["phase"] == "wrong"
+    post(food, "close", round=0)
+    assert food.browser.closed == ["t1"], "the page's tab is closed for the person"
 
 
 def test_paying_reports_only_an_order_that_appeared(food):
@@ -360,9 +369,11 @@ def test_paying_reports_only_an_order_that_appeared(food):
     site.signed_in, old = True, {"id": "old", "restaurant": "Old", "date": "", "total": "", "status": "Delivered"}
     site.placed = [old]
     ask(food)
-    answer(food, round=state(food)["round"], answer="pay")
+    post(food, "pay", round=state(food)["round"])
+    until(lambda: food.browser.opened[-1].startswith("https://eda.yandex.uz/checkout"))
     time.sleep(0.1)
     assert not food.has_notice(), "going to the payment page is not an order"
+    assert state(food)["phase"] == "paying"
 
     site.placed = [{"id": "new", "restaurant": "Lavash", "date": "", "total": "57990", "status": "Accepted"}, old]
     told = notice(food)
@@ -370,27 +381,62 @@ def test_paying_reports_only_an_order_that_appeared(food):
     assert state(food)["phase"] == "ordered"
 
 
-def test_orders_made_before_the_sign_in_are_not_taken_for_this_one(food):
-    fill(food)
-    ask(food)
-    answer(food, round=state(food)["round"], answer="pay")
-    food._eda.placed = [{"id": "old", "restaurant": "Old", "date": "", "total": "", "status": "Delivered"}]
-    food._eda.signed_in = True
-    time.sleep(0.1)
-    assert not food.has_notice()
-
-
-def test_a_closed_window_is_not_reported_as_an_order(food, monkeypatch):
-    fill(food)
+def test_a_guest_signs_in_before_the_payment_and_keeps_the_dishes(food, monkeypatch):
+    fill(food, dish="1", quantity=2, options=["71"])
     ask(food)
 
-    def gone():
-        raise EdaError("no window")
+    def sign_in(eda, *_args):
+        eda.signed_in, eda.lines = True, {}  # the account's own cart is empty
+        return True
 
-    monkeypatch.setattr(food._eda, "orders", gone)
-    food._driver.closed = True
-    answer(food, round=state(food)["round"], answer="pay")
-    assert "not known" in notice(food)
+    monkeypatch.setattr(signin, "sign_in", sign_in)
+    post(food, "pay", round=state(food)["round"])
+    until(lambda: "checkout" in food.browser.opened[-1])
+    assert list(food._eda.lines.values()) == [("1", 2, [{"group_id": "7", "group_options": ["71"]}])]
+
+
+def test_a_sign_in_given_up_at_the_payment_is_reported(food, monkeypatch):
+    fill(food)
+    ask(food)
+
+    def sign_in(*_args):
+        raise EdaError("The person cancelled the sign-in.")
+
+    monkeypatch.setattr(signin, "sign_in", sign_in)
+    post(food, "pay", round=state(food)["round"])
+    assert "Nothing was ordered" in notice(food) and state(food)["phase"] == "failed"
+
+
+def test_the_person_changes_the_order_on_the_page(food):
+    fill(food)
+    ask(food)
+    shown = state(food)
+    line = shown["lines"][0]["id"]
+    assert post(food, "quantity", round=shown["round"], line=line, quantity=2) == {"refused": ""}
+    after = state(food)
+    assert after["lines"][0]["quantity"] == 2 and after["total"] == str(74000 + 1000 + 4990)
+    assert post(food, "pay", round=shown["round"]) == {"refused": "late"}, "the click was made on the old total"
+
+    offers = {offer["name"]: offer for offer in after["offers"]}
+    assert offers["Сыр"]["to"] == "dish 1" and not offers["Сыр"]["on"]
+    post(food, "offer", round=after["round"], offer=offers["Сыр"]["id"])
+    post(food, "offer", round=state(food)["round"], offer=offers["Чесночный соус"]["id"])
+    chosen = {offer["name"]: offer["on"] for offer in state(food)["offers"]}
+    assert chosen == {"Сыр": True, "Чесночный соус": True}
+    post(food, "offer", round=state(food)["round"], offer=offers["Сыр"]["id"])
+    assert {offer["name"]: offer["on"] for offer in state(food)["offers"]}["Сыр"] is False
+
+    post(food, "wrong", round=state(food)["round"])
+    told = notice(food)
+    assert "had changed the order" in told and "2 × 37 000" in told and "dish 4" in told
+
+
+def test_the_last_dish_is_not_taken_out_on_the_page(food):
+    fill(food)
+    ask(food)
+    shown = state(food)
+    assert post(food, "quantity", round=shown["round"], line=shown["lines"][0]["id"], quantity=0) == {"refused": "last"}
+    assert state(food)["round"] == shown["round"]
 
 
 def test_a_changed_cart_takes_the_shown_order_back(food):
@@ -399,21 +445,35 @@ def test_a_changed_cart_takes_the_shown_order_back(food):
     shown = state(food)
     food.call("change_cart", {"dish": "1", "quantity": 2})
 
-    assert answer(food, round=shown["round"], answer="pay") is False
-    assert state(food)["phase"] == "gathering"
+    assert post(food, "pay", round=shown["round"]) == {"refused": "late"}
+    assert state(food)["phase"] == "changing"
+    ask(food)
+    assert food.browser.opened == [food._page.url, "front t1"], "the same tab comes to the front"
     assert not food.has_notice()
 
 
 def test_the_page_answers_nobody_else(food):
     fill(food)
     ask(food)
-    round_ = state(food)["round"]
-    with pytest.raises(urllib.error.HTTPError) as refused:
-        answer(food, origin="https://evil.example", round=round_, answer="pay")
-    assert refused.value.code == 403
-    with pytest.raises(urllib.error.HTTPError) as unknown:
-        urllib.request.urlopen(food._page.url.rsplit("/", 1)[0] + "/state", timeout=5)
-    assert unknown.value.code == 404
+    body = json.dumps({"round": state(food)["round"]}).encode()
+    root = "/".join(food._page.url.split("/")[:3])
+    for url, headers, code in ((food._page.url + "pay", {"Origin": "https://evil.example"}, 403), (food._page.url + "pay", {}, 403),
+                               (food._page.url + "delete", {"Origin": root}, 400), (root + "/state", None, 404),
+                               (food._page.url + "../order.py", None, 404)):
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(urllib.request.Request(url, body if headers is not None else None, headers or {}), timeout=5)
+        assert refused.value.code == code
+
+
+def test_the_page_brings_all_its_files_and_allows_no_inline_code(food):
+    fill(food)
+    ask(food)
+    with urllib.request.urlopen(food._page.url, timeout=5) as reply:
+        html, policy = reply.read().decode(), reply.headers["Content-Security-Policy"]
+    assert "unsafe-inline" not in policy and "<style" not in html and "onclick" not in html
+    for name in ("style.css", "app.js", "texts.js", "GolosText.woff2", "SofiaSansCondensed-Black.woff2"):
+        with urllib.request.urlopen(food._page.url + name, timeout=5) as reply:
+            assert reply.read()
 
 
 def shown_from_a_thread(food):
@@ -424,10 +484,7 @@ def shown_from_a_thread(food):
     control, result = Control(), []
     worker = threading.Thread(target=lambda: result.append(FoodClient(food).call_tool("request_confirmation", {}, control)))
     worker.start()
-    deadline = time.monotonic() + 5
-    while state(food)["phase"] != "confirm":
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
+    until(lambda: food._page and state(food)["phase"] == "confirm")
     return control, worker, result
 
 
@@ -435,9 +492,9 @@ def test_without_wakeups_the_call_itself_waits_for_the_person(food):
     control, worker, result = shown_from_a_thread(food)
     assert worker.is_alive() and control.states == [True]
 
-    answer(food, round=state(food)["round"], answer="decline", words="без лука")
+    post(food, "wrong", round=state(food)["round"])
     worker.join(5)
-    assert "без лука" in result[0]["content"][0]["text"] and control.states == [True, False]
+    assert "something is wrong" in result[0]["content"][0]["text"] and control.states == [True, False]
     assert not food.has_notice(), "told once"
 
 
@@ -448,12 +505,12 @@ def test_a_stop_ends_the_wait_and_the_page_takes_no_answer(food):
     worker.join(5)
 
     assert "stopped the task" in result[0]["content"][0]["text"]
-    assert answer(food, round=round_, answer="pay") is False
+    assert post(food, "pay", round=round_) == {"refused": "late"}
 
 
 def test_a_bad_call_is_an_error_for_the_model_not_a_crash(food):
     client = FoodClient(food)
-    for name, arguments in (("pay", {}), ("activate", {"country": "ru"}), ("search", {"text": "плов"})):
+    for name, arguments in (("pay", {}), ("activate", {"country": "ru", "language": "ru"}), ("search", {"text": "плов"})):
         assert client.call_tool(name, arguments, Control())["isError"]
 
 
@@ -468,56 +525,150 @@ def test_the_real_total_stands_when_a_fee_has_no_name():
     assert dict(cart.fees) == {"delivery": 0, "other": Decimal("30.50")} and cart.total == Decimal("120.50")
 
 
-class ScriptedDriver:
-    def __init__(self, status, text):
-        self.reply = json.dumps({"status": status, "text": text})
+@pytest.fixture
+def web(monkeypatch, tmp_path):
+    """The delivery site behind a transport of its own; ``sent`` is what reached it."""
+    import httpx
 
-    def new_tab(self):
-        return "tab"
+    monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path / "config"))
+    web = SimpleNamespace(sent=[], answer=lambda _request: httpx.Response(200, text="{}"))
 
-    def navigate(self, _tab, _url):
-        pass
+    def reach(request):
+        web.sent.append(request)
+        return web.answer(request)
 
-    def evaluate(self, _tab, script, _timeout=15.0):
-        if script == eda_module._READY:
-            return json.dumps({"host": "eda.yandex.kg", "path": "/", "ready": True})
-        return self.reply if "fetch(" in script else ""
+    real = httpx.Client
+    monkeypatch.setattr(site.httpx, "Client", lambda **options: real(transport=httpx.MockTransport(reach), **options))
+    return web
 
 
 @pytest.mark.parametrize(("status", "text", "error", "said"), [
     (401, "{}", SignedOut, "not signed in"), (200, "<html>SmartCaptcha</html>", EdaError, "that a person is there"),
     (400, '{"message": "Closed"}', EdaError, "Closed"), (502, "<html>", EdaError, "502")])
-def test_what_the_site_refuses_is_said_plainly(status, text, error, said):
-    site = Eda(ScriptedDriver(status, text), eda_module.COUNTRIES["kg"], "ru")
+def test_what_the_site_refuses_is_said_plainly(web, status, text, error, said):
+    import httpx
+
+    web.answer = lambda _request: httpx.Response(status, text=text)
     with pytest.raises(error, match=said):
-        site.orders()
+        Eda(eda_module.COUNTRIES["kg"], "ru").orders()
 
 
-def test_a_reload_repeats_a_question_but_never_an_addition():
-    class Reloading(ScriptedDriver):
-        sent = 0
+def test_a_lost_answer_repeats_a_question_but_never_an_addition(web):
+    import httpx
 
-        def tabs(self):
-            return [SimpleNamespace(id="tab")]
+    def lost(_request):
+        if len(web.sent) == 1:
+            raise httpx.ReadTimeout("late")
+        return httpx.Response(200, text='{"orders": []}')
 
-        def evaluate(self, tab, script, timeout=15.0):
-            if "fetch(" in script:
-                self.sent += 1
-                if self.sent == 1:
-                    raise eda_module.DriverError("NetworkError")
-            return super().evaluate(tab, script, timeout)
-
-    asking, adding = Reloading(200, '{"orders": []}'), Reloading(200, "{}")
-    assert Eda(asking, eda_module.COUNTRIES["kg"], "ru").orders() == [] and asking.sent == 2
+    web.answer = lost
+    eda = Eda(eda_module.COUNTRIES["kg"], "ru")
+    assert eda.orders() == [] and len(web.sent) == 2
+    web.sent.clear()
     with pytest.raises(EdaError, match="look at the cart"):
-        Eda(adding, eda_module.COUNTRIES["kg"], "ru").add(place(), HOME, "1", 1, [])
-    assert adding.sent == 1, "a dish sent twice would be paid for twice"
+        eda.add(place(), HOME, "1", 1, [])
+    assert len(web.sent) == 1, "a dish sent twice would be paid for twice"
 
 
-def test_a_signed_out_person_signs_in_on_the_way_to_the_payment():
-    site = Eda(ScriptedDriver(200, "{}"), eda_module.COUNTRIES["kg"], "ru")
-    assert site.checkout_url(place(), True).startswith("https://eda.yandex.kg/checkout?")
-    assert site.checkout_url(place(), False).startswith("https://passport.yandex.kg/auth?")
+COOKIES = [{"name": "Session_id", "value": "SECRET", "domain": ".yandex.kg", "path": "/"},
+           {"name": "eda_web", "value": "%7B%22app%22%3A%7B%22xDeviceId%22%3A%22dev-1%22%7D%7D", "domain": "eda.yandex.kg", "path": "/"},
+           {"name": "foreign", "value": "x", "domain": ".example.com", "path": "/"}]
+
+
+def test_the_sign_in_is_kept_privately_and_sent_to_the_site_alone(web, tmp_path):
+    import httpx
+
+    web.answer = lambda _request: httpx.Response(200, text='{"orders": []}')
+    eda = Eda(eda_module.COUNTRIES["kg"], "ru")
+    assert eda.take_sign_in(COOKIES) and eda.signed_in
+    sent = web.sent[-1]
+    assert sent.url.host == "eda.yandex.kg" and sent.url.scheme == "https"
+    assert "Session_id=SECRET" in sent.headers["cookie"] and "foreign" not in sent.headers["cookie"]
+    assert sent.headers["x-device-id"] == "dev-1", "the browser and Kvist see one cart"
+
+    [kept] = (tmp_path / "config" / "plugins" / "data" / "food").glob("session-*.json")
+    if os.name == "posix":
+        assert kept.stat().st_mode & 0o077 == 0
+    again = Eda(eda_module.COUNTRIES["kg"], "ru")
+    again.orders()
+    assert again.signed_in and "Session_id=SECRET" in web.sent[-1].headers["cookie"]
+    Eda(eda_module.COUNTRIES["uz"], "ru").search("плов", HOME)
+    assert "SECRET" not in str(web.sent[-1].headers.raw), "the other country's site is another host"
+    again.forget_sign_in()
+    assert not kept.exists()
+
+
+def test_a_sign_in_the_site_does_not_accept_is_not_kept(web, tmp_path):
+    import httpx
+
+    web.answer = lambda _request: httpx.Response(401, text="{}")
+    assert Eda(eda_module.COUNTRIES["kg"], "ru").take_sign_in(COOKIES) is False
+    assert not list((tmp_path / "config").rglob("session-*.json"))
+
+
+class Asked:
+    """An interface with the waiting dialog: ``answers`` are what the person presses."""
+
+    def __init__(self, *answers):
+        self.answers, self.titles, self.closed = list(answers), [], threading.Event()
+
+    def ask_with_link(self, title, link, options):
+        self.titles.append(title)
+        self.link, self.options = link, options
+        if self.answers:
+            return self.answers.pop(0)
+        self.closed.wait(5)
+        return None
+
+    def close_link(self):
+        self.closed.set()
+
+
+def signing_in(monkeypatch, ui, cookies, accepted=True, **options):
+    tab = SimpleNamespace(cookies=lambda _host: cookies.pop(0) if len(cookies) > 1 else cookies[0], close=lambda: closed.append(1))
+    closed = []
+    monkeypatch.setattr(signin, "open_tab", lambda url: tab)
+    eda = SimpleNamespace(sign_in_url=lambda: "https://passport.yandex.kg/auth", country=eda_module.COUNTRIES["kg"],
+                          take_sign_in=lambda _cookies: accepted)
+    try:
+        return signin.sign_in(eda, ui, "ru", lambda: False, lambda _seconds: time.sleep(0.01), **options)
+    finally:
+        assert closed == [1], "the sign-in tab is closed however it ends"
+
+
+def test_the_wait_for_the_sign_in_ends_by_itself_and_closes_its_dialog(monkeypatch):
+    ui = Asked()
+    assert signing_in(monkeypatch, ui, [[], COOKIES[:1], COOKIES]) is True
+    assert ui.closed.is_set() and "Нажмите C" in ui.titles[0] and ui.link == "https://passport.yandex.kg/auth"
+    assert ui.options[0]["key"] == "c" and [option["value"] for option in ui.options] == ["copy", "guest"]
+
+
+def test_the_link_is_copied_and_the_dialog_stays(monkeypatch):
+    copied = []
+    monkeypatch.setattr(link_dialog, "copy_text", lambda text: copied.append(text) or True)
+    ui = Asked("copy", "guest")
+    assert signing_in(monkeypatch, ui, [[]]) is False
+    assert copied == ["https://passport.yandex.kg/auth"] and "скопирована" in ui.titles[1]
+
+
+def test_a_closed_dialog_cancels_the_sign_in(monkeypatch):
+    with pytest.raises(EdaError, match="cancelled"):
+        signing_in(monkeypatch, Asked(None), [[]])
+
+
+def test_an_interface_without_the_dialog_shows_the_link(monkeypatch):
+    said = []
+    ui = SimpleNamespace(print_narration=said.append)
+    assert signing_in(monkeypatch, ui, [COOKIES]) is True
+    assert "https://passport.yandex.kg/auth" in said[0]
+
+
+def test_an_old_bridge_says_what_to_do(monkeypatch):
+    def refuse(_host):
+        raise signin.DriverError("cookies: no method cookies")
+
+    with pytest.raises(EdaError, match="--browser-bridge install"):
+        signin._cookies(SimpleNamespace(cookies=refuse), "eda.yandex.kg")
 
 
 @pytest.mark.parametrize(("platform", "variables", "installed", "chromium"), [
@@ -534,6 +685,7 @@ def test_installed_browsers_are_found_on_windows_and_macos(monkeypatch, tmp_path
     monkeypatch.setattr(window.sys, "platform", platform)
     monkeypatch.setattr(window.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(window, "host_program", lambda _name: None)
+    monkeypatch.setattr(window, "_default_browser", lambda: "")
     if platform == "darwin":
         monkeypatch.setattr(window, "_mac_places", lambda real=window._mac_places: [
             place for place in real() if str(place.path).startswith(str(tmp_path))])
@@ -560,6 +712,17 @@ def test_the_bsds_use_their_package_and_its_allowed_folder(monkeypatch, tmp_path
     profile = window.profile_dir(browser)
     assert profile.is_dir()
     assert profile == tmp_path / folder if folder else profile.is_relative_to(tmp_path / "config")
+
+
+def test_the_usual_browser_is_taken_before_the_others(monkeypatch):
+    monkeypatch.delenv(window.OVERRIDE, raising=False)
+    monkeypatch.setattr(window.sys, "platform", "linux")
+    installed = {"google-chrome-stable": "/usr/bin/google-chrome-stable", "waterfox": "/opt/waterfox/waterfox"}
+    monkeypatch.setattr(window, "host_program", lambda name: installed.get(name, "/usr/bin/xdg-settings" if name == "xdg-settings" else None))
+    monkeypatch.setattr(window.subprocess, "run", lambda *_args, **_options: SimpleNamespace(stdout="userapp-Waterfox-0SH6J3.desktop\n"))
+    assert window.find_browser() == window.Browser(Path("/opt/waterfox/waterfox"), False)
+    monkeypatch.setattr(window.subprocess, "run", lambda *_args, **_options: SimpleNamespace(stdout="org.gnome.Epiphany.desktop\n"))
+    assert window.find_browser().chromium, "an unknown usual browser changes nothing"
 
 
 def test_no_browser_and_no_desktop_are_explained(monkeypatch, tmp_path):
@@ -603,7 +766,7 @@ def test_the_skill_brings_the_tools_and_asks_once(agent, monkeypatch):
     agent.skills.finish_task("completed")
     agent.skills.attach("food")
 
-    assert questions == ["Открыть окно для заказа еды?"]
+    assert questions == ["Разрешить Kvist заказывать еду?"]
 
 
 def test_a_refusal_and_the_cloud_open_nothing(agent, monkeypatch):

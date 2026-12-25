@@ -213,6 +213,10 @@ function reconcileAgentState(event) {
     else if (kind === "input_request") {
         setAgentState("waiting_for_user");
     }
+    else if (kind === "input_closed") {
+        hidePending();
+        setAgentState("running");
+    }
     else if (kind === 'command_result') {
         hidePending();
         setAgentState('idle');

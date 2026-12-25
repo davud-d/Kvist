@@ -45,6 +45,9 @@ helpers in a sandbox of each page. Mouse and wheel input is dispatched in the pa
 keys at the browser window, the way real devices do; pages receive trusted events. The browser's
 own pages (settings, add-ons, `about:`) are never touched.
 
+The bridge gives out cookies of two sites only, `eda.yandex.kg` and `eda.yandex.uz`: Kvist takes the sign-in for [food orders](food.md)
+from there. The model has no tool for that, and the cookies of any other site are refused.
+
 Why not remote debugging: while Firefox runs with `--remote-debugging-port`, it tells every page
 `navigator.webdriver = true`, whether Kvist is working or not, and Cloudflare, YouTube and others
 then treat you as a robot (captchas, missing features). The port also breaks on tabs restored but

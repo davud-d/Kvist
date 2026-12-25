@@ -1783,6 +1783,7 @@ impl App {
                 ask.clear();
                 None
             }
+            KeyCode::Char(c) if !ctrl && ask.keyed(c).is_some() => ask.keyed(c),
             KeyCode::Char(c) if !ctrl => {
                 ask.hscroll = 0;
                 ask.type_char(c);
@@ -2057,7 +2058,7 @@ impl App {
             ("terminal", "Classic Legacy", s.frontend_classic),
         ]
         .iter()
-        .map(|&(value, label, detail)| Choice { value: value.into(), label: label.into(), detail: detail.into() })
+        .map(|&(value, label, detail)| Choice { value: value.into(), label: label.into(), detail: detail.into(), key: None })
         .collect();
         self.modal = Some(Modal::Ask(Some(Ask::local_choice(FRONTEND_REQUEST, s.frontend_title, choices, "glass"))));
         self.modal_p.go(1.0, now, 200, Ease::OutCubic);

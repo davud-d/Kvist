@@ -1,3 +1,4 @@
+import { keyedOption } from "../../../tui/ink/dialog"
 import { useEffect, useRef, useState } from "preact/hooks"
 
 import { approvalOptions, subjectOf } from "../../../tui/ink/approval"
@@ -33,6 +34,7 @@ function ChoiceDialog({ request, answer }: { request: InputRequest; answer: Answ
     if (event.key === "ArrowDown") setSelected(Math.min(selected + 1, options.length - 1))
     else if (event.key === "ArrowUp") setSelected(Math.max(selected - 1, 0))
     else if (event.key === "Enter" && options[selected]) answer(options[selected].value)
+    else if (keyedOption(options, event.key) && !event.ctrlKey && !event.metaKey) answer(keyedOption(options, event.key)!.value)
     else return
     event.preventDefault()
   }

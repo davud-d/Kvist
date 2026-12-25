@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
-"""The browser window an order is made in: the person's installed browser with a profile of its own.
+"""A browser window with a profile of its own, for a person whose browser has no Kvist bridge.
 
-Its own profile, because the everyday one refuses remote control (Chrome 136+) and holds everything else the
-person is signed in to. The Yandex sign-in stays in this profile, so it is needed once.
+It opens for the sign-in, and again for the payment, since the everyday browser may be signed in to another account or to
+none. Its own profile, because the everyday one refuses remote control (Chrome 136+) and holds everything else the person
+is signed in to.
 """
 from __future__ import annotations
 
 import os
+import plistlib
 import subprocess
 import sys
 import time
@@ -50,17 +52,46 @@ def find_browser() -> Browser | None:
         path = Path(override).expanduser()
         return Browser(path, not any(name in path.name.lower() for name in _FIREFOX))
     if sys.platform == "win32":
-        return _first_file(_windows_places())
-    if sys.platform == "darwin":
-        found = _first_file(_mac_places())
-        if found:
-            return found
-    for names, chromium in ((_CHROMIUM, True), (_FIREFOX, False)):
-        for name in names:
-            program = host_program(name)
-            if program:
-                return Browser(Path(program), chromium)
-    return None
+        found = [place for place in _windows_places() if place.path.is_file()]
+    else:
+        found = [place for place in _mac_places() if place.path.is_file()] if sys.platform == "darwin" else []
+        found += [Browser(Path(program), chromium) for names, chromium in ((_CHROMIUM, True), (_FIREFOX, False))
+                  for name in names if (program := host_program(name))]
+    usual = _default_browser()
+    # The person's usual browser first, by the word its path and its registration share.
+    return next((place for place in found if usual and _family(str(place.path)) == usual), found[0] if found else None)
+
+
+_FAMILIES = ("waterfox", "librewolf", "firefox", "msedge", "edge", "brave", "vivaldi", "yandex", "chromium", "chrome")
+
+
+def _family(text: str) -> str:
+    # ``Mozilla Firefox/firefox.exe`` and ``FirefoxURL-308046B0AF4A39CB`` are one browser.
+    name = next((family for family in _FAMILIES if family in text.lower()), "")
+    return "edge" if name == "msedge" else name
+
+
+def _default_browser() -> str:
+    """The family of the system's default browser, or ""."""
+    try:
+        if sys.platform == "win32":
+            import winreg
+
+            choice = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, choice) as key:
+                return _family(str(winreg.QueryValueEx(key, "ProgId")[0]))
+        if sys.platform == "darwin":
+            handlers = plistlib.loads((Path.home() / "Library/Preferences/com.apple.LaunchServices"
+                                       / "com.apple.launchservices.secure.plist").read_bytes()).get("LSHandlers") or []
+            return _family(next((str(item.get("LSHandlerRoleAll")) for item in handlers
+                                 if item.get("LSHandlerURLScheme") == "https"), ""))
+        settings = host_program("xdg-settings")
+        if settings is None:
+            return ""
+        asked = subprocess.run([settings, "get", "default-web-browser"], capture_output=True, text=True, timeout=5)
+        return _family(asked.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError, plistlib.InvalidFileException):
+        return ""
 
 
 def _windows_places() -> list[Browser]:
@@ -72,10 +103,6 @@ def _mac_places() -> list[Browser]:
     roots = (Path("/Applications"), Path.home() / "Applications")
     return [Browser(root / f"{app}.app/Contents/MacOS/{'firefox' if app == 'Firefox' else app}", chromium)
             for app, chromium in _MAC_APPS for root in roots]
-
-
-def _first_file(places: list[Browser]) -> Browser | None:
-    return next((place for place in places if place.path.is_file()), None)
 
 
 def profile_dir(browser: Browser) -> Path:
@@ -120,8 +147,8 @@ def _driver(candidate: Candidate, chromium: bool) -> CdpDriver | BidiDriver:
     return CdpDriver(address) if chromium else BidiDriver(WebSocket(address))
 
 
-def open_window(url: str) -> CdpDriver | BidiDriver:
-    """The order window showing ``url`` in front: the one already open, or a new one."""
+def open_window(url: str) -> tuple[CdpDriver | BidiDriver, str]:
+    """The window with ``url`` in a front tab, and that tab: the one already open, or a new one."""
     browser = find_browser()
     if browser is None:
         raise WindowError("No browser was found. Ordering needs Chrome, Edge, Brave, Chromium or Firefox installed; "
@@ -134,8 +161,12 @@ def open_window(url: str) -> CdpDriver | BidiDriver:
         tab = driver.new_tab()
         driver.navigate(tab, url)
         driver.activate(tab)
-        return driver
-    return _launch(browser, profile, url)
+        return driver, tab
+    driver = _launch(browser, profile, url)
+    tabs = driver.tabs()
+    if not tabs:
+        raise WindowError("The browser opened without a page.")
+    return driver, tabs[0].id
 
 
 def command(browser: Browser, profile: Path, url: str) -> list[str]:
