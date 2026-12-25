@@ -175,7 +175,7 @@ for (const skin of ["ink", "claude"] as const) {
 
   test(`${skin}: an approval of the running turn takes the panel's place, then the panel is back`, () =>
     withApp(skin, async ({ frame, waitFor, type, press }) => {
-      // The turn asks a moment after it starts; the panel is open by then.
+      // The turn asks once the side question is answered, so the panel is open by then.
       await type("ask-later")
       await type("/btw still there")
       await waitFor("Run command?")

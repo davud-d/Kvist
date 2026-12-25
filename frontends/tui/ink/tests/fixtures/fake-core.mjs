@@ -131,8 +131,9 @@ async function turn(goal) {
     const reply = await new Promise((resolve) => waiting.set("r1", resolve))
     out({ type: "final", message: reply.approved ? "approved" : "denied", user_messages: [] })
   } else if (goal === "ask-later") {
-    // The question comes a moment into the turn, so a test can open something else first.
-    await new Promise((resolve) => setTimeout(resolve, 900))
+    // The question comes once a `/btw` was answered. After a fixed delay it could overtake a slow machine's typing,
+    // and the next typed letter answered it.
+    await new Promise((resolve) => { asideAnswered = resolve })
     out({ type: "input_request", request_id: "r3", kind: "confirm", title: "Run command?", body: "rm -rf build", options: null, current_value: "", help_text: "" })
     const reply = await new Promise((resolve) => waiting.set("r3", resolve))
     out({ type: "final", message: reply.approved ? "approved" : "denied", user_messages: [] })
@@ -558,6 +559,7 @@ async function turnCommand(name, args) {
 
 // The question picks the scenario: "hold" waits for `btw_stop`, "long" answers past one screen, "broken" fails.
 let asideCount = 0
+let asideAnswered = null
 const stopAside = new Map()
 async function aside(question) {
   const btw_id = `btw_${++asideCount}`
@@ -584,6 +586,7 @@ async function aside(question) {
   say("done", answer)
   out({ type: "usage", input_tokens: 10, output_tokens: 5, context_tokens: 100, context_limit: 1000, model: "", kind: "btw", step: 0, side: true })
   said(true, answer)
+  asideAnswered?.()
 }
 
 async function command(message) {
