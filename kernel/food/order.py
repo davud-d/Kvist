@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from kernel.browser_mcp.drivers import DriverError
+from kernel.context.language_policy import detect_response_language
 from kernel.food import signin
 from kernel.food.eda import COUNTRIES, Address, Cart, CartLine, Dish, Eda, EdaError, OptionGroup, Place, SignedOut
 from kernel.food.page import OrderPage
@@ -183,6 +184,7 @@ class FoodOrder:
     def _activate(self, language: str, country: str = "", address: str = "", budget: float | None = None,
                   sign_in_again: bool = False) -> str:
         self._spoken = language
+        _remember({"language": language})
         if budget is not None:
             self._set_budget(budget)
         country = country or (self._eda.country.code if self._eda else "") or _remembered().get("country", "") or _local_country()
@@ -209,6 +211,23 @@ class FoodOrder:
             said.append("Their other saved addresses (check_address with choose): "
                         + "; ".join(f"{number}. {saved.text}" for number, saved in enumerate(others, 1)))
         return "\n".join(line for line in said if line)
+
+    def begin(self, language: str, stopped: Callable[[], bool]) -> str:
+        """``/food`` typed by the person: the sign-in at once. What to tell them when it did not come to an order, else ""."""
+        with self._lock:
+            self._spoken, self._stopped = language, stopped
+            country = (self._eda.country.code if self._eda else "") or _remembered().get("country", "") or _local_country()
+            if not country:
+                return ""  # the model asks for the country, then signs in
+            if self._eda is None:
+                self._begin(country)
+            try:
+                self._sign_in()
+            except signin.NotSignedIn as error:
+                return error.person["en" if language == "en" else "ru"]
+            except EdaError as error:
+                return str(error)
+            return ""
 
     def _begin(self, country: str) -> None:
         self._withdraw()
@@ -408,7 +427,8 @@ class FoodOrder:
 
     def _move_to(self, address: Address) -> None:
         self._address, self._checked = address, None
-        _remember(self._eda.country.code, address)
+        country = self._eda.country.code
+        _remember({"country": country, "addresses": {**_remembered().get("addresses", {}), country: asdict(address)}})
         if self._place is not None:
             self._cart = self._eda.cart(self._place, address)
 
@@ -800,7 +820,7 @@ def _dish_card(dish: Dish) -> str:
 
 
 def _remembered() -> dict[str, Any]:
-    """The country and the last address per country, so nobody types them twice."""
+    """The language, the country and the last address per country, so nobody types them twice."""
     try:
         kept = json.loads(_memory_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -808,11 +828,13 @@ def _remembered() -> dict[str, Any]:
     return kept if isinstance(kept, dict) else {}
 
 
-def _remember(country: str, address: Address) -> None:
-    kept = _remembered()
-    kept["country"] = country
-    kept.setdefault("addresses", {})[country] = asdict(address)
-    private_json(_memory_file(), kept)
+def _remember(news: dict[str, Any]) -> None:
+    private_json(_memory_file(), {**_remembered(), **news})
+
+
+def usual_language(words: str, otherwise: str) -> str:
+    """The language to speak before the model does: of the person's words, of the last order, of the country."""
+    return detect_response_language(words) or _remembered().get("language") or ("ru" if _local_country() else otherwise)
 
 
 def _memory_file() -> Path:

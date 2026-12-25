@@ -17,6 +17,13 @@ PROMPT_COMMANDS = ("website", "food")
 _COMMAND = re.compile(r"^/(?P<name>[\w-]+)(?:\s+(?P<request>.*))?$", re.DOTALL)
 
 
+def prompt_command(goal: str) -> str:
+    """The name of the prompt command a line starts with, or ""."""
+    match = _COMMAND.match(goal.strip())
+    name = match["name"].casefold() if match else ""
+    return name if name in PROMPT_COMMANDS else ""
+
+
 def expand_prompt_command(goal: str) -> tuple[str, str]:
     """The goal for the model and the text that decides the reply's language.
 

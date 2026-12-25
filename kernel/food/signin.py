@@ -21,6 +21,20 @@ WAIT_SECONDS = 15 * 60.0
 POLL_SECONDS = 1.5
 
 
+class NotSignedIn(EdaError):
+    """The sign-in ended without one. ``person`` says it to the person, the message itself to the model."""
+
+    def __init__(self, message: str, ru: str, en: str) -> None:
+        super().__init__(message)
+        self.person = {"ru": ru, "en": en}
+
+
+def _stopped() -> NotSignedIn:
+    return NotSignedIn("The person stopped before signing in. Ask whether to go on.",
+                       "Вход отменён. Когда будете готовы, введите /food снова.",
+                       "The sign-in was cancelled. When you are ready, type /food again.")
+
+
 @dataclass(slots=True)
 class Tab:
     """One tab Kvist opened, in the person's browser or in the window of its own."""
@@ -75,47 +89,83 @@ def open_tab(url: str) -> Tab:
 def sign_in(eda: Eda, ui: Any, language: str, stopped: Callable[[], bool], pause: Callable[[float], Any],
             may_skip: bool = True) -> bool:
     """Wait until the person is signed in; False when they go on without it for now."""
-    url = eda.sign_in_url()
     ru = language != "en"
+    host = eda.country.host
+    guest = [(GUEST, "Пока без входа" if ru else "Go on without signing in")] if may_skip else []
+
+    def wait(title: str, url: str, look: Callable[[], bool]) -> bool:
+        dialog = LinkDialog(ui, language, title, url, guest or [("", "Отменить" if ru else "Cancel")])
+        deadline = time.monotonic() + WAIT_SECONDS
+        try:
+            while time.monotonic() < deadline:
+                if stopped() or dialog.answer == "":
+                    raise _stopped()
+                if dialog.answer == GUEST:
+                    return False
+                if look():
+                    return True
+                pause(POLL_SECONDS)
+            raise _stopped()
+        finally:
+            dialog.close()
+
+    browser = _outdated_browser(host)
+    if browser and not wait(f"Закройте {browser} полностью и откройте снова: в нём работает старый мост Kvist. Я жду и продолжу сама."
+                            if ru else f"Close {browser} fully and open it again: it runs an old Kvist bridge. I wait and go on by myself.",
+                            "", lambda: _bridge_is_current(host)):
+        return False
+    url = eda.sign_in_url()
     try:
         tab = open_tab(url)
     except (DriverError, WindowError) as error:
-        raise EdaError(f"The sign-in page could not be opened: {error}") from None
-    options = [(GUEST, "Пока без входа" if ru else "Go on without signing in")] if may_skip else []
-    dialog = LinkDialog(ui, language, "Жду, пока вы войдёте в Яндекс." if ru else "Waiting for you to sign in to Yandex.",
-                        url, options)
+        raise NotSignedIn(f"The sign-in page could not be opened: {error}", f"Страница входа не открылась: {error}",
+                          f"The sign-in page did not open: {error}") from None
     tried = ""
-    deadline = time.monotonic() + WAIT_SECONDS
+
+    def signed_in() -> bool:
+        nonlocal tried
+        try:
+            cookies = tab.cookies(host)
+        except DriverError:
+            raise NotSignedIn("The browser was closed before the sign-in. Ask whether to try again.",
+                              "Браузер закрылся до входа. Введите /food снова.",
+                              "The browser was closed before the sign-in. Type /food again.") from None
+        session = _session(cookies)
+        # The site's own cookie comes last, when the sign-in page has led back to it.
+        if not session or session == tried or not any(cookie.get("name") == "eda_web" for cookie in cookies):
+            return False
+        tried = session
+        return eda.take_sign_in(cookies)
+
     try:
-        while time.monotonic() < deadline:
-            if stopped():
-                raise EdaError("The person stopped the task before signing in.")
-            if dialog.answer == GUEST:
-                return False
-            if dialog.answer is not None:
-                raise EdaError("The person cancelled the sign-in. Ask whether to go on.")
-            cookies = _cookies(tab, eda.country.host)
-            session = _session(cookies)
-            # The site's own cookie comes last, when the sign-in page has led back to it.
-            if session and session != tried and any(cookie.get("name") == "eda_web" for cookie in cookies):
-                tried = session
-                if eda.take_sign_in(cookies):
-                    return True
-            pause(POLL_SECONDS)
-        raise EdaError("The person did not sign in within 15 minutes.")
+        return wait("Жду, пока вы войдёте в Яндекс." if ru else "Waiting for you to sign in to Yandex.", url, signed_in)
     finally:
-        dialog.close()
         tab.close()
 
 
-def _cookies(tab: Tab, host: str) -> list[dict[str, Any]]:
+def _bridge_is_current(host: str) -> bool:
+    """Whether a running browser has a bridge that can hand the sign-in over."""
+    return _ask_bridge(host)[1]
+
+
+def _outdated_browser(host: str) -> str:
+    """The name of the browser whose bridge is too old for that, or ""."""
+    name, current = _ask_bridge(host)
+    return "" if current else name
+
+
+def _ask_bridge(host: str) -> tuple[str, bool]:
+    driver = open_bridge()
+    if driver is None:
+        return "", False
     try:
-        return tab.cookies(host)
-    except DriverError as error:
-        if "no method" in str(error):
-            raise EdaError("The browser runs an older Kvist bridge that cannot hand the sign-in over. Ask the person to run "
-                           "`kvist --browser-bridge install`, close the browser fully and open it again.") from None
-        raise EdaError("The browser was closed before the sign-in. Ask whether to try again.") from None
+        driver.cookies(host)
+    except DriverError:
+        return driver.product.split(" ")[0], False
+    else:
+        return driver.product.split(" ")[0], True
+    finally:
+        driver.close()
 
 
 def _session(cookies: list[dict[str, Any]]) -> str:

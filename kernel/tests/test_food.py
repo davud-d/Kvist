@@ -617,6 +617,7 @@ class Asked:
         self.link, self.options = link, options
         if self.answers:
             return self.answers.pop(0)
+        self.closed.clear()
         self.closed.wait(5)
         return None
 
@@ -628,6 +629,7 @@ def signing_in(monkeypatch, ui, cookies, accepted=True, **options):
     tab = SimpleNamespace(cookies=lambda _host: cookies.pop(0) if len(cookies) > 1 else cookies[0], close=lambda: closed.append(1))
     closed = []
     monkeypatch.setattr(signin, "open_tab", lambda url: tab)
+    monkeypatch.setattr(signin, "open_bridge", lambda: None)
     eda = SimpleNamespace(sign_in_url=lambda: "https://passport.yandex.kg/auth", country=eda_module.COUNTRIES["kg"],
                           take_sign_in=lambda _cookies: accepted)
     try:
@@ -652,7 +654,7 @@ def test_the_link_is_copied_and_the_dialog_stays(monkeypatch):
 
 
 def test_a_closed_dialog_cancels_the_sign_in(monkeypatch):
-    with pytest.raises(EdaError, match="cancelled"):
+    with pytest.raises(EdaError, match="stopped before"):
         signing_in(monkeypatch, Asked(None), [[]])
 
 
@@ -663,12 +665,22 @@ def test_an_interface_without_the_dialog_shows_the_link(monkeypatch):
     assert "https://passport.yandex.kg/auth" in said[0]
 
 
-def test_an_old_bridge_says_what_to_do(monkeypatch):
+def test_an_old_bridge_is_waited_for_until_the_browser_is_restarted(monkeypatch):
     def refuse(_host):
         raise signin.DriverError("cookies: no method cookies")
 
-    with pytest.raises(EdaError, match="--browser-bridge install"):
-        signin._cookies(SimpleNamespace(cookies=refuse), "eda.yandex.kg")
+    old = SimpleNamespace(product="Waterfox 140.6.0", cookies=refuse, close=lambda: None)
+    new = SimpleNamespace(product="Waterfox 140.6.0", cookies=lambda _host: [], close=lambda: None)
+    running = [old, old, None, None]  # restarting: for a while there is no browser at all
+    ui = Asked()
+    opened = []
+    tab = SimpleNamespace(cookies=lambda _host: COOKIES, close=lambda: None)
+    monkeypatch.setattr(signin, "open_bridge", lambda: running.pop(0) if running else new)
+    monkeypatch.setattr(signin, "open_tab", lambda url: opened.append(url) or tab)
+    eda = SimpleNamespace(sign_in_url=lambda: "https://passport.yandex.kg/auth", country=eda_module.COUNTRIES["kg"],
+                          take_sign_in=lambda _cookies: True)
+    assert signin.sign_in(eda, ui, "ru", lambda: False, lambda _seconds: time.sleep(0.01)) is True
+    assert "Закройте Waterfox" in ui.titles[0] and len(opened) == 1 and not running
 
 
 @pytest.mark.parametrize(("platform", "variables", "installed", "chromium"), [
@@ -801,3 +813,23 @@ def test_every_frontend_learns_of_the_command_and_the_cloud_does_not(monkeypatch
     assert offered()["food"] == "goal"
     monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
     assert "food" not in offered()
+
+
+def test_the_command_signs_in_before_the_model_is_asked(agent, monkeypatch):
+    order, asked = [], []
+    monkeypatch.setattr(agent, "confirm_action", lambda title, *_: order.append(title) or True)
+    monkeypatch.setattr(order_module, "Eda", FakeEda)
+    monkeypatch.setattr(order_module, "_local_country", lambda: "kg")
+    monkeypatch.setattr(signin, "sign_in", lambda _eda, _ui, language, *_rest: order.append(f"sign-in {language}"))
+    monkeypatch.setattr(agent, "_run_turn", lambda goal, *_args, **_options: asked.append(goal) or "done")
+
+    assert agent.run("/food") == "done"
+    assert order == ["Разрешить Kvist заказывать еду?", "sign-in ru"] and "skills attach food" in asked[0]
+
+    def cancelled(*_args):
+        raise signin.NotSignedIn("for the model", "Вход отменён.", "Cancelled.")
+
+    agent.food._guest = False
+    monkeypatch.setattr(signin, "sign_in", cancelled)
+    assert agent.run("/food плов") == "Вход отменён."
+    assert len(asked) == 1, "the model is not asked about an order that did not begin"

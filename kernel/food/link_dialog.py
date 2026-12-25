@@ -20,13 +20,15 @@ _UNIX_CLIPBOARDS = (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", 
 
 
 class LinkDialog:
+    """``url`` may be empty: then something else is waited for, and there is nothing to copy."""
+
     def __init__(self, ui: Any, language: str, title: str, url: str, options: list[tuple[str, str]]) -> None:
         self.answer: str | None = None  # the option taken; "" when the person closed the dialog
         self._ui, self._url, self._title, self._ru = ui, url, title, language != "en"
         self._options = [{"value": value, "label": label} for value, label in options]
         self._closed = False
         if getattr(ui, "ask_with_link", None) is None:
-            ui.print_narration(f"{title}\n{url}")
+            ui.print_narration(f"{title}\n{url}".strip())
             return
         threading.Thread(target=self._ask, name="kvist-link", daemon=True).start()
 
@@ -39,8 +41,9 @@ class LinkDialog:
     def _ask(self) -> None:
         copy = {"value": COPY, "label": "Скопировать ссылку (C)" if self._ru else "Copy the link (C)", "key": "c"}
         hint = ("Не открылось? Нажмите C, чтобы скопировать ссылку" if self._ru else "Did not open? Press C to copy the link")
+        options = [copy, *self._options] if self._url else self._options
         while not self._closed:
-            answer = self._ui.ask_with_link(f"{self._title} {hint}", self._url, [copy, *self._options])
+            answer = self._ui.ask_with_link(f"{self._title} {hint}" if self._url else self._title, self._url, options)
             if self._closed:
                 return
             if answer != COPY:

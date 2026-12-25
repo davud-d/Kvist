@@ -699,6 +699,18 @@ class SkillManager:
             raise SkillUseError(str(error)) from None
         return self._attach_mcp(self._blender.name)
 
+    def begin_food(self, words: str) -> str:
+        """``/food``: the permission and the sign-in before the model is asked; what to tell the person when it ends there."""
+        from kernel.food.order import usual_language
+
+        language = usual_language(words, self._language())
+        self._agent._state.response_language = "en" if language == "en" else "ru"
+        try:
+            self._connect_food()
+        except SkillUseError as error:
+            return str(error)
+        return self._agent.food.begin(language, self._agent.control.interrupted)
+
     def _connect_food(self) -> dict[str, Any]:
         from kernel.food.order import READONLY, SERVER, FoodClient, FoodOrder
 
