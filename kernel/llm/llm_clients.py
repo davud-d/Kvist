@@ -958,10 +958,7 @@ def provider_supports_streaming(provider: str) -> bool:
         # a plain OpenAI SSE response, and the x-opencode-session header rides
         # on the request either way. Zen is left on the safe default until its
         # own stream is checked.
-        # Ollama is an OpenAI-compatible SSE endpoint by default, so it's
-        # included here with streaming on: whether the server actually sends
-        # streaming depends on its model configuration, and that is the
-        # provider's `streaming` flag in the saved config.
+        # Ollama sends a plain OpenAI SSE stream, checked live.
         OLLAMA_PROVIDER,
         OPENCODE_GO_PROVIDER,
         # Codex Relay: enabled on the owner's say-so (speed and reliability
