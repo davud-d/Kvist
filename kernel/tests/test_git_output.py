@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import random
 import re
+import shutil
 import subprocess
 import tarfile
 import time
@@ -193,7 +194,8 @@ def test_a_search_started_by_another_command_is_refused(repository, command):
 
 
 @pytest.mark.parametrize("command", [
-    ["timeout", "5", "git", "grep", "-a", "PLACEHOLDER", "HEAD"],
+    pytest.param(["timeout", "5", "git", "grep", "-a", "PLACEHOLDER", "HEAD"],
+                 marks=pytest.mark.skipif(shutil.which("timeout", path=os.defpath) is None, reason="macOS has no timeout")),
     ["env", "-i", "PATH=/usr/bin:/bin", "git", "grep", "-a", "PLACEHOLDER", "HEAD"],
     ["nice", "git", "grep", "-a", "PLACEHOLDER", "HEAD", "|", "cat"],
 ])

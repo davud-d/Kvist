@@ -144,6 +144,9 @@ raise SystemExit(zygote.serve({path!r}, idle_seconds=60, preload=False, entry=en
 """
 
 
+linux_zygote = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the gateway asks a zygote on Linux only (start.rs)")
+
+
 @pytest.fixture
 def zygote_socket(tmp_path):
     """A short socket path: the limit is about a hundred bytes, and pytest's folders are long."""
@@ -167,6 +170,7 @@ def _start_zygote(home, socket_path) -> subprocess.Popen:
     return process
 
 
+@linux_zygote
 def test_a_core_forked_by_the_zygote_serves_the_frontend_and_its_exit_code_arrives(home, zygote_socket):
     server = _start_zygote(home, zygote_socket)
     try:
@@ -182,6 +186,7 @@ def test_a_core_forked_by_the_zygote_serves_the_frontend_and_its_exit_code_arriv
     assert events[3][1]["text"] == "ping"
 
 
+@linux_zygote
 def test_without_a_socket_the_core_starts_as_before_and_a_zygote_is_started_for_the_next(home, zygote_socket):
     events = _run(home, environment={"KVIST_ZYGOTE": "1", "KVIST_ZYGOTE_SOCKET": str(zygote_socket)})
     assert [event["type"] for _, event in events] == ["hello", "manifest", "echo"]

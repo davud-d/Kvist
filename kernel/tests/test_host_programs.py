@@ -117,6 +117,9 @@ def _remind(monkeypatch):
     approvals.start_approval_reminder()
 
 
+other_program_on_macos = pytest.mark.skipif(sys.platform == "darwin", reason="macOS does this with osascript")
+
+
 def _clipboard(monkeypatch):
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     image_input.clipboard_image()
@@ -133,8 +136,8 @@ def _clipboard(monkeypatch):
     ("ffmpeg", lambda ws, mp: media._transcode_audio_to_wav(ws / "a.ogg")),
     ("ffprobe", lambda ws, mp: media._probe_video_metadata(ws / "a.mp4")),
     ("ffmpeg", lambda ws, mp: media._extract_video_audio(ws / "a.mp4", 0.0, 1.0)),
-    ("notify-send", lambda ws, mp: _remind(mp)),
-    ("xclip", lambda ws, mp: _clipboard(mp)),
+    pytest.param("notify-send", lambda ws, mp: _remind(mp), marks=other_program_on_macos),
+    pytest.param("xclip", lambda ws, mp: _clipboard(mp), marks=other_program_on_macos),
     ("npm", lambda ws, mp: service_connect._run([host_programs.host_program("npm"), "install"])),
 ])
 def test_host_programs_are_started_from_outside_the_workspace(planted, monkeypatch, name, call):
