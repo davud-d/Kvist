@@ -13,7 +13,7 @@ back, and repeats until done. Several frontends drive the same Python core.
 
 - `kernel/` — the core, Python package (`python -m kernel`). Subpackages: `agent/` (loop, router, native tools),
   `protocol/` (action protocol, parser, frontend events), `sandbox/` (executor, terminal, policies, approvals),
-  `session/`, `context/`, `llm/`, `plan/`, `memory/`, `plugins/` (skills), `browser_mcp/` (MCP server for the person's own browser), `food/` (food orders: `docs/food.md`; the order page is `page_files/`, plain JS without a build), `ssh/` (remote core), `config/`,
+  `session/`, `context/`, `llm/`, `plan/`, `memory/`, `plugins/` (skills), `browser_mcp/` (MCP server for the person's own browser), `food/` (food orders: `docs/food.md`; the order page is `page_files/`, plain JS without a build), `market/` (Ozon and Wildberries in the person's browser: `docs/marketplace.md`; `pages/*.js` read the shops' pages), `ssh/` (remote core), `config/`,
   `prompts/` (data), `tests/`.
 - `kernel/session-rs/` — Rust crate `kvist-session`: `--session-op`, `--config-op` and `--config-info` without starting Python, and `--open-space` (a plain `kvist` opens Space
   with no Python first: `src/launch.rs`, Unix only; the installed wrapper runs it, exit code 3 = Python goes on)

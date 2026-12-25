@@ -27,7 +27,7 @@ local_hiddenimports = sorted(
         name
         for group in (
             'agent', 'plan', 'protocol', 'sandbox', 'session', 'context',
-            'vision', 'llm', 'tray', 'config', 'ide', 'plugins', 'ssh', 'browser_mcp', 'food',
+            'vision', 'llm', 'tray', 'config', 'ide', 'plugins', 'ssh', 'browser_mcp', 'food', 'market',
         )
         for name in _module_names(os.path.join(SPECPATH, 'kernel', group), f'kernel.{group}.')
     ]
@@ -172,6 +172,7 @@ a = Analysis(
         ('kernel/blender_mcp/bridge.py', 'kernel/blender_mcp'),
         ('kernel/browser_mcp/page', 'kernel/browser_mcp/page'),
         ('kernel/food/page_files', 'kernel/food/page_files'),
+        ('kernel/market/pages', 'kernel/market/pages'),
         ('kernel/browser_mcp/firefox', 'kernel/browser_mcp/firefox'),
         ('frontends/tui/classic/assets', 'assets'),
         ('frontends/web-local/kvist_web/client', 'kvist_web/client'),

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 1,
+  "id": "marketplace",
+  "version": "0.1.0",
+  "plugin_api": 1,
+  "kind": "instructions",
+  "name": {"en": "Ozon and Wildberries", "ru": "Ozon и Wildberries"},
+  "summary": {
+    "en": "Attach marketplace whenever the person wants to buy, find or compare a thing: clothes, electronics, home goods, a present, or names Ozon or Wildberries (WB). Searches both shops in their browser, fills the cart within the budget and shows it. The person pays. For meals and groceries: food.",
+    "ru": "Подключи marketplace, когда человек хочет купить, найти или сравнить вещь: одежду, технику, товары для дома, подарок, или называет Ozon или Wildberries (WB). Ищет в обоих магазинах в его браузере, собирает корзину в пределах бюджета и показывает. Платит человек. Для еды и продуктов: food."
+  },
+  "instructions": "SKILL.md",
+  "platforms": ["linux", "darwin", "win32", "freebsd", "openbsd", "netbsd"],
+  "source": {"origin": "bundled", "author": "Kvist", "revision": "0.1.0"},
+  "capabilities": {"required": []}
+}

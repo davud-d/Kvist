@@ -65,14 +65,15 @@ class Tab:
         self.driver.close()
 
 
-def open_in_person_browser(url: str) -> Tab | None:
-    """A new front tab in the browser that has the bridge; None when no running browser has it."""
+def open_in_person_browser(url: str, front: bool = True) -> Tab | None:
+    """A new tab in the browser that has the bridge; None when no running browser has it."""
     deadline = time.monotonic() + START_SECONDS
     while (driver := open_bridge()) is not None:
         try:
             tab = driver.new_tab()
             driver.navigate(tab, url)
-            driver.activate(tab)
+            if front:
+                driver.activate(tab)
         except DriverError:
             driver.close()
             if time.monotonic() > deadline:
@@ -83,8 +84,8 @@ def open_in_person_browser(url: str) -> Tab | None:
     return None
 
 
-def open_tab(url: str) -> Tab:
-    tab = open_in_person_browser(url)
+def open_tab(url: str, front: bool = True) -> Tab:
+    tab = open_in_person_browser(url, front)
     if tab is not None:
         return tab
     driver, identity = open_window(url)

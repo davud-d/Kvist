@@ -77,6 +77,9 @@ packages = [
     "kernel.food",
     "kernel.food.page_files",
     "kernel.skills_bundled.food",
+    "kernel.market",
+    "kernel.market.pages",
+    "kernel.skills_bundled.marketplace",
     "kernel.browser_mcp.firefox",
     "kernel.browser_mcp.page",
     "kernel.plugins.runner",
@@ -136,6 +139,8 @@ kvist_web = "frontends/web-local/kvist_web"
 "kernel.browser_mcp.firefox" = ["*.js", "*.cfg"]
 "kernel.food.page_files" = ["*.html", "*.css", "*.js", "*.woff2", "*.txt"]
 "kernel.skills_bundled.food" = ["manifest.json", "SKILL.md"]
+"kernel.market.pages" = ["*.js"]
+"kernel.skills_bundled.marketplace" = ["manifest.json", "SKILL.md"]
 "kernel.skills_bundled.blender" = ["manifest.json", "SKILL.md"]
 "kernel.skills_bundled.browser" = ["manifest.json", "SKILL.md"]
 "kernel.skills_bundled.app_screen" = ["manifest.json", "SKILL.md"]

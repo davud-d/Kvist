@@ -424,6 +424,8 @@ class LocalAgent:
         self.images = ImageJobs()
         # kernel.food.order.FoodOrder, made when the food skill is first attached.
         self.food = None
+        # kernel.market.purchase.Purchase, made when the marketplace skill is first attached.
+        self.market = None
         # Loading tiktoken's rank table costs tens of MiB and is unnecessary
         # for session recovery. A run starts loading it in the background;
         # count_tokens estimates until it lands.
@@ -1001,6 +1003,8 @@ class LocalAgent:
         _stop_left_running(self, "task_finished")
         if self.food is not None:
             self.food.drop()
+        if self.market is not None:
+            self.market.drop()
         if self.scheduler is not None:
             self.scheduler.clear_waits()
 
@@ -1047,6 +1051,8 @@ class LocalAgent:
         self.images.stop_all()
         if self.food is not None:
             self.food.close()
+        if self.market is not None:
+            self.market.drop()
         self.executor.jobs.stop_all()
         self.executor.scratchpad.clear()
         report = self.resources.shutdown(reason)
