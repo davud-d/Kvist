@@ -57,4 +57,6 @@ FreeBSD, OpenBSD and NetBSD; name one in an unusual place with `KVIST_FOOD_BROWS
   changes. Then Kvist says so, and you can order in the Yandex Go app.
 - Restaurants and shops, but not Yandex's own grocery (Alma Go, Lavka): it works in another way.
 - In Kvist Cloud, ordering is not available: your Yandex sign-in would have to lie on a server.
+- Kvist does not order alcohol, tobacco, vapes or other adult goods for someone she knows to be under 18 (in Uzbekistan under 21
+  for alcohol, tobacco and nicotine). She knows it only from what the person told her; she does not check documents.
 - Kvist cannot tell what a menu leaves out. With an allergy, ask the restaurant.
