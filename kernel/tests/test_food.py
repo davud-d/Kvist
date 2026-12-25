@@ -767,7 +767,7 @@ def agent(tmp_path, monkeypatch, agent_factory):
 
 def test_the_skill_brings_the_tools_and_asks_once(agent, monkeypatch):
     questions = []
-    monkeypatch.setattr(agent, "confirm_action", lambda title, *_: questions.append(title) or True)
+    monkeypatch.setattr(agent._ui._ui, "confirm", lambda title, *_: questions.append(title) or True, raising=False)
 
     attached = agent.skills.attach("food")
     names = {tool["name"] for tool in attached["tools"]}
@@ -784,7 +784,7 @@ def test_the_skill_brings_the_tools_and_asks_once(agent, monkeypatch):
 def test_a_refusal_and_the_cloud_open_nothing(agent, monkeypatch):
     from kernel.plugins.skills import SkillUseError
 
-    monkeypatch.setattr(agent, "confirm_action", lambda *_: False)
+    monkeypatch.setattr(agent._ui._ui, "confirm", lambda *_: False, raising=False)
     with pytest.raises(SkillUseError):
         agent.skills.attach("food")
     monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
@@ -817,7 +817,7 @@ def test_every_frontend_learns_of_the_command_and_the_cloud_does_not(monkeypatch
 
 def test_the_command_signs_in_before_the_model_is_asked(agent, monkeypatch):
     order, asked = [], []
-    monkeypatch.setattr(agent, "confirm_action", lambda title, *_: order.append(title) or True)
+    monkeypatch.setattr(agent._ui._ui, "confirm", lambda title, *_: order.append(title) or True, raising=False)
     monkeypatch.setattr(order_module, "Eda", FakeEda)
     monkeypatch.setattr(order_module, "_local_country", lambda: "kg")
     monkeypatch.setattr(signin, "sign_in", lambda _eda, _ui, language, *_rest: order.append(f"sign-in {language}"))
@@ -833,3 +833,17 @@ def test_the_command_signs_in_before_the_model_is_asked(agent, monkeypatch):
     monkeypatch.setattr(signin, "sign_in", cancelled)
     assert agent.run("/food плов") == "Вход отменён."
     assert len(asked) == 1, "the model is not asked about an order that did not begin"
+
+
+def test_auto_mode_leaves_the_permission_to_the_person(agent, monkeypatch):
+    asked = []
+    monkeypatch.setattr(type(agent), "auto_approval", property(lambda _agent: True))
+    monkeypatch.setattr(type(agent.executor.approvals), "grant_command", lambda *_: None, raising=False)
+    monkeypatch.setattr(agent, "confirm_action", lambda *_: pytest.fail("the classifier was asked"))
+    monkeypatch.setattr(agent, "_run_turn", lambda *_args, **_options: pytest.fail("the model was asked"))
+    monkeypatch.setattr(order_module, "_local_country", lambda: "kg")
+    monkeypatch.setattr(agent._ui._ui, "confirm", lambda title, *_: asked.append(title) and False, raising=False)
+
+    said = agent.run("/food")
+    assert asked == ["Разрешить Kvist заказывать еду?"]
+    assert said == "Хорошо, ничего не сохраняю. Если передумаете, введите /food снова."

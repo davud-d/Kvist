@@ -124,6 +124,10 @@ def _blender_question(opened: str | None, ru: bool) -> tuple[str, str]:
     return "Connect to the open Blender?", f"File: {caps.one_line(opened) or 'not saved'}. Scene edits are reviewed separately."
 
 
+class FoodNotAllowed(SkillUseError):
+    """The person said no to ordering food."""
+
+
 def _food_question(ru: bool) -> tuple[str, str]:
     if ru:
         return ("Разрешить Kvist заказывать еду?",
@@ -707,6 +711,9 @@ class SkillManager:
         self._agent._state.response_language = "en" if language == "en" else "ru"
         try:
             self._connect_food()
+        except FoodNotAllowed:
+            return ("Okay, nothing was saved. If you change your mind, type /food again." if language == "en" else
+                    "Хорошо, ничего не сохраняю. Если передумаете, введите /food снова.")
         except SkillUseError as error:
             return str(error)
         return self._agent.food.begin(language, self._agent.control.interrupted)
@@ -729,11 +736,12 @@ class SkillManager:
             title, body = _food_question(self._language() == "ru")
             agent.control.awaiting_input(True)
             try:
-                approved = agent.confirm_action(title, body, "food")
+                # The person alone, in auto mode too: a kept sign-in to their whole account is no routine permission.
+                approved = bool(agent._ui.confirm(title, body))
             finally:
                 agent.control.awaiting_input(False)
             if not approved or agent.control.interrupted():
-                raise SkillUseError(refusal_note(agent.executor.approvals) or "The person did not allow ordering food.")
+                raise FoodNotAllowed("The person did not allow ordering food. Do not ask again unless they bring it up.")
             self.grants.put("food", "sign-in", config_dir(), {"sign-in": {}})
         if agent.food is None:
             agent.food = FoodOrder(self._language, lambda: agent.wake_listener is not None, agent._background_finished,
