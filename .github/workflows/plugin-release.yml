@@ -35,7 +35,8 @@ jobs:
     name: Build macOS binary (${{ matrix.arch }})
     needs: [cleanup-artifacts]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    # The Intel runner is slow: the five Rust builds alone took it past 20 minutes.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -371,8 +372,8 @@ jobs:
           fi
           [ -f "$target" ] && chmod +x "$target" || true
 
+      # Without a condition on the whole matrix: one failed architecture must not hold back the other's fresh binary.
       - name: Download the fresh macOS binaries
-        if: needs.build-macos-binary.result == 'success'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           pattern: macos-binary-*
