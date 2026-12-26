@@ -55,6 +55,7 @@ from kernel.llm.llm_clients import (
     ANYMODEL_PROVIDER,
     DEEPSEEK_PROVIDER,
     CHATGPT_PROVIDER,
+    CLAUDE_AGENT_PROVIDER,
     OPENROUTER_PROVIDER,
     RELAY_PROVIDER,
     MANUAL_MODEL_PROVIDERS,
@@ -146,7 +147,7 @@ class _TokenMemo:
 # aggregator providers (OpenRouter, FreeFlow, OmniRoute, custom endpoints) are
 # paced by the table below only after one of them has answered "too many requests".
 _FAST_DIRECT_PROVIDERS: frozenset[str] = frozenset(
-    {OPENAI_PROVIDER, CHATGPT_PROVIDER, ANTHROPIC_PROVIDER, DEEPSEEK_PROVIDER,
+    {OPENAI_PROVIDER, CHATGPT_PROVIDER, CLAUDE_AGENT_PROVIDER, ANTHROPIC_PROVIDER, DEEPSEEK_PROVIDER,
      ANYMODEL_PROVIDER, RELAY_PROVIDER}
 )
 
@@ -2608,6 +2609,7 @@ def _should_retry_model_error(error: Exception) -> bool:
         # (ChatGPTAuthError: with max_retries=10 the person waited minutes for it).
         "sign in again",
         "continue with chatgpt first",
+        "continue with claude first",
         # A spent subscription allowance returns only when its window resets.
         "plan usage",
         # An empty account stays empty between retries.

@@ -149,7 +149,7 @@ const configOp = (op, payload) => runConfigOk(
   {
     cwd: workspace,
     stdin: JSON.stringify(payload ?? {}),
-    timeout: op === "chatgpt-login" ? 190000 : 30000,
+    timeout: (["chatgpt-login", "claude-agent-login"].includes(op) || (op === "set-provider" && payload?.provider === "claude-agent")) ? 190000 : 30000,
     failure: "Kvist could not update its configuration.",
   },
 )
@@ -493,6 +493,10 @@ function registerConfigIpc() {
     return configOp("set-provider", payload)
   })
   ipcMain.handle("kvist:list-models", (_event, payload) => configOp("list-models", payload))
+  ipcMain.handle("kvist:claude-agent-auth", async (_event, connect) => {
+    await requireIdle()
+    return configOp(connect ? "claude-agent-login" : "claude-agent-logout", {})
+  })
   ipcMain.handle("kvist:chatgpt-login", async () => {
     await requireIdle()
     return configOp("chatgpt-login", {})

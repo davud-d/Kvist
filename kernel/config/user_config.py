@@ -790,6 +790,12 @@ def ensure_provider_credentials(
     feedback as `/change-api` already has, instead of silently dropping to
     this primitive fallback.
     """
+    if normalize_provider(provider) == "claude-agent":
+        from kernel.providers.claude_agent import login
+        login(config_path)
+        if save_selection:
+            set_provider_secret(LLM_PROVIDER_KEY, "claude-agent", config_path)
+        return {}
     if _lender is not None and not _held_has_what_it_needs(provider, required_keys):
         _lender(normalize_provider(provider))
     if normalize_provider(provider) == "chatgpt":
@@ -935,6 +941,7 @@ def prompt_provider_choice() -> str:
     manual_options = [(slug, config["label"], {slug}) for slug, config in MANUAL_OPENAI_PROVIDERS.items()]
     options = fixed_options + manual_options + [("chatgpt", "ChatGPT Plus/Pro", {"chatgpt"})]
 
+    options.append(("claude-agent", "Claude Agent", {"claude-agent", "claude agent"}))
     print("Select LLM provider:")
     for index, (_slug, label, _aliases) in enumerate(options, start=1):
         print(f"{index}. {label}")

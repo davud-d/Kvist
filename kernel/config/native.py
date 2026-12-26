@@ -25,6 +25,7 @@ from kernel.session.native import find_session_binary
 # The operations the program serves; main.py's parser names them too.
 NATIVE_CONFIG_OPS = frozenset(
     {
+        "claude-agent-login", "claude-agent-logout",
         "get-config", "set-provider", "list-models", "add-custom-provider", "delete-custom-provider",
         "get-api-settings", "update-api-settings", "set-effort", "set-role", "set-models", "full-reset",
     }

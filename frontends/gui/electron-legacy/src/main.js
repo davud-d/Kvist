@@ -142,7 +142,7 @@ function runConfigOp(op, payload) {
       stdio: ["pipe", "pipe", "pipe"],
     })
     let stdout = ""
-    const timer = setTimeout(() => child.kill("SIGKILL"), op === "chatgpt-login" ? 190000 : 30000)
+    const timer = setTimeout(() => child.kill("SIGKILL"), ["chatgpt-login", "claude-agent-login"].includes(op) ? 190000 : 30000)
     child.stdout.setEncoding("utf8")
     child.stdout.on("data", (chunk) => { stdout += chunk })
     child.on("error", () => {
@@ -425,6 +425,10 @@ function registerIpc() {
     return runConfigOp("delete-custom-provider", payload)
   })
 
+  ipcMain.handle("kvist:claude-agent-auth", async (_event, connect) => {
+    await requireIdle()
+    return runConfigOp(connect ? "claude-agent-login" : "claude-agent-logout", {})
+  })
   ipcMain.handle("kvist:chatgpt-login", async () => {
     await requireIdle()
     return runConfigOp("chatgpt-login", {})

@@ -110,6 +110,7 @@ SEEDED_CONFIG: dict[str, Any] = {
         "broken": {"base_url": ""},
         "odd": "not a provider",
     },
+    "claude_agent_connected": "yes",
     "chatgpt_oauth": {"active": "acct", "accounts": {"acct": {"access_token": "t", "lent": True, "scopes": [PLAN_SCOPE]}}},
     "api_settings": {"request_interval": 0, "max_retries": 7.6, "request_timeout": 9999, "dynamic_models": False, "response_cache": "yes"},
     "unrelated": {"kept": ["as", "is"]},
@@ -399,7 +400,7 @@ def test_python_hands_a_config_request_to_the_program(tmp_path, binary):
     assert config_file(tmp_path) == {"reasoning_effort": "low"}
 
 
-@pytest.mark.parametrize("op", ["chatgpt-login", "chatgpt-accounts", "list-imports", "no-such-op"])
+@pytest.mark.parametrize("op", ["claude-agent-login", "claude-agent-logout", "chatgpt-login", "chatgpt-accounts", "list-imports", "no-such-op"])
 def test_the_program_hands_back_every_operation_it_does_not_serve(tmp_path, binary, op):
     completed = subprocess.run([binary, "--config-op", op], input=b"{}", capture_output=True, env=clean_environment(tmp_path), timeout=60)
     assert (completed.returncode, completed.stdout) == (config_native.SERVED_BY_PYTHON, b"")

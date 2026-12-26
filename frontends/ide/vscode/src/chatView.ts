@@ -18,7 +18,7 @@ const HISTORY_LIMIT = 1000;
 // The provider ids offered on first run, in order: config_info.py's curated "built-in six".
 // The other ~35 manual-tier vendors and custom endpoints stay
 // reachable later through Settings once the panel is actually running.
-const FIRST_RUN_PROVIDERS = ['openai', 'anthropic', 'deepseek', 'openrouter', 'omniroute', 'freeflow', 'chatgpt'];
+const FIRST_RUN_PROVIDERS = ['openai', 'anthropic', 'deepseek', 'openrouter', 'omniroute', 'freeflow', 'chatgpt', 'claude-agent'];
 // Enough for a Python traceback, the usual last words of a crashed core.
 const STDERR_TAIL = 4000;
 
@@ -263,8 +263,8 @@ export class KvistChatView implements vscode.WebviewViewProvider {
         if (!command || !workspace) {
             return { ok: false, error: 'Kvist is not ready.' } as T;
         }
-        const chatgpt = op === 'set-provider' && (payload as { provider?: string })?.provider === 'chatgpt';
-        return runConfig<T>(command, workspace, ['--config-op', op], JSON.stringify(payload), chatgpt ? 190_000 : 30_000);
+        const oauth = op === 'set-provider' && ['chatgpt', 'claude-agent'].includes((payload as { provider?: string })?.provider ?? '');
+        return runConfig<T>(command, workspace, ['--config-op', op], JSON.stringify(payload), oauth ? 190_000 : 30_000);
     }
 
     private async startCore(): Promise<void> {

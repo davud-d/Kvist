@@ -19,6 +19,7 @@ a style for work that is handed over whole, often to run unattended.
 - OpenAI, Anthropic, DeepSeek,
   OpenRouter, OmniRoute (a local OpenAI-compatible gateway on
   `http://localhost:20128/v1`) and FreeFlow LLM (beta);
+- Claude Agent through a local Claude Code installation, without an API key
 - ChatGPT Plus/Pro through browser sign-in, with no API key;
 - Kimi Code (id `kimi`) through an API key from Kimi Code Console, with usage
   counted against the membership quota rather than pay-as-you-go Moonshot billing;
@@ -79,6 +80,22 @@ so does Glass.
 
 **ChatGPT Plus/Pro** cannot draw pictures: OpenAI refuses the images endpoint
 to a "Sign in with ChatGPT" token (`401 rejected_by_hardened_oauth_boundary`).
+
+### Claude Agent
+
+Install Claude Code and make sure `claude` is on your `PATH`. Choose
+**Claude Agent** (`claude-agent`) in `/provider`. Kvist checks your Claude Code
+sign-in and runs `claude auth login --claudeai` to open the local browser when
+needed. Use `/change-api` to sign in again.
+
+Claude Code stores the tokens. Kvist remembers the connection locally and
+does not forward it over SSH. Disconnecting in Kvist leaves Claude Code
+signed in. Choose **Anthropic** to use an API key.
+
+`/models` lists the models from Claude Code. The defaults are `haiku` and
+`sonnet`. Responses stream as they arrive and Kvist executes the tools.
+`/effort` supports `low`, `medium`, `high`, `xhigh` and `max`. Kvist maps
+`false` to `low` and `persistent` to `max`.
 
 ### ChatGPT Plus/Pro
 

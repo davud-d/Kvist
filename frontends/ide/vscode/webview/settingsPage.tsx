@@ -79,7 +79,7 @@ export function SettingsPage({ russian, config, provider, model, role, effort, e
           <section id="prefs-connection">
             <h2>{t("Connection", "Подключение")}</h2>
             <div class="group">
-              <Row title={t("Provider", "Провайдер")} hint={current && !current.has_credentials ? (current.auth_type === "oauth" ? t("Continue with ChatGPT", "Войдите через ChatGPT") : t("API key is missing", "Не задан ключ API")) : undefined}>
+              <Row title={t("Provider", "Провайдер")} hint={current && !current.has_credentials ? (current.auth_type === "oauth" ? (current.id === "claude-agent" ? t("Continue with Claude", "Войдите через Claude") : t("Continue with ChatGPT", "Войдите через ChatGPT")) : t("API key is missing", "Не задан ключ API")) : undefined}>
                 <span class="row-value">{current?.label ?? (provider || t("Not set", "Не выбран"))}</span>
                 <button class="btn" disabled={busy} onClick={() => run("provider")}>{t("Change", "Сменить")}</button>
               </Row>

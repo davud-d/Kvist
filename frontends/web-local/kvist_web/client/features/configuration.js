@@ -112,7 +112,7 @@ export async function showModel() {
             const p = selectedProvider();
             status.textContent = '';
             root.querySelector('#provider-credentials').innerHTML = p.credential_fields.map(f => `<label class="credential-field">${esc(f.label)}<input type="password" data-credential="${esc(f.id)}" autocomplete="new-password" placeholder="${f.present ? 'Saved · leave blank to keep' : 'Paste API key'}"></label>`).join('');
-            if (p.auth_type === 'oauth') chatgptControls(root.querySelector('#provider-credentials'), serverId, ready => { if (ready !== false) loadModels(); });
+            if (p.auth_type === 'oauth') oauthControls(root.querySelector('#provider-credentials'), serverId, p, ready => { if (ready !== false) loadModels(); });
             root.querySelector('#base-url-field').hidden = !p.can_edit_base_url;
             form.elements.base_url.value = p.can_edit_base_url ? p.base_url || '' : '';
             form.elements.base_url.placeholder = p.base_url_placeholder || '';
@@ -151,6 +151,25 @@ export async function showModel() {
     } catch (error) {
         if (root.isConnected) root.querySelector('p').textContent = `Could not load configuration. ${error.message}`;
     }
+}
+
+export function oauthControls(root, serverId, provider, connected) {
+    if (provider.id !== 'claude-agent') return chatgptControls(root, serverId, connected);
+    root.innerHTML = '<p>Uses Claude Code on this computer.</p><button type="button" class="primary-button"></button><p role="status"></p>';
+    const button = root.querySelector('button'), status = root.querySelector('[role=status]');
+    const render = () => { button.textContent = provider.has_credentials ? 'Disconnect Claude' : 'Continue with Claude'; };
+    render();
+    button.onclick = async () => {
+        button.disabled = true;
+        status.textContent = provider.has_credentials ? '' : 'Waiting for Claude Code…';
+        try {
+            const result = await api.claudeAuth(serverId, provider.has_credentials ? 'disconnect' : 'login');
+            provider.has_credentials = result.connected;
+            status.textContent = '';
+            if (button.isConnected) connected(result.connected);
+        } catch (error) { status.textContent = error.message; }
+        finally { render(); button.disabled = false; }
+    };
 }
 
 export function chatgptControls(root, serverId, connected = () => {}) {

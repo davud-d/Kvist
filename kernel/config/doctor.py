@@ -324,6 +324,17 @@ def _check_provider(say: _Say, provider_override: str | None) -> list[Check]:
         else ", ".join(f"{role}: {models[role]}" for role in MODEL_ROLES),
     ))
 
+    if provider == "claude-agent":
+        from kernel.providers.claude_agent import has_credentials, signed_in
+
+        try:
+            connected = has_credentials() and signed_in()
+        except (OSError, RuntimeError) as error:
+            checks.append(Check(group, say("sign-in", "вход"), FAIL, str(error)))
+            return checks
+        detail = "Claude Agent" if connected else say("not signed in: run /provider", "вход не выполнен: выполните /provider")
+        checks.append(Check(group, say("sign-in", "вход"), OK if connected else FAIL, detail))
+        return checks
     if provider == "chatgpt":
         from kernel.providers.chatgpt_auth import has_credentials
 

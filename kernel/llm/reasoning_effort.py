@@ -291,7 +291,7 @@ def reasoning_request_kwargs(
             return {"reasoning_effort": PERSISTENT}
         normalized_level = "max"
 
-    if normalized_provider == "chatgpt":
+    if normalized_provider in ("chatgpt", "claude-agent"):
         return {"reasoning_effort": "low" if normalized_level == "false" else normalized_level}
 
     if normalized_provider == KIMI_PROVIDER:
@@ -528,6 +528,8 @@ def effort_advisory(provider: str, level: str, model: str = "") -> str | None:
             )
         return "'persistent' needs OpenAI (API key or ChatGPT) and gpt-6.3-astra; the highest level is used instead."
 
+    if normalized_provider == "claude-agent" and normalized_level == "false":
+        return "Claude Agent: false uses low reasoning / Claude Agent: false использует low."
     if normalized_provider == "chatgpt":
         return ("ChatGPT: false uses low reasoning / ChatGPT: false использует low."
                 if normalized_level == "false" else None)

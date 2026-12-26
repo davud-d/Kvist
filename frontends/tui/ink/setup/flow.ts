@@ -51,7 +51,7 @@ export interface InstallState {
 }
 
 // Providers a newcomer is offered, in order; the other 40+ are reached through "More providers".
-export const CURATED_PROVIDERS = ["chatgpt", "openai", "anthropic", "deepseek", "openrouter", "freeflow"] as const
+export const CURATED_PROVIDERS = ["chatgpt", "claude-agent", "openai", "anthropic", "deepseek", "openrouter", "freeflow"] as const
 export const MORE_PROVIDERS = "__more__"
 
 // Where a key comes from, for the providers that have a stable console address.

@@ -6,6 +6,7 @@ import type { ProviderInfo } from "../src/messages"
 // vendors, custom endpoints) is reachable later via Settings.
 const BLURBS: Record<string, string> = {
   openai: "GPT-5.6 and friends",
+  "claude-agent": "Sign in through Claude Code",
   chatgpt: "Use your ChatGPT Plus or Pro plan",
   anthropic: "Claude, direct from Anthropic",
   deepseek: "DeepSeek V4, strong and inexpensive",
@@ -46,14 +47,14 @@ export function FirstRun({ logoUrl, providers, busy, error, submit, modelList, o
   function onSubmit(event: Event): void {
     event.preventDefault()
     if (!providerId || (!oauth && !apiKey.trim()) || (needsModel && !model.trim()) || busy) return
-    submit(providerId, apiKey.trim(), model.trim())
+    submit(providerId, oauth ? "" : apiKey.trim(), model.trim())
   }
 
   return (
     <div class="first-run">
       <img class="logo first-run-logo" src={logoUrl} alt="Kvist" />
       <div class="welcome-title">Set up Kvist</div>
-      <div class="row-hint first-run-lede">Pick a provider and paste its API key. Add more, or switch, anytime from Settings.</div>
+      <div class="row-hint first-run-lede">Pick a provider to connect. Add more, or switch, anytime from Settings.</div>
 
       <div class="first-run-providers" role="radiogroup">
         {providers.map((item) => (
@@ -74,7 +75,7 @@ export function FirstRun({ logoUrl, providers, busy, error, submit, modelList, o
 
       <form class="first-run-form" onSubmit={onSubmit}>
         {oauth ? (
-          <div class="row-hint">Sign in in your browser to use your ChatGPT plan in Kvist. Manage limits at chatgpt.com/settings/usage.</div>
+          <div class="row-hint">{providerId === "claude-agent" ? "Install Claude Code, then continue to sign in with your Claude account." : "Sign in in your browser to use your ChatGPT plan in Kvist. Manage limits at chatgpt.com/settings/usage."}</div>
         ) : <input
           class="field"
           type="password"
@@ -117,7 +118,7 @@ export function FirstRun({ logoUrl, providers, busy, error, submit, modelList, o
         ) : null}
         {error ? <div class="failure">{error}</div> : null}
         <button class="btn primary first-run-submit" type="submit" disabled={busy || (!oauth && !apiKey.trim()) || (needsModel && !model.trim())}>
-          {busy ? "Connecting…" : oauth ? "Continue with ChatGPT" : "Continue"}
+          {busy ? "Connecting…" : oauth ? (providerId === "claude-agent" ? "Continue with Claude" : "Continue with ChatGPT") : "Continue"}
         </button>
       </form>
     </div>

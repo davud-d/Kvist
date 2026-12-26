@@ -64,6 +64,7 @@ def OpenAI(*args: Any, **kwargs: Any) -> Any:  # noqa: N802 - keeps the SDK clas
 # Provider names.
 OPENAI_PROVIDER = "openai"
 CHATGPT_PROVIDER = "chatgpt"
+CLAUDE_AGENT_PROVIDER = "claude-agent"
 FREEFLOW_PROVIDER = "freeflow"
 OMNIROUTE_PROVIDER = "omniroute"
 OPENROUTER_PROVIDER = "openrouter"
@@ -107,7 +108,7 @@ _CURATED_MANUAL_PROVIDERS: frozenset[str] = frozenset({KIMI_PROVIDER, "moonshot"
 SUPPORTED_LLM_PROVIDERS = (
     OPENAI_PROVIDER, ANTHROPIC_PROVIDER, DEEPSEEK_PROVIDER, RELAY_PROVIDER,
     OPENCODE_GO_PROVIDER, OPENCODE_ZEN_PROVIDER,
-    FREEFLOW_PROVIDER, OMNIROUTE_PROVIDER, OPENROUTER_PROVIDER, CHATGPT_PROVIDER,
+    FREEFLOW_PROVIDER, OMNIROUTE_PROVIDER, OPENROUTER_PROVIDER, CHATGPT_PROVIDER, CLAUDE_AGENT_PROVIDER,
 ) + tuple(
     provider
     for provider in MANUAL_OPENAI_PROVIDERS
@@ -359,7 +360,7 @@ def is_valid_omniroute_model_id(model: str) -> bool:
 def is_model_supported_by_provider(provider: str, model: str) -> bool:
     """Check whether the provider supports the given model."""
     normalized_provider = normalize_provider(provider)
-    if normalized_provider in (OPENAI_PROVIDER, CHATGPT_PROVIDER):
+    if normalized_provider in (OPENAI_PROVIDER, CHATGPT_PROVIDER, CLAUDE_AGENT_PROVIDER):
         return True
     if normalized_provider == ANTHROPIC_PROVIDER:
         return True
@@ -670,6 +671,12 @@ def fetch_available_models(
     gracefully to configured/static models.
     """
     normalized_provider = normalize_provider(provider)
+    if normalized_provider == CLAUDE_AGENT_PROVIDER:
+        from kernel.providers.claude_agent import fetch_models
+        try:
+            return fetch_models(), None
+        except RuntimeError as error:
+            return [], str(error)
     if normalized_provider == CHATGPT_PROVIDER:
         from kernel.providers.chatgpt_auth import account_status
         from kernel.providers.chatgpt_client import fetch_models
@@ -865,7 +872,7 @@ def fallback_models_for_provider(provider: str) -> tuple[str, ...]:
     normalized_provider = normalize_provider(provider)
     if normalized_provider == OPENAI_PROVIDER:
         return _OPENAI_GENERIC_FALLBACKS
-    if normalized_provider == CHATGPT_PROVIDER:
+    if normalized_provider in (CHATGPT_PROVIDER, CLAUDE_AGENT_PROVIDER):
         return ()
     if normalized_provider == ANTHROPIC_PROVIDER:
         return ()
@@ -945,6 +952,7 @@ def provider_supports_streaming(provider: str) -> bool:
         return os.environ.get(OMNIROUTE_STREAM_ENV, "").strip().casefold() in ("1", "true", "yes")
     return normalized in (
         CHATGPT_PROVIDER,
+        CLAUDE_AGENT_PROVIDER,
         OPENAI_PROVIDER,
         OPENROUTER_PROVIDER,
         ANTHROPIC_PROVIDER,
@@ -1090,7 +1098,7 @@ def get_model_options(
 def required_secret_keys_for_provider(provider: str, models: list[str] | tuple[str, ...]) -> tuple[str, ...]:
     """Return which secret keys must be configured for the given provider and models."""
     normalized_provider = normalize_provider(provider)
-    if normalized_provider == CHATGPT_PROVIDER:
+    if normalized_provider in (CHATGPT_PROVIDER, CLAUDE_AGENT_PROVIDER):
         return ()
     if normalized_provider == OPENAI_PROVIDER:
         return (OPENAI_API_KEY_KEY,)
@@ -1143,7 +1151,7 @@ _REQUEST_SESSION_HEADERS = {OPENCODE_GO_PROVIDER: "x-opencode-session"}
 
 def takes_request_headers(provider: str) -> bool:
     """Whether the provider's client accepts ``extra_headers`` on a request."""
-    return normalize_provider(provider) not in (CHATGPT_PROVIDER, FREEFLOW_PROVIDER)
+    return normalize_provider(provider) not in (CHATGPT_PROVIDER, CLAUDE_AGENT_PROVIDER, FREEFLOW_PROVIDER)
 
 
 def side_session_id(session_id: str, kind: str) -> str:
@@ -1263,6 +1271,9 @@ def create_llm_client(provider: str, credentials: dict[str, str], verbose: bool 
     """
     build_openai = _openai_client_on_first_use if defer_sdk else _build_openai_client
     normalized_provider = normalize_provider(provider)
+    if normalized_provider == CLAUDE_AGENT_PROVIDER:
+        from kernel.providers.claude_agent import ClaudeAgentClient
+        return ClaudeAgentClient()
     if normalized_provider == CHATGPT_PROVIDER:
         from kernel.providers.chatgpt_client import ChatGPTClient
         return ChatGPTClient()

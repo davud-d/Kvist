@@ -11,13 +11,15 @@ use crate::error::{OpError, Result};
 use crate::http::{self, Endpoint, Failure, Protocol};
 use crate::json::{self, Object, Value};
 use crate::model_names::model_name;
-use crate::providers::{self, CHATGPT, CUSTOM_PREFIX, OPENAI};
+use crate::providers::{self, CHATGPT, CLAUDE_AGENT, CUSTOM_PREFIX, OPENAI};
 use crate::pytext;
 use crate::redaction;
 use crate::user_config::{self, py_str, resolve_secret};
 
-pub const CONFIG_OPS: [&str; 11] = [
+pub const CONFIG_OPS: [&str; 13] = [
     "get-config",
+    "claude-agent-login",
+    "claude-agent-logout",
     "set-provider",
     "list-models",
     "add-custom-provider",
@@ -63,6 +65,7 @@ pub fn run(op: &str, payload: &str) -> Result<Served> {
     let text = pytext::strip(payload);
     let raw = if text.is_empty() { Value::Null } else { json::parse(text).ok_or_else(|| invalid("The payload is not valid JSON."))? };
     let served = match op {
+        "claude-agent-login" | "claude-agent-logout" => return Ok(Served::Python),
         "set-provider" => return set_provider(&raw),
         "list-models" => return list_models(&raw),
         "add-custom-provider" => add_custom_provider(&raw)?,
@@ -146,7 +149,7 @@ fn set_provider(raw: &Value) -> Result<Served> {
         return Err(invalid("A provider id is required."));
     }
     let normalized = providers::normalize(&provider);
-    if normalized == CHATGPT {
+    if matches!(normalized.as_str(), CHATGPT | CLAUDE_AGENT) {
         return Ok(Served::Python);
     }
     if providers::is_custom(&normalized) {
@@ -213,7 +216,7 @@ fn list_models(raw: &Value) -> Result<Served> {
         return Err(invalid("A provider id is required."));
     }
     let normalized = providers::normalize(&provider);
-    if normalized == CHATGPT {
+    if matches!(normalized.as_str(), CHATGPT | CLAUDE_AGENT) {
         return Ok(Served::Python);
     }
     if api_key.is_empty() {

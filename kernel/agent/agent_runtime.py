@@ -3242,6 +3242,7 @@ def _is_terminal_model_error(error_text: str) -> bool:
         "unauthorized",
         "sign in again",
         "continue with chatgpt first",
+        "continue with claude first",
         "plan usage",
         "decommissioned",
         "no longer supported",

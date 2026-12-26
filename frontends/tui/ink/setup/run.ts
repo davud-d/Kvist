@@ -360,7 +360,7 @@ export async function runSetup(options: SetupOptions): Promise<SetupResult> {
         case "listModels":
           return void configOp<ListModelsReply>(command, "list-models", { provider: effect.provider, api_key: effect.key }).then((reply) => dispatch({ type: "models", reply }))
         case "connect": {
-          const timeout = effect.provider === "chatgpt" ? LOGIN_TIMEOUT_MS : undefined
+          const timeout = ["chatgpt", "claude-agent"].includes(effect.provider) ? LOGIN_TIMEOUT_MS : undefined
           connection = new AbortController()
           return void configOp<SetProviderReply>(command, "set-provider", { provider: effect.provider, api_key: effect.key, model: effect.model }, timeout, connection.signal).then((reply) =>
             dispatch({ type: "connected", reply }),

@@ -17,7 +17,7 @@ _TABLE_PATH = Path(__file__).with_name("model_prices.json")
 
 # Providers whose bill is not per token (a subscription) or is set by a gateway whose
 # multiplier we cannot turn into dollars: any number here would be invented.
-_UNPRICED = frozenset({"chatgpt", "kimi", "anymodel", "omniroute", "freeflow"})
+_UNPRICED = frozenset({"claude-agent", "chatgpt", "kimi", "anymodel", "omniroute", "freeflow"})
 
 # kvist provider -> the ``provider`` value of that vendor's rows in the table.
 _TABLE_PROVIDER = {
@@ -32,7 +32,7 @@ _TABLE_PROVIDER = {
 # Subscriptions whose models the vendor also sells by the token: the plan's name, and the API that
 # prices the same model. A call spent from such a plan has no bill, but what it would have cost at
 # that API's list price is a fact a person may want to see ("what the plan saved").
-_PLAN_API = {"chatgpt": "openai"}
+_PLAN_API = {"chatgpt": "openai", "claude-agent": "anthropic"}
 
 # OpenRouter ids look like "vendor/model". For these vendors it bills the vendor's own list
 # price; for open-weight models it routes to hosts with different prices, so those stay None.

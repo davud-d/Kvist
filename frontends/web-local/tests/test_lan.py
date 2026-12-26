@@ -512,7 +512,7 @@ def test_a_phone_reaches_the_settings_of_this_computer_only(scoped):
     assert phone(scoped, "GET", "/api/v1/configuration")[0] == 200
     assert phone(scoped, "GET", "/api/v1/configuration?server=local")[0] == 200
     assert phone(scoped, "GET", "/api/v1/configuration?server=gpu-box")[0] == 403
-    for route in ("configuration", "configuration/models", "configuration/chatgpt-auth"):
+    for route in ("configuration", "configuration/models", "configuration/chatgpt-auth", "configuration/claude-auth"):
         assert phone(scoped, "POST", f"/api/v1/{route}", {"server_id": "local"})[0] == 200, route
         assert phone(scoped, "POST", f"/api/v1/{route}", {"server_id": "gpu-box"})[0] == 403, route
         assert phone(scoped, "POST", f"/api/v1/{route}", {"server_id": "local", "server": "gpu-box"})[0] == 200, route

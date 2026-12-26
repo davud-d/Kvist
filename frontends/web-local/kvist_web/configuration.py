@@ -111,6 +111,8 @@ def save_configuration(payload: dict) -> dict:
         provider = entry["id"]
         if entry["custom"] and not entry["has_credentials"]:
             raise ValueError("Configure this custom provider's credentials in Kvist first.")
+        if provider == "claude-agent" and not entry["has_credentials"]:
+            raise ValueError("Continue with Claude before saving / Сначала войдите через Claude.")
         if provider == "chatgpt" and not entry["has_credentials"]:
             raise ValueError("Continue with ChatGPT before saving / Сначала войдите через ChatGPT.")
         models = payload.get("models")
@@ -152,6 +154,18 @@ def save_configuration(payload: dict) -> dict:
             config.save_role_selection(role)
         config.set_provider_secret(config.LLM_PROVIDER_KEY, provider)
         return configuration_info()
+
+
+def claude_authorization(payload: dict) -> dict:
+    from kernel.providers import claude_agent
+
+    if payload.get("operation") == "login":
+        claude_agent.login()
+    elif payload.get("operation") == "disconnect":
+        claude_agent.disconnect()
+    else:
+        raise ValueError("Unknown Claude Agent operation / Неизвестная операция Claude Agent.")
+    return {"connected": claude_agent.has_credentials()}
 
 
 def chatgpt_authorization(payload: dict) -> dict:

@@ -1,7 +1,7 @@
 // The first run: while no provider works on a server, this screen takes the main column: pick a provider, paste
 // its key, it is checked at once, a model is offered, Start. The key lives only in its password field and in the requests to this server: it is never in a
 // URL (the field has no name, so even a native form submit could not carry it), in storage or in the DOM after Start.
-import { chatgptControls } from '/assets/features/configuration.js';
+import { oauthControls } from '/assets/features/configuration.js';
 import { api } from '/assets/utils/api.js';
 import { state, subscribe } from '/assets/state/store.js';
 import { esc } from '/assets/utils/ui.js';
@@ -104,7 +104,7 @@ export function showSetup(info, serverId, { done, folder }) {
         oauthConnected = p.has_credentials;
         $('#setup-chatgpt').hidden = !oauth;
         section.querySelector('.setup-steps').hidden = oauth;
-        if (oauth) chatgptControls($('#setup-chatgpt'), serverId, async ready => {
+        if (oauth) oauthControls($('#setup-chatgpt'), serverId, p, async ready => {
             oauthConnected = ready !== false;
             if (oauthConnected) {
                 try { const { models } = await api.modelCatalog(serverId, { provider: p.id, credentials: {} }); showModels(models); }

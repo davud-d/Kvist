@@ -19,6 +19,7 @@ Kvist и как её установить, написано в [README](../READM
 - OpenAI, Anthropic, DeepSeek,
   OpenRouter, OmniRoute (локальный OpenAI-совместимый шлюз на
   `http://localhost:20128/v1`) и FreeFlow LLM (beta);
+- Claude Agent через локальную программу Claude Code, без API-ключа
 - ChatGPT Plus/Pro через вход в браузере, без API-ключа;
 - Kimi Code (id `kimi`) по API-ключу из Kimi Code Console: расход идёт из квоты
   подписки, а не из оплаты за токены на платформе Moonshot;
@@ -82,6 +83,22 @@ AnyModel — обычный OpenAI-совместимый провайдер (id
 **ChatGPT Plus/Pro** картинки рисовать не может: OpenAI не пускает токен
 «Sign in with ChatGPT» к эндпоинту картинок
 (`401 rejected_by_hardened_oauth_boundary`).
+
+### Claude Agent
+
+Установите Claude Code и убедитесь, что команда `claude` доступна в `PATH`.
+Выберите **Claude Agent** (`claude-agent`) в `/provider`. Kvist проверит вход
+в Claude Code. Если нужно, команда `claude auth login --claudeai` откроет
+браузер на этом компьютере. Для смены аккаунта используйте `/change-api`.
+
+Токены хранит Claude Code. Kvist запоминает факт подключения и не передаёт
+этот вход по SSH. Отключение в Kvist сохраняет вход в самом Claude Code.
+Для доступа по API-ключу выберите **Anthropic**.
+
+В `/models` доступны модели из Claude Code. По умолчанию используются `haiku`
+и `sonnet`. Ответ приходит по частям, а инструменты выполняет Kvist.
+В `/effort` доступны `low`, `medium`, `high`, `xhigh` и `max`. Для `false`
+Kvist передаёт `low`, для `persistent` — `max`.
 
 ### ChatGPT Plus/Pro
 

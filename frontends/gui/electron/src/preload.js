@@ -100,6 +100,7 @@ contextBridge.exposeInMainWorld("kvist", {
   deleteCustomProvider: (name) => invoke("kvist:delete-custom-provider", { name }),
   setProvider: (payload) => invoke("kvist:set-provider", payload),
   listModels: (payload) => invoke("kvist:list-models", payload),
+  claudeAgentAuth: connect => invoke("kvist:claude-agent-auth", connect),
   chatgptLogin: () => invoke("kvist:chatgpt-login"),
   chatgptLogout: () => invoke("kvist:chatgpt-logout"),
   getApiSettings: () => invoke("kvist:get-api-settings"),

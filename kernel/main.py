@@ -351,6 +351,8 @@ def _build_cli_parser() -> argparse.ArgumentParser:
             "list-models",
             "list-imports",
             "import-sessions",
+            "claude-agent-login",
+            "claude-agent-logout",
             "chatgpt-login",
             "chatgpt-logout",
             "chatgpt-accounts",
@@ -702,7 +704,7 @@ def _run_list_models_op(raw: object) -> dict:
     api_key = str(raw.get("api_key", "")).strip() if isinstance(raw, dict) else ""
     if not provider:
         raise CustomProviderError("A provider id is required.")
-    if not api_key and normalize_provider(provider) != "chatgpt":
+    if not api_key and normalize_provider(provider) not in ("chatgpt", "claude-agent"):
         raise CustomProviderError("An API key is required.")
 
     normalized = normalize_provider(provider)
@@ -2681,6 +2683,9 @@ def choose_provider(
     options.append({"value": "chatgpt", "label": "ChatGPT Plus/Pro",
                     "description": "Continue with ChatGPT / Войти через ChatGPT"})
 
+    options.append({"value": "claude-agent", "label": "Claude Agent",
+                    "description": "Continue with Claude / Войти через Claude"})
+
     # FreeFlow (beta)
     options.append({
         "value": "freeflow",
@@ -2750,6 +2755,10 @@ def change_provider_api_key(
     if ui is None:
         ui = TerminalBannerUI(console=console, verbose=verbose)
     provider = config.provider
+    if provider == "claude-agent":
+        from kernel.providers.claude_agent import login
+        login(reauthenticate=True)
+        return True
     if provider == "chatgpt":
         from kernel.providers.chatgpt_auth import account_status, login
         login(account_id=account_status()["active"] or None)
@@ -5544,6 +5553,13 @@ def main() -> None:
                     "set-models": config_ops.set_models,
                 }[args.config_op]
                 payload = handler(raw)
+            elif args.config_op in ("claude-agent-login", "claude-agent-logout"):
+                from kernel.providers.claude_agent import login, disconnect
+                if args.config_op == "claude-agent-login":
+                    login()
+                else:
+                    disconnect()
+                payload = {"ok": True}
             elif args.config_op == "chatgpt-login":
                 from kernel.providers.chatgpt_auth import login, account_status
                 request = raw if isinstance(raw, dict) else {}

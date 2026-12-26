@@ -48,6 +48,7 @@ export const api = Object.freeze({
     sshAliases: () => get("/ssh-aliases"),
     configuration: serverId => get("/configuration", { server: serverId }),
     saveConfiguration: (serverId, value) => post("/configuration", { ...value, server_id: serverId }),
+    claudeAuth: (serverId, operation) => post("/configuration/claude-auth", { operation, server_id: serverId }),
     chatgptAuth: (serverId, value) => post("/configuration/chatgpt-auth", { ...value, server_id: serverId }),
     modelCatalog: (serverId, value) => post("/configuration/models", { ...value, server_id: serverId }).then(catalogEntries),
     command: (selection, name, args) => post("/command", { ...ref(selection), name, args }),

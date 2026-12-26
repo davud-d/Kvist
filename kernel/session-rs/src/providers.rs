@@ -13,6 +13,7 @@ use crate::pytext;
 pub const CUSTOM_PREFIX: &str = "custom:";
 const CUSTOM_PLACEHOLDER: &str = "custom";
 pub const OPENAI: &str = "openai";
+pub const CLAUDE_AGENT: &str = "claude-agent";
 pub const CHATGPT: &str = "chatgpt";
 const FREEFLOW: &str = "freeflow";
 const OMNIROUTE: &str = "omniroute";
@@ -142,7 +143,7 @@ fn freeflow_backend(model: &str) -> Option<&'static str> {
 }
 
 fn is_supported(provider: &str, model: &str) -> bool {
-    if [OPENAI, CHATGPT, ANTHROPIC, DEEPSEEK].contains(&provider) {
+    if [OPENAI, CHATGPT, CLAUDE_AGENT, ANTHROPIC, DEEPSEEK].contains(&provider) {
         return true;
     }
     if validates_like_omniroute(provider) {
@@ -221,7 +222,7 @@ pub fn model_options(provider: &str) -> Vec<Value> {
 
 /// `required_secret_keys_for_provider`.
 pub fn required_secret_keys(provider: &str, models: &[String]) -> Vec<String> {
-    if provider == CHATGPT || is_custom(provider) {
+    if matches!(provider, CHATGPT | CLAUDE_AGENT) || is_custom(provider) {
         return Vec::new();
     }
     if provider == OLLAMA {

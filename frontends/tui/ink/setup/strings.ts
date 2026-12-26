@@ -19,6 +19,7 @@ const EN = {
   providerTitle: "Where should the model come from?",
   providerBody: "Pick one. You can add more, or switch, at any time with /provider.",
   providerBlurbs: {
+    "claude-agent": "Sign in through Claude Code",
     chatgpt: "Use your ChatGPT Plus or Pro plan",
     openai: "GPT models with your OpenAI key",
     anthropic: "Claude, straight from Anthropic",
@@ -187,6 +188,7 @@ const RU: typeof EN = {
   providerTitle: "Откуда брать модель?",
   providerBody: "Выберите один вариант. Добавить другие или переключиться можно в любой момент командой /provider.",
   providerBlurbs: {
+    "claude-agent": "Вход через Claude Code",
     chatgpt: "Ваша подписка ChatGPT Plus или Pro",
     openai: "Модели GPT по вашему ключу OpenAI",
     anthropic: "Claude напрямую от Anthropic",

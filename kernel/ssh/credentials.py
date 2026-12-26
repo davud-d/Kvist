@@ -17,6 +17,7 @@ from kernel.config import user_config
 from kernel.llm.llm_clients import (
     ANTHROPIC_PROVIDER,
     CHATGPT_PROVIDER,
+    CLAUDE_AGENT_PROVIDER,
     DEEPSEEK_PROVIDER,
     MANUAL_OPENAI_PROVIDERS,
     OMNIROUTE_PROVIDER,
@@ -86,6 +87,8 @@ def from_this_computer(wanted: str | None = None) -> dict[str, object] | None:
     if not saved:
         return None
     provider = normalize_provider(saved)
+    if provider == CLAUDE_AGENT_PROVIDER:
+        return None
     settings: dict[str, object] = {user_config.LLM_PROVIDER_KEY: provider}
     models = user_config.get_saved_models(provider)
     if models:

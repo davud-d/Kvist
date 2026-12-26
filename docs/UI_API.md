@@ -1413,10 +1413,11 @@ loads it and the native program below builds it in.
 operation of the table with the same JSON on the same `config.json`, under the same lock, in a few
 milliseconds instead of the half second to several seconds the core takes to start; it makes the
 `/models` request and the OpenAI key check itself. The core hands such a request to it before importing
-anything, so `kvist --config-op …` needs no change. A ChatGPT sign-in (`set-provider` or `list-models` for
-`chatgpt`) opens a browser and stays with the core: the program exits with code 3 and prints nothing, and the
-core serves the request. Every operation outside the table (`chatgpt-login`, `chatgpt-logout`,
-`chatgpt-accounts`, `list-imports`, `import-sessions`) gets the same code 3.
+anything, so `kvist --config-op …` needs no change. For `chatgpt` and `claude-agent`, the Python core handles
+`set-provider` and `list-models`. The native program exits with code 3 and prints nothing.
+The same applies to `claude-agent-login`, `claude-agent-logout`, `chatgpt-login`, `chatgpt-logout`,
+`chatgpt-accounts`, `list-imports` and `import-sessions`. Both Claude Agent operations accept `{}`
+and return `{"ok": true}` on success. Login uses local Claude Code. Logout disconnects Kvist only.
 
 **A frontend that has the program asks it directly**, as it does for sessions: Electron, VS Code,
 JetBrains and the first-run screen (`KVIST_SESSION_CMD`) do, because through a frozen core the request

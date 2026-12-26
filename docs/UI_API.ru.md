@@ -1425,10 +1425,11 @@ Headless-сессии: `session_store.py` (за `--session-op`), его нати
 операцию из таблицы тем же JSON, на том же `config.json`, под той же блокировкой, за несколько миллисекунд
 вместо полсекунды–нескольких секунд, которые нужны ядру на запуск; запрос к `/models` и проверку ключа OpenAI
 она делает сама. Ядро передаёт ей такой запрос до любого импорта, так что `kvist --config-op …` менять не
-нужно. Вход в ChatGPT (`set-provider` или `list-models` для `chatgpt`) открывает браузер и остаётся за ядром:
-программа выходит с кодом 3, ничего не печатая, и запрос обслуживает ядро. `chatgpt-login`, `chatgpt-logout`,
-Тот же код 3 получает любая операция вне таблицы (`chatgpt-login`, `chatgpt-logout`, `chatgpt-accounts`,
-`list-imports`, `import-sessions`).
+нужно. Для `chatgpt` и `claude-agent` операции `set-provider` и `list-models` выполняет ядро Python.
+Программа возвращает код 3 без вывода. То же относится к `claude-agent-login`, `claude-agent-logout`,
+`chatgpt-login`, `chatgpt-logout`, `chatgpt-accounts`, `list-imports` и `import-sessions`.
+Обе операции Claude Agent принимают `{}` и возвращают `{"ok": true}` при успехе.
+Вход использует локальный Claude Code. Отключение действует только в Kvist.
 
 **Фронтенд, у которого есть программа, вызывает её напрямую**, как для сессий: так делают Electron, VS Code,
 JetBrains и экран первого запуска (`KVIST_SESSION_CMD`), потому что через замороженное ядро запрос всё равно

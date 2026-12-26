@@ -482,7 +482,11 @@ def test_create_json_completion_injects_the_level(agent_factory):
     assert client.requests[0]["reasoning_effort"] == "high"
 
 
-def test_reasoning_rejection_retries_without_it_and_keeps_warning(agent_factory):
+def test_reasoning_rejection_retries_without_it_and_keeps_warning(agent_factory, monkeypatch):
+    from kernel.agent import agent_model
+
+    monkeypatch.setattr(agent_model, "_REASONING_UNSUPPORTED", set())
+
     class Rejecting(FakeLLMClient):
         def create(self, **kwargs):
             self.requests.append(kwargs)

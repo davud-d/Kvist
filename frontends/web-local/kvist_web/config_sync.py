@@ -8,7 +8,7 @@ from kernel.config.user_config import load_user_config, save_user_config
 
 
 _SECRET_WORDS = ("api_key", "apikey", "password", "secret", "token")
-_LOCAL_ONLY = {"web_local", "chatgpt_oauth"}
+_LOCAL_ONLY = {"web_local", "chatgpt_oauth", "claude_agent_connected"}
 
 
 def _is_secret(path: tuple[str, ...]) -> bool:

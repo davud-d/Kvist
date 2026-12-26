@@ -53,6 +53,7 @@ function subscribe(channel, listener) {
 contextBridge.exposeInMainWorld("kvist", {
   bootstrap: () => ipcRenderer.invoke("kvist:bootstrap"),
   navigation: () => ipcRenderer.invoke("kvist:navigation"),
+  claudeAgentAuth: connect => ipcRenderer.invoke("kvist:claude-agent-auth", connect),
   chatgptLogin: () => ipcRenderer.invoke("kvist:chatgpt-login"),
   chatgptLogout: () => ipcRenderer.invoke("kvist:chatgpt-logout"),
   mentions: () => ipcRenderer.invoke("kvist:mentions"),

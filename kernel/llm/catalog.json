@@ -74,6 +74,12 @@
       "base_url_key": "",
       "default_base_url": ""
     },
+    "claude-agent": {
+      "label": "Claude Agent",
+      "api_key_key": "",
+      "base_url_key": "",
+      "default_base_url": ""
+    },
     "chatgpt": {
       "label": "ChatGPT Plus/Pro",
       "api_key_key": "",
@@ -82,6 +88,8 @@
     }
   },
   "provider_aliases": {
+    "claude agent": "claude-agent",
+    "claude_agent": "claude-agent",
     "chatgpt plus/pro": "chatgpt",
     "chatgpt-plus-pro": "chatgpt",
     "kimi code": "kimi",
@@ -114,7 +122,8 @@
     "openrouter",
     "omniroute",
     "freeflow",
-    "chatgpt"
+    "chatgpt",
+    "claude-agent"
   ],
   "manual_providers": {
     "ollama": {
@@ -485,6 +494,10 @@
       "fast": "kimi-for-coding",
       "smart": "k3.1-pro"
     },
+    "claude-agent": {
+      "fast": "haiku",
+      "smart": "sonnet"
+    },
     "chatgpt": {
       "fast": "gpt-6.1-sol",
       "smart": "gpt-6.1-sol"
@@ -582,6 +595,23 @@
         "value": "gemini-4-hydrogen",
         "label": "Gemini 4 Hydrogen",
         "description": "Everyday coding and agentic workflows, 1M context"
+      }
+    ],
+    "claude-agent": [
+      {
+        "value": "haiku",
+        "label": "Claude Haiku",
+        "description": ""
+      },
+      {
+        "value": "sonnet",
+        "label": "Claude Sonnet",
+        "description": ""
+      },
+      {
+        "value": "opus",
+        "label": "Claude Opus",
+        "description": ""
       }
     ],
     "chatgpt": [
@@ -1057,6 +1087,7 @@
     "codex-relay": "relay",
     "openai": "openai",
     "chatgpt": "openai",
+    "claude-agent": "anthropic",
     "anthropic": "anthropic",
     "deepseek": "deepseek",
     "opencode-go": "opencode",
@@ -1168,6 +1199,7 @@
       "baseten": "baseten",
       "cerebras": "cerebras",
       "chatgpt": "openai",
+      "claude-agent": "anthropic",
       "cohere": "cohere",
       "databricks": "databricks",
       "deepinfra": "deepinfra",

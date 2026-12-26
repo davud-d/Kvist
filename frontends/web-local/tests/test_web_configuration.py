@@ -228,3 +228,17 @@ def test_chatgpt_registration_is_never_synchronized():
     assert 'chatgpt_oauth' not in outgoing['secrets']
     apply_sync_payload({'general': {'chatgpt_oauth': {'host_id': 'wrong-host'}}, 'secrets': {'chatgpt_oauth': {'access_token': 'wrong-token'}}})
     assert user_config.load_user_config()['chatgpt_oauth'] == original
+
+
+def test_claude_agent_connect_and_disconnect(monkeypatch):
+    from kernel.providers import claude_agent
+    monkeypatch.setattr(claude_agent, 'signed_in', lambda: True)
+    request = payload(provider='claude-agent', credentials={}, models={'fast': 'haiku', 'smart': 'sonnet'})
+    with pytest.raises(ValueError, match='Continue with Claude'):
+        service.save_configuration(request)
+    assert service.claude_authorization({'operation': 'login'}) == {'connected': True}
+    info = service.save_configuration(request)
+    assert not info['setup_required']
+    entry = next(p for p in info['providers'] if p['id'] == 'claude-agent')
+    assert entry['auth_type'] == 'oauth' and not entry['credential_fields']
+    assert service.claude_authorization({'operation': 'disconnect'}) == {'connected': False}

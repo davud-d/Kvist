@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use crate::error::{OpError, Result};
 use crate::json::{Object, Value};
 use crate::model_names::model_name;
-use crate::providers::{self, CHATGPT, CUSTOM_PREFIX, OLLAMA};
+use crate::providers::{self, CHATGPT, CLAUDE_AGENT, CUSTOM_PREFIX, OLLAMA};
 use crate::user_config::{self, py_str, stripped_text};
 
 /// The scope a ChatGPT sign-in must carry (`chatgpt_endpoints.PLAN_SCOPE`;
@@ -120,6 +120,9 @@ fn builtin_summary(config: &Object, provider: &'static str) -> Result<Object> {
     if provider == CHATGPT {
         missing = if chatgpt_signed_in(config)? { Vec::new() } else { vec!["Continue with ChatGPT / Войти через ChatGPT".to_string()] };
     }
+    if provider == CLAUDE_AGENT && config.get("claude_agent_connected").and_then(Value::as_str) != Some("yes") {
+        missing.push("Continue with Claude / Войти через Claude".to_string());
+    }
     let defaults = by_role(&resolved);
     let saved = by_role(&saved);
     let options: Vec<Value> = providers::model_options(provider)
@@ -137,7 +140,7 @@ fn builtin_summary(config: &Object, provider: &'static str) -> Result<Object> {
     let names = model_names(provider, mentioned());
     Ok(pairs(vec![
         ("auth_type", Value::from(match provider {
-            CHATGPT => "oauth",
+            CHATGPT | CLAUDE_AGENT => "oauth",
             OLLAMA => "none",
             _ => "api_key",
         })),

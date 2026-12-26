@@ -35,7 +35,7 @@ internal object KvistCli {
 
     // The payload may carry an API key, so it goes to stdin and is never logged.
     fun configOp(target: KvistTarget, op: String, payload: JsonObject): JsonObject {
-        val timeoutMs = if (op == "set-provider" && payload.get("provider")?.asString == "chatgpt") 190_000 else CONFIG_OP_TIMEOUT_MS
+        val timeoutMs = if (op == "set-provider" && payload.get("provider")?.asString in listOf("chatgpt", "claude-agent")) 190_000 else CONFIG_OP_TIMEOUT_MS
         return config(target, listOf("--config-op", op), payload.toString(), timeoutMs)
             ?: failure("Kvist returned an unreadable reply.")
     }

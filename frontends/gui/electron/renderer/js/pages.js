@@ -187,12 +187,14 @@
       const status = h("span", { class: `badge ${ready ? "is-ok" : "is-warn"}` }, ready ? (provider.auth_type === "oauth" ? "Signed in" : "Key saved") : (provider.auth_type === "oauth" ? "Not signed in" : "No key"))
       const actions = h("div", { class: "item-side" })
       if (provider.auth_type === "oauth") {
-        const button = h("button", { class: "btn small", type: "button" }, ready ? "Sign out" : "Sign in with ChatGPT")
+        const claude = provider.id === "claude-agent"
+        const label = claude ? (ready ? "Disconnect" : "Sign in with Claude") : (ready ? "Sign out" : "Sign in with ChatGPT")
+        const button = h("button", { class: "btn small", type: "button" }, label)
         button.addEventListener("click", async () => {
           button.disabled = true
           button.textContent = "Waiting for the browser…"
           try {
-            await (ready ? root.kvist.chatgptLogout() : root.kvist.chatgptLogin())
+            await (claude ? root.kvist.claudeAgentAuth(!ready) : ready ? root.kvist.chatgptLogout() : root.kvist.chatgptLogin())
           } catch (error) {
             K.toast(error.message, { kind: "error" })
           }
