@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from kernel.config.version import kvist_version
 from kernel.session.session_store import SessionStore
 
 from kvist_web.bridge import service as bridge_service
@@ -23,6 +24,9 @@ from kvist_web.ssh.transport import SSHTransport
 from kvist_web.storage import WebStateStore
 
 from test_local_runtime import make_fake_core, wait_for
+
+# The fake remote answers with the client's own version, so a release does not make it "incompatible".
+CLIENT_VERSION = kvist_version()
 
 
 class _Runtime:
@@ -107,7 +111,7 @@ def test_bridge_live_stream_reports_epoch_gap_instead_of_silent_loss(tmp_path):
 
 
 class _BootstrapTransport:
-    def __init__(self, version="0.1.0b1", python_version=(3, 11, 0)):
+    def __init__(self, version=CLIENT_VERSION, python_version=(3, 11, 0)):
         self.version = version
         self.python_version = python_version
         self.commands = []
@@ -129,7 +133,7 @@ class _BootstrapTransport:
                 raise RuntimeError("missing")
             return json.dumps({"version": self.version})
         if "pip install" in command:
-            self.version = "0.1.0b1"
+            self.version = CLIENT_VERSION
             return "ok"
         if "bridge_cli ensure" in command:
             return json.dumps(
@@ -149,7 +153,7 @@ class _BootstrapTransport:
         self.removed.append(remote_path)
 
 
-def _write_wheel(path, version="0.1.0b1", name="kvist"):
+def _write_wheel(path, version=CLIENT_VERSION, name="kvist"):
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr(
             f"{name}-{version}.dist-info/METADATA",
@@ -161,7 +165,7 @@ def _write_wheel(path, version="0.1.0b1", name="kvist"):
 
 
 def test_bootstrap_detects_existing_install_without_reinstall(monkeypatch):
-    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: "0.1.0b1")
+    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: CLIENT_VERSION)
     transport = _BootstrapTransport()
     result = RemoteBootstrap(transport).run()
     assert result.installed is True
@@ -169,8 +173,8 @@ def test_bootstrap_detects_existing_install_without_reinstall(monkeypatch):
 
 
 def test_bootstrap_updates_version_mismatch_from_explicit_artifact(tmp_path, monkeypatch):
-    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: "0.1.0b1")
-    wheel = tmp_path / "kvist-0.1.0b1-py3-none-any.whl"
+    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: CLIENT_VERSION)
+    wheel = tmp_path / f"kvist-{CLIENT_VERSION}-py3-none-any.whl"
     _write_wheel(wheel)
     monkeypatch.setenv("KVIST_REMOTE_WHEEL", str(wheel))
     transport = _BootstrapTransport("0.0.9")
@@ -185,7 +189,7 @@ def test_bootstrap_updates_version_mismatch_from_explicit_artifact(tmp_path, mon
 
 
 def test_bootstrap_rejects_artifact_for_a_different_version(tmp_path, monkeypatch):
-    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: "0.1.0b1")
+    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: CLIENT_VERSION)
     wheel = _write_wheel(tmp_path / "kvist-old.whl", version="0.0.9")
     monkeypatch.setenv("KVIST_REMOTE_WHEEL", str(wheel))
     transport = _BootstrapTransport("0.0.9")
@@ -198,7 +202,7 @@ def test_bootstrap_rejects_artifact_for_a_different_version(tmp_path, monkeypatc
 
 
 def test_bootstrap_builds_source_wheel_when_running_from_checkout(tmp_path, monkeypatch):
-    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: "0.1.0b1")
+    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: CLIENT_VERSION)
     monkeypatch.delenv("KVIST_REMOTE_WHEEL", raising=False)
     source = tmp_path / "source"
     source.mkdir()
@@ -206,7 +210,7 @@ def test_bootstrap_builds_source_wheel_when_running_from_checkout(tmp_path, monk
 
     def build(root, staging):
         calls.append((root, staging))
-        return _write_wheel(staging / "kvist-0.1.0b1-py3-none-any.whl")
+        return _write_wheel(staging / f"kvist-{CLIENT_VERSION}-py3-none-any.whl")
 
     monkeypatch.setattr(bootstrap_module, "_source_checkout_root", lambda: source)
     monkeypatch.setattr(bootstrap_module, "_build_source_wheel", build)
@@ -241,7 +245,7 @@ class _BridgeMismatchTransport(_BootstrapTransport):
 
 
 def test_bootstrap_refuses_protocol_mismatch_without_reinstall(monkeypatch):
-    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: "0.1.0b1")
+    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: CLIENT_VERSION)
     transport = _BridgeMismatchTransport()
 
     with pytest.raises(RuntimeError, match="protocol is incompatible"):
@@ -252,7 +256,7 @@ def test_bootstrap_refuses_protocol_mismatch_without_reinstall(monkeypatch):
 
 
 def test_bootstrap_rejects_python_older_than_311(monkeypatch):
-    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: "0.1.0b1")
+    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: CLIENT_VERSION)
     transport = _BootstrapTransport(python_version=(3, 10, 14))
 
     with pytest.raises(RuntimeError, match="Python 3.10.14"):
@@ -262,7 +266,7 @@ def test_bootstrap_rejects_python_older_than_311(monkeypatch):
 
 
 def test_bootstrap_requires_artifact_instead_of_registry_install(monkeypatch):
-    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: "0.1.0b1")
+    monkeypatch.setattr("kvist_web.ssh.bootstrap.kvist_version", lambda: CLIENT_VERSION)
     monkeypatch.delenv("KVIST_REMOTE_WHEEL", raising=False)
     monkeypatch.setattr(bootstrap_module, "_source_checkout_root", lambda: None)
     transport = _BootstrapTransport(version=None)
