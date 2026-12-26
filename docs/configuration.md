@@ -92,6 +92,12 @@ Claude Code stores the tokens. Kvist remembers the connection locally and
 does not forward it over SSH. Disconnecting in Kvist leaves Claude Code
 signed in. Choose **Anthropic** to use an API key.
 
+Kvist keeps Claude Code running between steps and sends only new messages
+and tool results while the conversation continues. A change of model, effort,
+system prompt or tools, an edited or compacted history, or an exited process
+starts a fresh process with the current conversation. Closing Kvist stops
+its Claude Code processes.
+
 `/models` lists the models from Claude Code. The defaults are `haiku` and
 `sonnet`. Responses stream as they arrive and Kvist executes the tools.
 `/effort` supports `low`, `medium`, `high`, `xhigh` and `max`. Kvist maps

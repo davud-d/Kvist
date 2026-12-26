@@ -1,17 +1,20 @@
 # -*- coding: utf-8 -*-
 """Claude Agent via the installed Claude Code's stream-json interface.
 
-Claude Code owns authentication. Each completion gets Kvist's current history
-and no local tools, project settings, hooks or persistent Claude transcript.
+Claude Code owns authentication. A matching history continues on the same
+process. Kvist remains the only executor and the only durable history.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
 import shutil
 import subprocess
 import tempfile
 import threading
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -144,8 +147,8 @@ def _prompt(messages: list[dict]) -> tuple[str, bytes]:
     return "\n\n".join(system), (json.dumps(turn, ensure_ascii=False) + "\n").encode()
 
 
-def _mcp_reply(item: dict, tools: list[dict]) -> bytes:
-    """Expose schemas only. The usual Kvist executor handles calls after the turn."""
+def _mcp_reply(item: dict, tools: list[dict], results: dict[str, str] | None = None) -> bytes:
+    """Serve schemas and relay only the results already produced by the Kvist executor."""
     request = item["request"]
     message = request.get("message", {})
     method = message.get("method")
@@ -156,6 +159,11 @@ def _mcp_reply(item: dict, tools: list[dict]) -> bytes:
     elif method == "tools/list":
         reply["result"] = {"tools": [{"name": f["name"], "description": f.get("description", ""),
                                      "inputSchema": f.get("parameters") or {"type": "object"}} for f in tools]}
+    elif method == "tools/call" and results is not None:
+        call_id = message["params"].get("_meta", {}).get("claudecode/toolUseId")
+        if call_id not in results:
+            raise RuntimeError(_INVALID)
+        reply["result"] = {"content": [{"type": "text", "text": results.pop(call_id)}]}
     elif method == "ping":
         reply["result"] = {}
     else:
@@ -165,43 +173,120 @@ def _mcp_reply(item: dict, tools: list[dict]) -> bytes:
     return (json.dumps({"type": "control_response", "response": response}) + "\n").encode()
 
 
-def _exchange(process, data: bytes, tools: list[dict]):
-    if tools:
-        init = {"type": "control_request", "request_id": "init",
-                "request": {"subtype": "initialize", "sdkMcpServers": ["kvist"]}}
-        process.stdin.write((json.dumps(init) + "\n").encode())
-    process.stdin.write(data)
-    process.stdin.flush()
-    if not tools:
+def _digest(value) -> bytes:
+    # Keep a fingerprint instead of a second copy of the transcript (including images).
+    data = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(data.encode()).digest()
+
+
+def _history(messages: list[dict]) -> bytes:
+    return _digest([{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages])
+
+
+def _stop(process, folder) -> None:
+    if process.poll() is None:
+        process.kill()
+    process.wait()
+    try:
         process.stdin.close()
-    for line in process.stdout:
-        if not line.strip():
-            continue
-        item = _json(line)
-        if tools and item.get("type") == "control_request":
+    except BrokenPipeError:
+        logging.getLogger(__name__).debug("Claude Code exited with a pending write")
+    finally:
+        process.stdout.close()
+        folder.cleanup()
+
+
+class _Session:
+    """One isolated Claude Code conversation. Only one request owns its pipes at a time."""
+
+    def __init__(self, model, effort, system, tools):
+        args = [_executable(), *_command(), "--include-partial-messages", "--model", model, "--max-turns", "1"]
+        if tools:
+            args.extend(["--mcp-config", '{"mcpServers":{"kvist":{"type":"sdk","name":"kvist"}}}',
+                         "--allowedTools", "mcp__kvist__*"])
+        if effort:
+            args.extend(["--effort", effort])
+        folder = tempfile.TemporaryDirectory(prefix="kvist-claude-")
+        if system:
+            path = Path(folder.name) / "system.txt"
+            path.write_text(system, encoding="utf-8")
+            args.extend(["--system-prompt-file", str(path)])
+        try:
+            self.process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL, cwd=Path.home(), env=_environment())
+        except OSError:
+            folder.cleanup()
+            raise
+        self.close = weakref.finalize(self, _stop, self.process, folder)
+        self.tools = tools
+        self.pending = []
+        self.calls = set()
+        if tools:
+            init = {"type": "control_request", "request_id": "init",
+                    "request": {"subtype": "initialize", "sdkMcpServers": ["kvist"]}}
+            self._write((json.dumps(init) + "\n").encode())
+
+    def _write(self, data):
+        self.process.stdin.write(data)
+        self.process.stdin.flush()
+
+    def _read(self):
+        for line in self.process.stdout:
+            if not line.strip():
+                continue
+            item = _json(line)
+            if item.get("type") != "control_request":
+                return item
             request = item["request"]
             if request.get("subtype") != "mcp_message" or request.get("server_name") != "kvist":
                 raise RuntimeError(_INVALID)
-            process.stdin.write(_mcp_reply(item, tools))
-            process.stdin.flush()
-            continue
-        yield item
+            if request["message"].get("method") == "tools/call":
+                return item
+            self._write(_mcp_reply(item, self.tools))
+        raise RuntimeError(_INVALID)
 
+    def _finish_tools(self, results):
+        # Some tools arrive serially, after the previous MCP reply. The one-turn
+        # limit prevents another generation before Kvist sends the next prompt.
+        while True:
+            item = self.pending.pop(0) if self.pending else self._read()
+            if item["type"] == "control_request":
+                self._write(_mcp_reply(item, self.tools, results))
+            elif item["type"] == "result":
+                if results or item.get("subtype") != "error_max_turns":
+                    raise RuntimeError(_INVALID)
+                self.calls.clear()
+                return
 
-def _events(args: list[str], data: bytes, timeout: float, tools: list[dict]):
-    with subprocess.Popen([_executable(), *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, cwd=Path.home(), env=_environment()) as process:
-        timer = threading.Timer(timeout, process.kill)
-        timer.daemon = True
-        timer.start()
-        try:
-            yield from _exchange(process, data, tools)
-            if not timer.is_alive():
-                raise RuntimeError(_TIMEOUT)
-        finally:
-            timer.cancel()
-            if process.poll() is None:
-                process.kill()
+    def events(self, data, results):
+        if self.calls:
+            self._finish_tools(results)
+        self._write(data)
+        usage = {}
+        while True:
+            item = self._read()
+            if item["type"] == "control_request":
+                self.pending.append(item)
+                continue
+            if item["type"] == "assistant":
+                self.calls.update(b["id"] for b in item["message"]["content"] if b["type"] == "tool_use")
+            event = item.get("event") if item["type"] == "stream_event" else {}
+            if event.get("type") == "message_start":
+                usage.update(event["message"].get("usage") or {})
+            if event.get("type") == "message_delta":
+                usage.update(event.get("usage") or {})
+            if event.get("type") == "message_stop" and self.calls:
+                # The real result waits for Kvist to run the tools. End this
+                # completion here and deliver their outputs on the next call.
+                yield {"type": "result", "subtype": "success", "usage": usage}
+                return
+            if item["type"] == "result" and self.calls:
+                # An older CLI may finish without a message_stop boundary.
+                # The output is usable, but there is no MCP turn left to resume.
+                self.close()
+            yield item
+            if item["type"] == "result":
+                return
 
 
 def _call(block: dict, index: int) -> SimpleNamespace:
@@ -244,29 +329,157 @@ def _chunks(events):
     raise RuntimeError(_INVALID)
 
 
+class _Stream:
+    """Allow cancellation from the UI thread while the reader is blocked in readline."""
+
+    def __init__(self, client, session, data, results, messages, settings, timeout):
+        self._session = session
+        self._timer = None
+        self._lock = threading.Lock()
+        self._iterator = self._run(client, session, data, results, messages, settings, timeout)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self._iterator)
+
+    def close(self):
+        with self._lock:
+            if self._session is not None:
+                if self._timer is not None:
+                    self._timer.cancel()
+                self._session.close()
+                self._session = None
+
+    def _run(self, client, session, data, results, messages, settings, timeout):
+        text, calls = [], []
+        expired = threading.Event()
+
+        def expire():
+            expired.set()
+            session.process.kill()
+
+        timer = threading.Timer(timeout, expire)
+        timer.daemon = True
+        with self._lock:
+            if self._session is None:
+                return
+            self._timer = timer
+            timer.start()
+        try:
+            for part in _chunks(session.events(data, results)):
+                delta = part.choices[0].delta
+                text.append(delta.content)
+                calls.extend(delta.tool_calls)
+                if part.choices[0].finish_reason:
+                    break
+                yield part
+            timer.cancel()
+            timer.join()
+            if expired.is_set():
+                raise RuntimeError(_TIMEOUT)
+            assistant = {"role": "assistant", "content": "".join(text)}
+            if calls:
+                assistant["tool_calls"] = [{"id": c.id, "type": "function", "function": vars(c.function)} for c in calls]
+            key = (settings, _history([*messages, assistant]))
+            with self._lock:
+                if self._session is None:
+                    return
+                client._release(key, session)
+                self._session = None
+            yield part
+        except (OSError, RuntimeError) as exc:
+            if expired.is_set():
+                raise RuntimeError(_TIMEOUT) from exc
+            raise
+        finally:
+            timer.cancel()
+            self.close()
+
+
 class ClaudeAgentClient:
     def __init__(self):
         if not has_credentials():
             raise RuntimeError(_SIGN_IN)
-        self.chat = SimpleNamespace(completions=self)
+        self._lock = threading.Lock()
+        self._idle = {}
+        self._sessions = weakref.WeakSet()
+        self._closed = False
+
+    @property
+    def chat(self):
+        return SimpleNamespace(completions=self)
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            self._idle.clear()
+            sessions = list(self._sessions)
+        for session in sessions:
+            session.close()
+
+    def close_idle_sessions(self):
+        # A helper may still be using this client after the parent switches models.
+        with self._lock:
+            idle, self._idle = self._idle, {}
+        for session in idle.values():
+            session.close()
+
+    def _release(self, key, session):
+        # A title or another side question must not evict the main conversation.
+        with self._lock:
+            if self._closed or session.process.poll() is not None:
+                session.close()
+                return
+            old = self._idle.pop(key, None)
+            if old is None and len(self._idle) >= 2:
+                # Prefer retiring an auxiliary call over a tool loop waiting for results.
+                oldest = next(iter(self._idle))
+                retire = next((k for k, s in self._idle.items() if not s.calls), oldest)
+                old = self._idle.pop(retire)
+            self._idle[key] = session
+        if old is not None:
+            old.close()
+
+    def _resume(self, settings, messages):
+        last = next((i for i in reversed(range(len(messages))) if messages[i]["role"] == "assistant"), -1)
+        if last < 0 or last + 1 == len(messages):
+            return None
+        added = messages[last + 1:]
+        if any(m["role"] not in ("user", "tool") for m in added):
+            return None
+        key = (settings, _history(messages[:last + 1]))
+        with self._lock:
+            session = self._idle.pop(key, None)
+        if session is None:
+            return None
+        results = {m["tool_call_id"]: m["content"] for m in added if m["role"] == "tool"}
+        if session.process.poll() is not None or session.calls != results.keys():
+            session.close()
+            return None
+        followup = [m for m in added if m["role"] == "user"]
+        _, data = _prompt(followup or [{"role": "user", "content": "Continue."}])
+        return session, data, results
 
     def create(self, **kwargs):
-        stream = self._stream(**kwargs)
-        return stream if kwargs.get("stream") else collect(stream)
-
-    def _stream(self, **kwargs):
         if not has_credentials():
+            self.close()
             raise RuntimeError(_SIGN_IN)
-        system, data = _prompt(kwargs["messages"])
-        args = [*_command(), "--include-partial-messages", "--model", kwargs["model"], "--max-turns", "1"]
+        messages = kwargs["messages"]
+        model, effort = kwargs["model"], kwargs.get("reasoning_effort")
         tools = [tool["function"] for tool in kwargs.get("tools") or []]
-        if tools:
-            args.extend(["--mcp-config", '{"mcpServers":{"kvist":{"type":"sdk","name":"kvist"}}}'])
-        if effort := kwargs.get("reasoning_effort"):
-            args.extend(["--effort", effort])
-        with tempfile.TemporaryDirectory(prefix="kvist-claude-") as folder:
-            if system:
-                path = Path(folder) / "system.txt"
-                path.write_text(system, encoding="utf-8")
-                args.extend(["--system-prompt-file", str(path)])
-            yield from _chunks(_events(args, data, kwargs.get("timeout") or 300, tools))
+        settings = _digest([kwargs.get("kvist_session_id"), model, effort, tools])
+        resumed = self._resume(settings, messages)
+        if resumed is None:
+            system, data = _prompt(messages)
+            with self._lock:
+                if self._closed:
+                    raise RuntimeError("Claude Agent is closed / Claude Agent остановлен.")
+                session = _Session(model, effort, system, tools)
+                self._sessions.add(session)
+            results = {}
+        else:
+            session, data, results = resumed
+        stream = _Stream(self, session, data, results, messages, settings, kwargs.get("timeout") or 300)
+        return stream if kwargs.get("stream") else collect(stream)

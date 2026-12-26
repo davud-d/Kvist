@@ -216,6 +216,11 @@ class EventSession:
             previous.wake_listener = None
             previous.stop_left_running()
             agent.wake_listener = listener
+        old_client = getattr(previous, "client", None)
+        if old_client is not getattr(agent, "client", None):
+            close_idle = getattr(old_client, "close_idle_sessions", None)
+            if close_idle is not None:
+                close_idle()
         self._agent = agent
 
     def drain_events(self) -> list:

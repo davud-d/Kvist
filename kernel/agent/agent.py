@@ -1055,6 +1055,8 @@ class LocalAgent:
             self.market.drop()
         self.executor.jobs.stop_all()
         self.executor.scratchpad.clear()
+        if not self.is_helper and self.config.provider == "claude-agent":
+            self.client.close()
         report = self.resources.shutdown(reason)
         for outcome in report.failed:
             self._ui.debug_print(f"[resources] {outcome.label}: not confirmed stopped ({outcome.error})")

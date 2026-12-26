@@ -52,6 +52,8 @@ def apply_pending(agent: Any) -> bool:
         agent.pending_model_switch = None
     config, state = agent.config, agent._state
     before = (config.provider, state.selected_action_model)
+    if config.provider == "claude-agent" and agent.client is not switch.client:
+        agent.client.close_idle_sessions()
     config.provider = switch.provider
     config.fast_model = switch.fast_model
     config.smart_model = switch.smart_model

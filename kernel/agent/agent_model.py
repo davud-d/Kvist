@@ -1857,6 +1857,9 @@ def _send_completion(self, request: dict[str, Any]):
     if asked_for_usage:
         request["stream_options"] = {"include_usage": True}
     request_id = trajectory.note_request(self, request)
+    if self.config.provider == CLAUDE_AGENT_PROVIDER:
+        # Helpers and the parent share a client, even when their prompts happen to match.
+        request["kvist_session_id"] = _request_session_id(self, {USAGE_KIND_KEY: kind})
     started = time.monotonic()
     try:
         response = _submit(self, request, protocol)
