@@ -1,6 +1,6 @@
 {
   "name": "kvist-tui",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Terminal frontend for Kvist: an Ink app that drives the core over the stdio-multi NDJSON protocol",
   "type": "module",

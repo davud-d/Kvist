@@ -13,7 +13,7 @@ Include what you found, the version (`kvist --version`), your platform, and the
 steps to reproduce it. If the problem lets a command or the model get past the
 sandbox, the approval step or the secret-file rules, say which of them.
 
-Kvist is in beta (0.1.0b1) and only the newest release gets fixes.
+Only the newest release gets fixes.
 
 ## What counts
 

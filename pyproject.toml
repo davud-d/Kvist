@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kvist"
-version = "0.1.0b1"
+version = "1.0.0"
 description = "Local, terminal-based coding agent"
 readme = "README.md"
 license = { file = "LICENSE" }

@@ -46,14 +46,16 @@ It asks for a provider and a key, then for a task. Installing for good, Windows,
 - **It survives interruptions.** After a crash or a stop, `/resume` goes on from the last checkpoint.
 - **No telemetry.** [What leaves your machine](docs/privacy.md) lists every address.
 
-Kvist is in beta. The sandbox and the questions reduce the risk and do not remove it: read the diff before you accept it.
+Since 1.0 the core and the terminal interfaces are stable. The editor extensions, the desktop, phone and web apps, Zed,
+voice and Kvist Cloud are still experimental. The sandbox and the questions reduce the risk and do not remove it: read
+the diff before you accept it.
 
 ## Where it runs
 
 | Interface | How to open it |
 | --- | --- |
 | Terminal | `kvist`; `/tui` switches between several looks |
-| VS Code, JetBrains | extensions from the installer; JetBrains is experimental |
+| VS Code, JetBrains | experimental: extensions from the installer |
 | Desktop app, browser, Zed, voice | experimental: [Pixel](frontends/gui/tauri/README.md), [kvist-web](frontends/web-local/README.md), [Zed](frontends/zed/README.md), [voice](frontends/voice/README.md) |
 | Phone | a window onto the agent on your computer: [Android](frontends/android/README.md), [iOS](frontends/ios/README.md) |
 | A server | [over ssh](docs/remote.md): it keeps working when you disconnect |

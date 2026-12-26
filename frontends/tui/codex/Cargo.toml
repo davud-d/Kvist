@@ -1,6 +1,6 @@
 [package]
 name = "kvist-codex"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 description = "Kvist CLI: an inline terminal interface for any terminal and a full-screen one for kitty and Ghostty"
 license = "Apache-2.0"

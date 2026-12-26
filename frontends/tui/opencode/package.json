@@ -1,6 +1,6 @@
 {
   "name": "kvist-opencode",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "OpenCode-style terminal frontend for Kvist: OpenTUI + SolidJS on Bun, driving the core over the stdio-multi NDJSON protocol",
   "type": "module",

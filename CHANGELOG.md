@@ -3,12 +3,26 @@
 [Русская версия](CHANGELOG.ru.md)
 
 Everything since the tag `v0.1.0b1` (25 September 2026), summarised from
-`git log v0.1.0b1..HEAD`: 754 commits, 289 of them `feat` and 173 `fix`, the rest
-docs, tests, CI and style. Kvist is in beta and has no newer tag yet.
+`git log v0.1.0b1..HEAD`: more than 1,600 commits.
 
-## Unreleased
+## 1.0.0 — 26 December 2026
+
+The first stable release. Stable means the core and the terminal interfaces. The editor extensions, the desktop, phone
+and web apps, Zed, voice, Dive, Kvist Cloud and the food and shopping skills are experimental.
 
 ### Added
+
+- **Working together.** Several terminal windows share one owner of sessions, with a live list of them; `/worktree`
+  gives a session its own copy of the project; parallel sessions leave each other short notes; `/btw` asks how the work
+  goes without touching it.
+- **Steering a run.** Esc stops at once, words typed during a turn reach it, the model and the effort change on the
+  fly, `/restart` and an update that installs itself.
+- **Long work.** `/compact` and compaction near the context limit, a task list beside the conversation, earlier
+  conversations brought back when they matter.
+- **Space and Codex CLI.** Two more terminal interfaces.
+- **More models and packages.** Claude Agent through a local Claude Code, local Ollama, lite mode for small local
+  models, audio and video in `read_file`; npm, Debian, RPM and Arch packages.
+- **Errands.** `/food` orders from Yandex Eda, and a marketplace skill shops on Ozon and Wildberries.
 
 - **Agent loop.** Batches of actions with several shell commands side by side,
   background shell commands (`job_output`, `job_stop`), waiting and scheduling
@@ -52,6 +66,8 @@ docs, tests, CI and style. Kvist is in beta and has no newer tag yet.
   trusted when running as root, `sandbox=host` commands get your real `HOME`,
   `plink` never reaches a host you have not confirmed, shell works from the home
   directory.
+- **Security.** Secret and closed files (`KVIST-IGNORE.md`) stay closed to file tools, commands, patches and helpers;
+  approval dialogs show all of what is approved; host programs are not taken from the workspace.
 - **Windows.** Child processes no longer inherit the core's stdin (a stall in
   best-of), paths in imported Cursor and Continue sessions, uninstalling skills.
 - **Sessions.** A typed follow-up stays in the journal of an unfinished task.
