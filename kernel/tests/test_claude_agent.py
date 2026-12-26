@@ -86,11 +86,25 @@ def test_list_models_uses_initialize_without_a_prompt(monkeypatch):
     def run(args, timeout, data):
         assert json.loads(data)["request"] == {"subtype": "initialize"}
         response = {"request_id": "init", "subtype": "success",
-                    "response": {"models": [{"value": "default"}, {"value": "opus"}, {"value": "fable"}]}}
+                    "response": {"models": [{"value": "default"}, {"value": "opus", "resolvedModel": "claude-opus-5-6"},
+                                            {"value": "fable", "resolvedModel": "claude-fable-5-2"},
+                                            {"value": "new-family", "resolvedModel": "claude-new-family-1"}]}}
         return subprocess.CompletedProcess(args, 0, json.dumps({"response": response}).encode())
 
     monkeypatch.setattr(claude, "_run", run)
-    assert llm.fetch_available_models("claude-agent", {}) == (["fable", "opus"], None)
+    ids, error = llm.fetch_available_models("claude-agent", {})
+    assert error is None and "default" not in ids
+    assert {"opus", "fable", "claude-new-family-1", "new-family"} <= set(ids)
+    chosen = {"fast": "claude-fable-5", "smart": "claude-opus-5-5"}
+    assert llm.resolve_accessible_models("claude-agent", chosen, ids) == (chosen, [])
+    for options in (llm.get_model_options("claude-agent", ids), _summary()["options"]):
+        labels = {entry["value"]: entry["label"] for entry in options}
+        assert len(labels) == len(options)
+        for family, versions in [("Opus", ["5.6", "5.5"]), ("Fable", ["5.2", "5.1", "5"]),
+                                 ("Sonnet", ["5.6", "5.5"]), ("Haiku", ["5.5"])]:
+            for version in versions:
+                key = f"claude-{family.lower()}-{version.replace('.', '-')}"
+                assert key in ids and labels[key] == f"Claude {family} {version}"
 
 
 class _Process:

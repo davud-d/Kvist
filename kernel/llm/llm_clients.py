@@ -1078,6 +1078,11 @@ def get_model_options(
     """
     if available_models is not None:
         live_ids = sorted({str(item).strip() for item in available_models if str(item).strip()})
+        if live_ids and normalize_provider(provider) == CLAUDE_AGENT_PROVIDER:
+            curated = [dict(item) for item in _MODEL_OPTIONS[CLAUDE_AGENT_PROVIDER]]
+            extra = sorted(set(live_ids) - {item["value"] for item in curated})
+            return [{"value": key, "label": name, "description": key}
+                    for key, name in model_names(extra, CLAUDE_AGENT_PROVIDER).items()] + curated
         if live_ids:
             # The id stays in sight: two ids can read alike (a dated release, one model behind two gateways).
             return [

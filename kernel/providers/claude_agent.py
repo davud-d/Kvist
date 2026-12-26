@@ -19,7 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from kernel.config import user_config
-from kernel.llm.llm_clients import _anthropic_usage_counts
+from kernel.llm.llm_clients import _anthropic_usage_counts, get_model_options
 from kernel.llm.responses_wire import chunk, collect
 from kernel.vision.vision import anthropic_content
 
@@ -116,7 +116,12 @@ def fetch_models() -> list[str]:
         response = _json(line).get("response") or {}
         if response.get("request_id") == "init" and response.get("subtype") == "success":
             models = response["response"].get("models", [])
-            return sorted({m["value"] for m in models if m.get("value") and m["value"] != "default"})
+            # Claude Code lists shortcuts, not every version accepted by --model.
+            ids = {option["value"] for option in get_model_options("claude-agent")}
+            for model in models:
+                ids.update(model.get(field) for field in ("value", "resolvedModel") if model.get(field))
+            ids.discard("default")
+            return sorted(ids)
     raise RuntimeError(_INVALID)
 
 
