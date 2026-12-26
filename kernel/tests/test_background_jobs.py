@@ -80,6 +80,17 @@ def _wait_finished(job: BackgroundJob) -> None:
     assert job.done.wait(5), "job did not finish"
 
 
+def _follow_to_the_end(executor: SafeExecutor, job_id: str) -> tuple[str, str]:
+    """The job's last state and all it printed. A slow machine may show the last line before the exit."""
+    output, deadline = "", time.monotonic() + 20
+    while time.monotonic() < deadline:
+        data = executor._job_output(job_id, 5).data
+        output += data["output"]
+        if data["state"] != "running":
+            return data["state"], output
+    pytest.fail(f"the job did not finish; it printed {output!r}")
+
+
 def test_a_finished_job_reports_exit_code_and_output():
     jobs = BackgroundJobs()
     job = jobs.launch(["make"], "build", "call_1", _spawn_script(["a\n", "b\n"], code=3))
@@ -271,9 +282,9 @@ def test_a_real_command_runs_in_the_background_and_is_followed(tmp_path):
     job_id = started.data["job_id"]
     first = executor._job_output(job_id, 5).data
     assert first["output"].startswith("up")
-    last = executor._job_output(job_id, 10).data
-    assert last["state"] == "exited with code 0"
-    assert "done" in last["output"]
+    state, rest = _follow_to_the_end(executor, job_id)
+    assert state == "exited with code 0"
+    assert "done" in first["output"] + rest
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
@@ -282,10 +293,10 @@ def test_a_background_command_reports_its_output_on_every_system(tmp_path):
     executor = SafeExecutor(tmp_path, approvals=AllowAllApprovals())
 
     started = executor._run_shell(["git", "--version"], background=True)
-    result = executor._job_output(started.data["job_id"], 10).data
+    state, output = _follow_to_the_end(executor, started.data["job_id"])
 
-    assert result["state"] == "exited with code 0", result["output"]
-    assert "git version" in result["output"]
+    assert state == "exited with code 0", output
+    assert "git version" in output
 
 
 def test_output_arrives_while_the_command_runs_when_the_pipe_stays_blocking(monkeypatch):
