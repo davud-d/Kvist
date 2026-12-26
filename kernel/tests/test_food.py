@@ -1016,6 +1016,7 @@ class Window:
 @pytest.fixture
 def cloud(food, monkeypatch):
     """The food order in Kvist Cloud. ``windows`` are those that opened, ``pages`` the order page's comings and goings."""
+    pytest.importorskip("fcntl", reason="cloud machines run Linux; the window's module needs fcntl")
     from kernel.food import cloud_window
 
     monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")

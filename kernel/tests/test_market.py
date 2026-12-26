@@ -474,6 +474,7 @@ def test_a_refusal_opens_nothing_and_the_cloud_asks_with_its_window(agent, monke
 @pytest.fixture
 def cloud(browser, monkeypatch, tmp_path):
     """Wildberries on a cloud machine; ``modes`` are the shapes of the windows that opened, ``person`` what they do."""
+    pytest.importorskip("fcntl", reason="cloud machines run Linux; the window's module needs fcntl")
     from kernel.food import cloud_window
 
     browser.signed_in, browser.modes, browser.purposes, browser.given_up = False, [], [], False
