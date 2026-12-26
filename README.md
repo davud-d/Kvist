@@ -21,6 +21,8 @@ Kvist is a coding agent for your project folder that works with the model you ch
 words; it reads the code, edits files, runs commands and checks the result. It asks before risky steps, and every file
 change can be undone.
 
+![Kvist reporting on the olympiad scoreboard it has just built, in the Space terminal interface](docs/media/kvist-space.png)
+
 ## Try it
 
 With Node.js installed, in your project folder:
