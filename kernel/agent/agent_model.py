@@ -1212,11 +1212,19 @@ def _skill_call_view(self, entry: dict[str, str]) -> dict[str, Any]:
 
 def _merge_tool_call_delta(calls: dict[int, dict[str, str]], piece: Any) -> None:
     index = getattr(piece, "index", None)
-    index = len(calls) if index is None else index
-    entry = calls.setdefault(index, {"id": f"call_{index}", "name": "", "arguments": ""})
-    if getattr(piece, "id", None):
-        entry["id"] = piece.id
+    call_id = getattr(piece, "id", None)
     function = getattr(piece, "function", None)
+    if index is None:
+        # Some gateways omit the index. Never guess between calls for an anonymous fragment.
+        if call_id:
+            index = next((i for i, call in calls.items() if call["id"] == call_id), None)
+        elif len(calls) == 1 and not getattr(function, "name", None):
+            index = next(iter(calls))
+        if index is None:
+            index = max(calls, default=-1) + 1
+    entry = calls.setdefault(index, {"id": f"call_{index}", "name": "", "arguments": ""})
+    if call_id:
+        entry["id"] = call_id
     if function is None:
         return
     # Some providers repeat the name on every fragment; only arguments stream.

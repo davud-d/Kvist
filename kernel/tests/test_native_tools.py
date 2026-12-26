@@ -428,6 +428,31 @@ def test_streamed_tool_call_fragments_are_reassembled(agent_factory):
     ]
 
 
+@pytest.mark.parametrize("first_index", [None, 1])
+def test_unindexed_tool_fragments_keep_their_call_ids(agent_factory, first_index):
+    agent = agent_factory(max_steps=1)
+
+    def chunk(call_id, name, arguments, index=None):
+        function = SimpleNamespace(name=name, arguments=arguments)
+        piece = SimpleNamespace(index=index, id=call_id, function=function)
+        return SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(tool_calls=[piece]))])
+
+    stream = [
+        chunk("c1", "read_file", '{"path": "', first_index),
+        chunk(None, None, "a"),
+        chunk("c2", "read_file", '{"path": "b'),
+        chunk("c1", None, '.py"}'),
+        chunk("c2", None, '.md"}'),
+    ]
+
+    turn = agent_model._native_turn_from_stream(agent, iter(stream), time.monotonic())
+
+    assert [(c.call_id, c.name, c.arguments) for c in calls_from_turn(turn)] == [
+        ("c1", "read_file", {"path": "a.py"}),
+        ("c2", "read_file", {"path": "b.md"}),
+    ]
+
+
 @pytest.mark.parametrize("streaming", [False, True])
 def test_native_usage_prefers_provider_totals_including_reasoning(agent_factory, streaming):
     usage = SimpleNamespace(
