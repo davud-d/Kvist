@@ -21,8 +21,6 @@ Kvist is a coding agent for your project folder that works with the model you ch
 words; it reads the code, edits files, runs commands and checks the result. It asks before risky steps, and every file
 change can be undone.
 
-![Kvist terminal agent working in Kitty](docs/media/terminal-working.png)
-
 ## Try it
 
 With Node.js installed, in your project folder:
