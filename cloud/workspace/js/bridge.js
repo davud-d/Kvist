@@ -211,7 +211,7 @@ async function history(taskId) {
   }
   seen.set(taskId, after);
   // Tasks from before the conversation was kept in the history have no first message in it.
-  if (events[0]?.event.type !== "user") events.unshift({ event: { type: "user", text: task.goal } });
+  if (events[0]?.event.type !== "user" && events[0]?.event.type !== "errand_run") events.unshift({ event: { type: "user", text: task.goal } });
   return { ok: true, has_more: false, events };
 }
 

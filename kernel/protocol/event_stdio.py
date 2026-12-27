@@ -25,6 +25,7 @@ from typing import ClassVar
 
 from kernel.agent import model_switch, person_name
 from kernel.agent.agent_state import DEFAULT_MAX_STEPS
+from kernel.agent.scheduled_run import run_errand
 from kernel.bestof.turns import TURN_COMMANDS, TurnResult, parse_turn_goal, run_turn, take_follow_up, turn_refusal
 from kernel.session import model_choice, session_worktree
 from kernel.session.agent_logging import read_session_document
@@ -623,7 +624,7 @@ def _queue_command(
                 )
             )
             return
-        if name == "resume" or name in TURN_COMMANDS:
+        if name == "resume" or name in TURN_COMMANDS or _is_errand(name):
             _queue_turn(session, goal_queue, gate, _RESUME if name == "resume" else _Command(name, args))
             return
         gate.busy = True
@@ -706,6 +707,19 @@ def _run_turn_command(session: EventSession, command: _Command, gate: _Gate, out
         detail = str(session.error).strip() or type(session.error).__name__
         event = _rejected(command.name, f"Command failed: {detail}")
     _write_event(event, out_stream)
+
+
+def _is_errand(name: str) -> bool:
+    """``scheduled-run <id>``: the cloud's server starts Kvist with it when a schedule is due (cloud_schedules)."""
+    return name == "scheduled-run" and os.getenv("KVIST_CLOUD_WORKSPACE") == "1"
+
+
+def _run_errand(session: EventSession, command: _Command, gate: _Gate, out_stream) -> None:
+    """A schedule's run as an ordinary turn: nobody typed the command, so nobody waits for a ``command_result``."""
+    schedule_id = " ".join(command.args).strip()
+    session.submit_call(lambda: run_errand(session.agent, schedule_id), turn=True)
+    _stream_events(session, out_stream)
+    _end_turn(gate, out_stream)
 
 
 def _resumable_session(agent) -> str | None:
@@ -851,6 +865,7 @@ def _serve_items(
             # The cloud runner closes stdin on turn_end but keeps reading stdout until exit.
             if os.getenv("KVIST_CLOUD_WORKSPACE") == "1":
                 session.agent.wait_for_session_title()
+                session.agent.finish_listening()
                 _stream_events(session, out_stream)
             return
         with gate.lock:
@@ -867,6 +882,9 @@ def _serve_items(
         elif item is _WAKE:
             if not gate.left:
                 _run_wake(session, gate, out_stream)
+        elif isinstance(item, _Command) and _is_errand(item.name):
+            _take_turn(session, gate)
+            _run_errand(session, item, gate, out_stream)
         elif isinstance(item, _Command) and item.name in TURN_COMMANDS:
             _take_turn(session, gate)
             _run_turn_command(session, item, gate, out_stream)

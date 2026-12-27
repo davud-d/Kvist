@@ -530,6 +530,18 @@ def test_nobody_is_listened_to_where_nobody_types_or_sees_what_is_noted(agent_fa
     assert heard == []
 
 
+@pytest.mark.parametrize(("answer", "listens"), [("on", True), ("off", False), ("", False)])
+def test_in_the_cloud_the_page_asks_and_her_answer_decides(agent_factory, heard, monkeypatch, answer, listens):
+    from kernel.config.user_config import get_memory_processing_allowed, get_memory_processing_refused
+
+    monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
+    monkeypatch.setenv("KVIST_CLOUD_MEMORY", answer)
+    _answering_agent(agent_factory).hear(MESSAGE)
+
+    assert bool(heard) is listens and get_memory_processing_allowed() is listens
+    assert get_memory_processing_refused() is (answer == "off")
+
+
 def test_only_an_agent_that_talks_with_the_person_reads_what_was_left(agent_factory, monkeypatch):
     begun = []
     monkeypatch.setattr(Listener, "begin", lambda self: begun.append(self))

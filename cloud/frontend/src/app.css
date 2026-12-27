@@ -526,6 +526,10 @@ dialog.tg-guide {
 .service:last-child { padding-bottom: 0; }
 .service p { margin: 0; }
 .service > [role="alert"] { grid-column: 1 / -1; }
+.errand { display: grid; gap: var(--s-2); padding: var(--s-3) 0; border-top: 1px solid var(--line); }
+.errand:first-child { margin-top: var(--s-2); }
+.errand:last-child { padding-bottom: 0; }
+.errand p { margin: 0; }
 .gmail .row { align-items: center; }
 .gmail .small { color: var(--dim); }
 .gmail-consent { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }

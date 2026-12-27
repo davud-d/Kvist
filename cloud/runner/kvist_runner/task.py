@@ -33,7 +33,7 @@ LINE_LIMIT = 16 * 1024 * 1024
 EXIT_WAIT_SECONDS = 30.0
 WATCH_SECONDS = 0.25
 # Kvist commands that are whole turns: their events, turn_end, then command_result (docs/UI_API.md, §8c).
-TURN_COMMANDS = frozenset({"best-of", "council"})
+TURN_COMMANDS = frozenset({"best-of", "council", "scheduled-run"})
 # Kvist says a command is done a moment before it takes the next one, and refuses a `resume` that comes in between.
 STILL_BUSY = "wait for it to finish"
 RESUME_TRIES = 20

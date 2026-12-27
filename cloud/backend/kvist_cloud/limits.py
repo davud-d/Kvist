@@ -130,8 +130,11 @@ def _has_run(db: Session, task: Task) -> bool:
 
     A task that waited for a slot was paused before Kvist ever saw it: told to resume, it finds nothing and fails.
     """
-    if task.pending_text:
-        return False
+    return not task.pending_text and was_up(db, task)
+
+
+def was_up(db: Session, task: Task) -> bool:
+    """Whether Kvist has ever said hello in this task, so that its conversation exists on the machine."""
     return db.scalar(select(TaskEvent.id).where(TaskEvent.task_id == task.id, TaskEvent.type == "hello")
                      .limit(1)) is not None
 
@@ -142,6 +145,7 @@ def resume_paused_for_hours(db: Session, user_id: int, settings: Settings) -> li
     The same steps the person's own "continue" takes (tasks.resume_task): can_run's refusals end it, admit decides
     whether the task starts or waits for a slot. Under the account's lock.
     """
+    from .errands import begin_again
     from .machines import machines_of, remote_builtin_refusal
     from .tasks import HOURS_MARKS, HOURS_OUT, HOURS_PAID, can_run
 
@@ -171,6 +175,7 @@ def resume_paused_for_hours(db: Session, user_id: int, settings: Settings) -> li
                     left.status_reason = HOURS_OUT
             break
         task.status_reason = ""
+        begin_again(db, task)
         task.resume_requested = _has_run(db, task)
         task.started_at = None
         admit(db, task)

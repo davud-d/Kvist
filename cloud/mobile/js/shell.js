@@ -19,6 +19,7 @@ import { effortOf, effortWord } from "./dial.js";
 import { markOf } from "./model-groups.js";
 import { imageGoal } from "./attachments.js";
 import { openPopover } from "./popover.js";
+import { afterTask, AGAIN, offeredTasks } from "./errand-words.js";
 import { duration, madeNames, titleOf, workSeconds, workTime, workedSeconds, wholeMinutes } from "./format.js";
 import { homeView } from "./home.js";
 import { lang, t } from "./i18n.js";
@@ -243,8 +244,37 @@ export function startShell(root, { go, onAuth }) {
             paintDone(dialog);
             toast(error.localized, "error");
           }
-        } }, t(label))))) : null);
+        } }, t(label))))) : offerAfter(task));
   }
+
+  /** One thing to ask under a finished answer: whether to remember, or whether to do this regularly. */
+  function offerAfter(task) {
+    const what = afterTask({ me: account.me, task, offered: offeredTasks() });
+    if (what === "again") {
+      offeredTasks(task.id);
+      return h("div", { class: "estimate-row" }, h("button", { type: "button", onclick: () => composer.insert(AGAIN[lang.current] ?? AGAIN.en) }, t("make errand")));
+    }
+    if (what !== "memory") return null;
+    const say = async (memory) => {
+      try {
+        account.me = await api("/api/me", { method: "PATCH", body: { memory } });
+        paintDone(null);
+      } catch (error) {
+        toast(error.localized, "error");
+      }
+    };
+    return h("div", { class: "estimate" }, h("span", { class: "estimate-q" }, t("memory ask")),
+      h("div", { class: "estimate-row" }, h("button", { type: "button", onclick: () => say("on") }, t("memory yes")),
+        h("button", { type: "button", onclick: () => say("off") }, t("memory no"))));
+  }
+
+  document.addEventListener("kvist:forget", (event) => {
+    if (!view.task) return;
+    post(`/api/tasks/${view.task.id}/forget`, { line_id: event.detail.line }).catch((error) => {
+      event.detail.failed();
+      toast(error.localized, "error");
+    });
+  });
 
   /** The time ran out under a task: the sheet comes up by itself, once for this pause. */
   const checkingTimeUp = new Set();

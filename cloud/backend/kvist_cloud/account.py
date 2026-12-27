@@ -33,6 +33,7 @@ from .models import (
     ApiKey,
     ChatGPTLogin,
     Dispute,
+    Errand,
     Export,
     FunnelEvent,
     Machine,
@@ -49,6 +50,8 @@ from .models import (
     Task,
     TaskEvent,
     TaskStatus,
+    TelegramLink,
+    TelegramNote,
     Upload,
     User,
 )
@@ -130,8 +133,9 @@ def _erase_work(app: FastAPI, db: Session, user_id: int) -> None:
     for export in db.scalars(select(Export).where(Export.user_id == user_id)):
         archive_path(app, export).unlink(missing_ok=True)
     for table in (Export, Project, Notification, Outbox, ChatGPTLogin, SearchUse, ModelKey, ApiKey, RegionSignal,
-                  Upload):
+                  Upload, Errand, TelegramLink):
         db.execute(delete(table).where(table.user_id == user_id))
+    db.execute(delete(TelegramNote).where(TelegramNote.task_id.in_(task_ids)))
     # The calls stay for the vendors' bills; the address and the prompt fingerprint were the person's own.
     db.execute(update(ModelCall).where(ModelCall.user_id == user_id).values(client_ip="", prefix_hash=""))
     db.execute(update(Dispute).where(Dispute.user_id == user_id).values(message="", resolution=""))
@@ -156,7 +160,8 @@ def _anonymize(user: User) -> None:
     user.model_base_url = user.model_name = user.model_headers_enc = user.model_header_names = ""
     user.chatgpt_enc = user.chatgpt_state = user.chatgpt_email = ""
     user.chatgpt_checked_at = None
-    user.timezone = ""
+    user.telegram_chat_id = user.telegram_task_id = None
+    user.timezone = user.memory = ""
     user.search_credits = 0
     user.is_admin = False
     user.terms_accepted_at = None

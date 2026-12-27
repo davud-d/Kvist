@@ -35,7 +35,7 @@ export function feedBlocks(items) {
 }
 
 // What was made for the person, and what went wrong, stay in sight when a turn folds.
-const staysOut = (block) => block.kind === "artifact" || block.kind === "question" || block.kind === "error" || block.tone === "error";
+const staysOut = (block) => block.kind === "artifact" || block.kind === "question" || block.kind === "remembered" || block.kind === "error" || block.tone === "error";
 
 /** Once a turn has its final report, what led to it becomes one {kind: "turn", blocks, seconds} block. */
 function foldTurns(blocks) {
@@ -49,7 +49,7 @@ function foldTurns(blocks) {
       out.push(...before.filter(staysOut));
     }
     out.push(block);
-    if (block.report || block.kind === "user") start = out.length;
+    if (block.report || block.kind === "user" || block.kind === "errand") start = out.length;
   }
   return out;
 }

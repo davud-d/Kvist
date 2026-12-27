@@ -7,7 +7,8 @@ that. This module only says what the cloud takes away, and why:
 * the cloud runs these itself or they would undo what it set up, so the core is started without them
   (``--commands-off``): the model key and provider, the machine, updates, the sandbox's rules, and the reports
   and resets that make sense only on a person's own computer;
-* the runner needs ``new``, ``session`` and ``resume`` to keep a task in its conversation, so the core keeps
+* the runner needs ``new``, ``session`` and ``resume`` to keep a task in its conversation, and the server starts an
+  errand with ``scheduled-run`` (errands.py), so the core keeps
   them, but a person cannot send them;
 * some belong to a plan: ``remote`` works on the person's own server, which is what the Remote plan is.
 """
@@ -31,7 +32,7 @@ CLOUD_OWNS = frozenset({
     "effort", "rename", "role", "update", "permissions", "machines", "export", "feedback", "bug", "rate",
 })
 # Kept in the core for the runner; never sent by a person.
-RUNNER_ONLY = frozenset({"new", "session", "resume"})
+RUNNER_ONLY = frozenset({"new", "session", "resume", "scheduled-run"})
 # A command of one plan only: elsewhere the core is started without it.
 PLAN_ONLY = {"remote": frozenset({"remote"})}
 

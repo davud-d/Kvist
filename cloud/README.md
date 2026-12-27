@@ -345,12 +345,20 @@ An identity fingerprint remains after deletion to prevent another preview.
 
 For Telegram, enable Business mode in BotFather. Set `TELEGRAM_BOT_NAME`, `TELEGRAM_BOT_TOKEN` and a random
 `TELEGRAM_WEBHOOK_SECRET`. Register `<PUBLIC_URL>/hooks/telegram` with setWebhook, passing that secret as
-`secret_token` and requesting `business_connection` and `business_message` updates. Open the bot, press Start,
+`secret_token` and requesting `message`, `business_connection` and `business_message` updates (register again if it was done without `message`, or the personal chat stays silent). Open the bot, press Start,
 connect it in Telegram Business with reply permission, then paste its single-use code within 10 minutes.
 After pairing, refresh the page when a contact writes. The server stores contact IDs, names and timestamps
 for the recipient list. Only private chats with an incoming message in the previous 24 hours are eligible.
 
-In the browser, open Settings → Telegram · Gmail (`/connections`), choose a dedicated Kvist chat and confirm
+The same bot is the person's own chat with Kvist (`telegram_chat.py`), with no need for Business: Settings → Telegram →
+Connect gives a one-time link for 15 minutes. Tasks can be given there; their answers and the errands' reports come
+there. `/new` begins a task, a reply to one of the bot's messages goes on with its task, `/stop` disconnects.
+
+Errands (`errands.py`) are work on a schedule. The person asks for one in a chat and the server keeps the schedule: when
+it is due, it wakes the machine and starts Kvist in the errand's own chat. Times follow the person's time zone; the
+plan's hours are spent as usual. Without hours a run is skipped; after three failures in a row the errand is paused.
+
+In the browser, open Settings → Automatic sending (`/connections`), choose a dedicated Kvist chat and confirm
 one recipient. Each new completed answer goes there automatically until stopped. The server sends plain text,
 without attachments or tool output. It does not monitor inboxes or generate replies to incoming messages.
 Check the latest status on the connections page. Ambiguous failures are not retried to avoid duplicates.

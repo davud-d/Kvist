@@ -6,6 +6,7 @@ import { h, modal, replace, skeleton } from "../dom.js";
 import { plansOpen, shortDate } from "../format.js";
 import { locale, rememberLocale, setLocale, t } from "../i18n.js";
 import { gmailCard } from "../gmail.js";
+import { errandsCard, memoryCard, telegramCard } from "../errands.js";
 import { servicesCard } from "../services.js";
 import { resetMachineDialog } from "../machinereset.js";
 import { errorBox } from "../ui.js";
@@ -71,8 +72,9 @@ export async function settingsScreen(root, { me, navigate }) {
     return;
   }
   replace(root, skeleton(5));
-  const [view, machines, services] = await Promise.all([
+  const [view, machines, services, errands, telegram] = await Promise.all([
     api("/api/billing/subscription"), api("/api/machines"), api("/api/services"),
+    api("/api/errands"), api("/api/telegram"),
   ]);
   const planBox = h("div.stack", { "aria-live": "polite" });
   const drawPlan = (current) => {
@@ -147,7 +149,10 @@ export async function settingsScreen(root, { me, navigate }) {
     appearanceCard(),
     h("section.card", { id: "language" }, h("h2.h3", {}, t("settings.langTitle")), language),
     h("section.card", { id: "plan" }, h("h2.h3", {}, t("settings.planTitle")), planBox),
+    errandsCard(errands),
+    telegram.available ? telegramCard(telegram) : null,
     servicesCard(services),
+    me ? memoryCard(me) : null,
     gmailCard(me?.gmail, me?.gmail_read),
     // Both windows belong to the workspace, which opens them by this address.
     h("section.card", { id: "keys" }, h("h2.h3", {}, t("settings.keysTitle")),
@@ -156,7 +161,7 @@ export async function settingsScreen(root, { me, navigate }) {
         h("a.btn.ghost", { href: "/workspace/?settings=sdk" }, t("settings.sdkKeys")))),
     h("section.card", { id: "account" }, h("h2.h3", {}, t("settings.accountTitle")),
       h("p.dim", {}, me?.github ? t("settings.signedInAs", { login: me.login }) : me?.name || (me?.google ? "Google" : "Apple")),
-      h("a.btn.ghost", { href: "/connections" }, "Telegram · Gmail"),
+      h("a.btn.ghost", { href: "/connections" }, t("settings.sending")),
       me?.github === false ? h("a.btn.ghost", { href: "/auth/github/login?link=1&next=/settings" }, "+ GitHub") : null,
       h("p", {}, h("button.btn.ghost", { type: "button", text: t("common.signOut"), onclick: signOut }))),
     h("section.card", { id: "machine" }, h("h2.h3", {}, t("settings.machineTitle")), machineBox)));

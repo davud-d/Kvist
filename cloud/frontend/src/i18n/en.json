@@ -383,6 +383,7 @@
     "disputeSent": "Sent. We will answer by email."
   },
   "settings": {
+    "sending": "Automatic sending",
     "title": "Settings",
     "planTitle": "Plan",
     "trialUntil": "Trial until {date}. After it, Start is ${price} a month, only if you choose it.",
@@ -418,12 +419,17 @@
     "machineTitle": "Machine"
   },
   "notify": {
+    "open": "Open the chat",
     "title": "Notifications",
     "buySearches": "Buy searches",
     "none": "Nothing new.",
     "label": "Notifications, {n} unread",
     "note": "Note: {note}",
     "kind": {
+      "errand_done": "The errand “{title}” is done.",
+      "errand_failed": "The errand “{title}” did not work out. The reason is in its chat.",
+      "errand_stopped": "The errand “{title}” failed three times in a row and is paused.",
+      "errand_skipped": "The errand “{title}” did not run: it could not start. Most often it means that the work time is used up.",
       "deletion_cancelled": "You signed in again, so your account will not be deleted.",
       "plan_granted": "An administrator gave you the {plan} plan until {date}.",
       "hours_granted": "An administrator added {time} of agent hours to your account.",

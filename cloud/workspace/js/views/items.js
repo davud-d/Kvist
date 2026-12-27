@@ -6,7 +6,8 @@ import { fill, h, icon, keyedList, spinner } from "../dom.js";
 import { workSummary } from "../feed.js";
 import { FOLD_MS, OUT_CUBIC_CSS } from "../folds.js";
 import { familyOf, highlightLine } from "../highlight.js";
-import { counted, t } from "../i18n.js";
+import { counted, lang, t } from "../i18n.js";
+import { runWords } from "../errand-words.js";
 import { renderMarkdown } from "../markdown.js";
 import { animate, enter, finished, playing } from "../motion.js";
 import { DownloadError, downloadFiles } from "../downloads.js";
@@ -497,6 +498,21 @@ function paintError(el, item) {
   fill(el, h("span", { class: "mark fail" }, icon("close", 16)), h("span", {}, item.text));
 }
 
+function paintErrand(el, item) {
+  el.className = "item item-errand";
+  fill(el, h("span", {}, runWords(item, lang.current)));
+}
+
+/** What Kvist noted about how the person likes to work, said as it happens; taking it back is a press. */
+function paintRemembered(el, item) {
+  el.className = "item item-remembered";
+  const undo = item.state === "undone" ? null : h("button", { type: "button", onclick: () => {
+    undo.disabled = true;
+    document.dispatchEvent(new CustomEvent("kvist:forget", { detail: { line: item.line_id, failed: () => (undo.disabled = false) } }));
+  } }, t("take back"));
+  fill(el, h("span", {}, `Kvist ${item.text}`), undo);
+}
+
 function paintNote(el, item) {
   el.className = `item item-note ${item.tone ?? "muted"}`;
   fill(el, h("span", {}, item.text));
@@ -597,6 +613,8 @@ const PAINT = {
   plan: paintPlan,
   error: paintError,
   note: paintNote,
+  errand: paintErrand,
+  remembered: paintRemembered,
   artifact: paintArtifact,
   files: paintFiles,
   question: paintAnswered,

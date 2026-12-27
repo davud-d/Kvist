@@ -5,15 +5,18 @@ import { h, modal, replace } from "./dom.js";
 import { dateTime, hoursMinutes, shortDate } from "./format.js";
 import { locale, t } from "./i18n.js";
 
+const p = (item) => item.params || {};
+
 export function noticeText(item) {
-  const p = item.params || {};
+  const { plan, until, minutes, count, title, note } = p(item);
   const text = t(`notify.kind.${item.kind}`, {
-    plan: p.plan ? t(`pricing.planNames.${p.plan}`) : "",
-    date: p.until ? shortDate(p.until, locale()) : "",
-    time: p.minutes ? hoursMinutes(p.minutes * 60, t) : "",
-    count: p.count ?? "",
+    plan: plan ? t(`pricing.planNames.${plan}`) : "",
+    date: until ? shortDate(until, locale()) : "",
+    time: minutes ? hoursMinutes(minutes * 60, t) : "",
+    count: count ?? "",
+    title: title ?? "",
   });
-  return p.note ? `${text} ${t("notify.note", { note: p.note })}` : text;
+  return note ? `${text} ${t("notify.note", { note })}` : text;
 }
 
 function openList(items, button) {
@@ -23,6 +26,7 @@ function openList(items, button) {
       ? h("ul.list", {}, items.map((item) => h("li", {},
           h("p", {}, item.read ? noticeText(item) : h("b", {}, noticeText(item))),
           h("p.small.dim", {}, dateTime(item.at, locale())),
+          p(item).session ? h("p", {}, h("a.btn.ghost", { href: `/workspace/s/${p(item).session}` }, t("notify.open"))) : null,
           item.kind === "search_quota"
             ? h("p", {}, h("a.btn.ghost", { href: "/dashboard#searches", "data-link": "", onclick: close },
                 t("notify.buySearches")))

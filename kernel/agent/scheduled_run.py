@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -67,8 +68,13 @@ def run_scheduled(agent: Any, fired: Fired) -> str:
     return text
 
 
+def run_errand(agent: Any, schedule_id: str) -> str:
+    """A run the cloud's server started this process for, in the chat that keeps the schedule's reports."""
+    return run_scheduled(agent, replace(agent.scheduler.claim(schedule_id), origin=agent.current_session))
+
+
 def _carry_out(agent: Any, fired: Fired, role: str | None) -> str:
-    when = datetime.fromtimestamp(fired.due_at).strftime("%Y-%m-%d %H:%M")
+    when = agent.scheduler._local(fired.due_at)
     late = ", late: Kvist was not running at that time" if fired.late else ""
     goal = SCHEDULED_RUN_GOAL.format(run=fired.run, id=fired.id, when=when, late=late, task=fired.task)
     agent._journal.begin_turn("", woken=True)

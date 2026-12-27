@@ -40,6 +40,9 @@
 .item-plan { padding: 16px 24px; background: var(--surface-2); border-radius: var(--r-md); }
 .item-plan .card-title { margin-bottom: 6px; }
 .item-note { font-size: var(--t-sm); color: var(--faint); }
+.item-errand { margin-top: 28px; text-align: center; font-size: var(--t-sm); color: var(--dim); }
+.item-remembered { font-size: var(--t-sm); color: var(--dim); }
+.item-remembered button { min-height: 32px; padding: 0 8px; background: none; border: 0; color: var(--text); font: inherit; cursor: pointer; }
 .item-error { display: flex; align-items: flex-start; gap: 10px; padding: 12px 16px; color: var(--err); background: var(--err-soft); border-radius: var(--r-md); }
 .item-artifact img, .artifact-image { max-width: 420px; display: block; border-radius: var(--r-md); }
 .artifact-caption { margin-top: 6px; font-size: var(--t-sm); color: var(--dim); }

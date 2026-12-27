@@ -130,7 +130,7 @@ from kernel.agent.shell_mode import (
     without_shell_output,
 )
 from kernel.plugins.plain_plugins import PluginError, expand as expand_plugin_command, typed_command as typed_plugin_command
-from kernel.agent.scheduler import Scheduler
+from kernel.agent.cloud_schedules import make_scheduler
 from kernel.plugins.skills import SkillManager
 from kernel.protocol import mentions
 from kernel.plugins.resources import Owner, ResourceManager
@@ -160,6 +160,7 @@ from kernel.session.session_titler import (
     GENERATION_TIMEOUT_SECONDS, REVIEW_TURNS, TitleReview, conversation_turns, generate_session_title, is_conversation_turn,
 )
 from kernel.config import self_update
+from kernel.config.user_config import cloud_memory_answer
 from kernel.tray.tray_link import TrayLink, is_terminal_host
 from kernel.protocol.ui import AgentUI
 from kernel.context.language_policy import resolve_response_language
@@ -420,7 +421,7 @@ class LocalAgent:
         self.executor.service_dir_factory = self._service_dir
         self.skills = SkillManager(self)
         self.helpers = None if self.is_helper else HelperManager(self)
-        self.scheduler = None if self.is_helper else Scheduler(self.session_workspace)
+        self.scheduler = None if self.is_helper else make_scheduler(self.session_workspace)
         self.images = ImageJobs()
         # kernel.food.order.FoodOrder, made when the food skill is first attached.
         self.food = None
@@ -1174,9 +1175,9 @@ class LocalAgent:
         self._listener.finish(*[thread for thread in [self._title_thread] if thread is not None])
 
     def _talks_with_the_person(self) -> bool:
-        """Whether there is somebody to listen to, who sees what is noted: the cloud's pages do not show it yet."""
+        """Whether there is somebody to listen to; in the cloud, one who has agreed to it on the page."""
         return (self.config.interactive and not (self.config.lite_mode or self.is_helper or self.unattended)
-                and os.environ.get("KVIST_CLOUD_WORKSPACE") != "1")
+                and (os.environ.get("KVIST_CLOUD_WORKSPACE") != "1" or cloud_memory_answer() is True))
 
     def undo_remembered(self, line_id: str = "") -> bool:
         """Take back a change of the person's page, the one ``line_id`` tells of or else the newest.

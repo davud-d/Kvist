@@ -21,6 +21,7 @@ from . import (
     chatgpt,
     commands,
     delivery,
+    errands,
     exports,
     ledger,
     limits,
@@ -33,6 +34,7 @@ from . import (
     search,
     services,
     tasks,
+    telegram_chat,
     updates,
     uploads,
 )
@@ -195,7 +197,8 @@ def start_message(app: FastAPI, db: Session, task: Task, chatgpt_access: dict | 
         "goal": task.pending_text or task.start_envelope or task.goal,
         "folder": project.folder if project is not None else "",
         "session": session,
-        "follow_up": bool(task.pending_text),
+        # An errand's first run opens its chat's conversation: there is none to go back to yet.
+        "follow_up": bool(task.pending_text) and (not errands.is_run(task.pending_text) or limits.was_up(db, task)),
         # A slash command for Kvist, not a message: one the person ran (tasks.post_command), or the sign-in above.
         "command": connecting or (bool(task.pending_text) and task.pending_command),
         # Kvist starts without what the cloud runs itself or the plan does not include (commands.py).
@@ -209,6 +212,8 @@ def start_message(app: FastAPI, db: Session, task: Task, chatgpt_access: dict | 
                else kvist_environment(user, key, headers)),
             **search.task_environment(settings, task.machine_id),
             **mail.task_environment(settings, user, task),
+            **errands.task_environment(app, task),
+            **({"KVIST_CLOUD_MEMORY": user.memory} if user.memory else {}),
         },
         **({"chatgpt": chatgpt_access} if chatgpt_access is not None else {}),
         "limits": {
@@ -297,6 +302,12 @@ async def dispatch(app: FastAPI, machine_id: int, known: set[int] | None = None)
             if not ledger.has_hours(db, task.user_id):
                 # Hours can run out between admission and start; Continue picks it up after a purchase.
                 tasks.apply_exit(task, "hours_exhausted")
+                app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
+                continue
+            can_do_errands = errands.FEATURE in app.state.gateway.features.get(machine_id, ())
+            if errands.is_run(task.pending_text) and not can_do_errands:
+                # An older runner would wait for ever for the end of a command it does not know.
+                tasks.apply_exit(task, "runner_outdated")
                 app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
                 continue
             message = start_message(app, db, task, access)
@@ -477,8 +488,11 @@ def _event(app: FastAPI, machine_id: int, message: dict) -> bool:
                 and task.final_message and task.outcome in {"done", "replied", "success", "completed"})
         if send:
             task.delivery_status = "sending"
+        told = telegram_chat.on_status(app, db, task, before)
     if send:
         spawn(app, delivery.deliver(app, task.id, task.delivery, task.final_message))
+    if told is not None:
+        spawn(app, telegram_chat.tell(app, *told))
     return before in limits.SLOT_HOLDERS and task.status not in limits.SLOT_HOLDERS
 
 
@@ -564,7 +578,9 @@ def _exit(app: FastAPI, machine_id: int, message: dict) -> int | None:
             # Stopped to switch Kvist's release, not paused: it goes on in the same session once the runner is back.
             # Only while this server has a switch under way: otherwise the claim is just a pause (PAUSE_REASONS).
             # Kvist may have been stopped before it saw the task: then there is nothing to resume.
-            task.resume_requested = before != TaskStatus.STARTING or limits._has_run(db, task)
+            errands.begin_again(db, task)
+            task.resume_requested = not task.pending_text and (
+                before != TaskStatus.STARTING or limits._has_run(db, task))
             task.started_at = None
             task.status_reason = ""
             limits.admit(db, task)
@@ -584,6 +600,9 @@ def _exit(app: FastAPI, machine_id: int, message: dict) -> int | None:
             spawn(app, dispatch(app, machine_id))
         if task.status != before:
             app.state.hub.publish(task.id, {"type": "task", "task": tasks.task_view(db, task)})
+        told = telegram_chat.on_status(app, db, task, before)
+        if told is not None:
+            spawn(app, telegram_chat.tell(app, *told))
         # A payment that landed while the pause was on its way found nothing paused to resume: do it now. Only then:
         # hours left but too few for a call would run into the same refusal again and again.
         if task.status == TaskStatus.PAUSED and task.status_reason == tasks.HOURS_PAID:

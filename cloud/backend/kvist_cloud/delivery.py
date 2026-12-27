@@ -18,6 +18,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, load_only
 
+from . import telegram_chat
 from .auth import app_http_client, ban_active, current_user
 from .db import get_db, lock_account, releases_lock, session_scope, utcnow
 from .errors import ApiError, not_found
@@ -143,6 +144,10 @@ async def webhook(request: Request, db: Session = Depends(get_db)):
     event = await request.json()
     connection = event.get("business_connection")
     message = event.get("business_message", {})
+    if "message" in event:
+        db.close()  # the chat opens its own; two at once would wait for each other's lock
+        await telegram_chat.on_message(request.app, int(event.get("update_id") or 0), event["message"])
+        return {"ok": True}
     cid = connection["id"] if connection else message.get("business_connection_id")
     if not cid:
         return {"ok": True}

@@ -419,6 +419,7 @@ def me(request: Request, user: User = Depends(signed_user)) -> dict[str, object]
         "name": user.name,
         "avatar_url": user.avatar_url,
         "locale": user.locale,
+        "memory": user.memory,
         "is_admin": is_admin(request.app.state.settings, user),
         "is_owner": is_owner(request.app.state.settings, user),
         "ban": ban_view(user),
@@ -463,14 +464,19 @@ async def github_repos(request: Request, user: User = Depends(current_user)) -> 
 
 
 class MeIn(InputModel):
-    locale: Literal["en", "ru"]
+    locale: Literal["en", "ru"] | None = None
+    # Whether Kvist may read what the person writes for what to remember about working with them.
+    memory: Literal["on", "off"] | None = None
 
 
 @router.patch("/api/me")
 def update_me(
     payload: MeIn, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> dict[str, object]:
-    user.locale = payload.locale
+    if payload.locale is not None:
+        user.locale = payload.locale
+    if payload.memory is not None:
+        user.memory = payload.memory
     db.commit()
     return me(request, user)
 

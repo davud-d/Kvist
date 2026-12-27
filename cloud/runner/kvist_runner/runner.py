@@ -32,7 +32,7 @@ from .workspace import WorkspaceError, prepare
 log = logging.getLogger("kvist_runner")
 VERSION = "0.1.0"
 # What this runner can do that older ones cannot; the server asks before it sends a message an old runner would drop.
-FEATURES = ["upload", "connections", "pages"]
+FEATURES = ["upload", "connections", "pages", "errands"]
 OUTBOX_LIMIT = 20_000
 FRAME_BACKLOG_LIMIT = 100
 MAX_MESSAGE_BYTES = 32 * 1024 * 1024

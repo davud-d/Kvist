@@ -497,13 +497,24 @@ def save_tray_enabled(enabled: bool, config_path: Path | None = None) -> None:
 MEMORY_PROCESSING_KEY = "memory_processing"
 
 
+def cloud_memory_answer() -> bool | None:
+    """In Kvist Cloud the question is asked and the answer kept by its pages; None while it was not answered."""
+    if os.environ.get("KVIST_CLOUD_WORKSPACE") != "1":
+        return None
+    return {"on": True, "off": False}.get(os.environ.get("KVIST_CLOUD_MEMORY", ""))
+
+
 def get_memory_processing_allowed(config_path: Path | None = None) -> bool:
     """Whether the person agreed to send filtered conversation events to the provider for memory extraction."""
+    if (answer := cloud_memory_answer()) is not None:
+        return answer
     return load_user_config(config_path).get(MEMORY_PROCESSING_KEY) is True
 
 
 def get_memory_processing_refused(config_path: Path | None = None) -> bool:
     """Whether the person said that nothing is to be sent for memory; not the same as never having been asked."""
+    if (answer := cloud_memory_answer()) is not None:
+        return not answer
     return load_user_config(config_path).get(MEMORY_PROCESSING_KEY) is False
 
 

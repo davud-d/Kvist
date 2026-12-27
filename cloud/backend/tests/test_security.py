@@ -126,6 +126,12 @@ FIELDS = [
     ("PUT", "/api/connections/1", {"target": "a@example.com"}, "target"),
     ("POST", "/api/connections/telegram", {"code": "temporary"}, "code"),
     ("PATCH", "/api/me", {"locale": "en"}, "locale"),
+    ("PATCH", "/api/me", {"memory": "on"}, "memory"),
+    ("PATCH", "/api/errands/1", {"paused": True}, "paused"),
+    ("PATCH", "/api/errands/1", {"timing": {"time": "09:00"}}, "timing"),
+    ("POST", "/api/tasks/1/forget", {"line_id": "ab12"}, "line_id"),
+    *[("POST", "/gateway/schedules", {"op": "add", "task": "x", "time": "09:00"}, k)
+      for k in ("op", "id", "task", "paused", "at", "time", "weekdays", "every_days", "every_minutes")],
     *[("POST", "/api/me/terms", {"terms": True, "privacy": True}, k) for k in ("terms", "privacy")],
     ("POST", "/api/me/delete", {"confirm": True}, "confirm"),
     *[("POST", "/api/auth/apple", {"identity_token": "a.b.c" * 5, "nonce": "n" * 20}, k)
@@ -271,7 +277,7 @@ def test_body_field_matrix_covers_every_api_input(app_factory):
     schema = app_factory().openapi()
     for path, operations in schema["paths"].items():
         normalized = path.replace("{task_id}", "1").replace("{dispute_id}", "1").replace("{user_id}", "1")
-        normalized = normalized.replace("{service}", "eda")
+        normalized = normalized.replace("{service}", "eda").replace("{errand_id}", "1")
         for method, operation in operations.items():
             body = operation.get("requestBody", {}).get("content", {}).get("application/json")
             if body is None:

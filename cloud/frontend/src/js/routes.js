@@ -2,7 +2,6 @@
 import { connectionsScreen } from "./screens/connections.js";
 import { dashboardScreen } from "./screens/dashboard.js";
 import { onboardingScreen } from "./screens/onboarding.js";
-import { settingsScreen } from "./screens/settings.js";
 import { startScreen } from "./screens/start.js";
 import { taskScreen } from "./screens/task.js";
 
@@ -12,6 +11,6 @@ export const routes = [
   { pattern: /^\/onboarding\/?$/, screen: onboardingScreen, title: "onboarding.title", nav: null, funnel: true },
   { pattern: /^\/dashboard\/?$/, screen: dashboardScreen, title: "nav.dashboard", nav: "/dashboard" },
   { pattern: /^\/tasks\/(\d+)\/?$/, screen: taskScreen, title: "task.goal", nav: null },
-  { pattern: /^\/settings\/?$/, screen: settingsScreen, title: "nav.settings", nav: "/settings" },
+  { pattern: /^\/settings\/?$/, screen: (root, ctx) => import("./screens/settings.js").then((m) => m.settingsScreen(root, ctx)), title: "nav.settings", nav: "/settings" },
   { pattern: /^\/admin\/?$/, screen: (root, ctx) => import("./screens/admin.js").then((m) => m.adminScreen(root, ctx)), title: "nav.admin", nav: "/admin" },
 ];

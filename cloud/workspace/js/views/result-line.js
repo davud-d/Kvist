@@ -4,6 +4,7 @@
 
 import { account, api, leftTime, shouldAskEstimate, timeIsOut, workedFor } from "../cloud.js";
 import { basename, fill, h } from "../dom.js";
+import { afterTask, AGAIN, offeredTasks } from "../errand-words.js";
 import { counted, lang, t } from "../i18n.js";
 import { toast } from "./toast.js";
 
@@ -40,7 +41,8 @@ function rememberAsked(asked) {
 /** The task as the account lists it, for the agent in view. */
 const taskOf = (agent) => account.tasks.find((item) => String(item.id) === agent?.session);
 
-export function mountResult() {
+/** `insert(text)` puts words in the task's field for the person to finish. */
+export function mountResult({ insert }) {
   const el = h("div", { class: "result-line", hidden: true });
   let shown = null;
   // Asked on this screen and still showing: a redraw must not take the question away, a reload must not bring it back.
@@ -60,6 +62,23 @@ export function mountResult() {
     task.human_estimate = bucket;
     paint(shown);
   }
+
+  async function remember(memory) {
+    try {
+      account.me = await api("/api/me", { method: "PATCH", body: { memory } });
+    } catch (error) {
+      toast(error.localized ?? String(error), "error");
+    }
+    paint(shown);
+  }
+
+  const OFFERS = {
+    again: (language) => h("div", { class: "estimate" },
+      h("button", { class: "btn flat", type: "button", onclick: () => insert(AGAIN[language] ?? AGAIN.en) }, t("make errand"))),
+    memory: () => h("div", { class: "estimate" }, h("span", { class: "dim" }, t("memory ask")),
+      h("button", { class: "btn flat", type: "button", onclick: () => remember("on") }, t("memory yes")),
+      h("button", { class: "btn flat", type: "button", onclick: () => remember("off") }, t("memory no"))),
+  };
 
   function paint(agent) {
     shown = agent;
@@ -81,15 +100,17 @@ export function mountResult() {
       open.add(task.id);
       rememberAsked(before.add(String(task.id)));
     }
+    const offer = asked ? "" : afterTask({ me: account.me, task, offered: offeredTasks() });
+    if (offer === "again") offeredTasks(task.id);
     // The account is refreshed every few seconds; buttons made again would slip from under the finger.
-    const shape = [task.id, language, line, asked].join("|");
+    const shape = [task.id, language, line, asked, offer].join("|");
     if (shape === drawn) return;
     drawn = shape;
     fill(el,
       h("p", {}, line),
       asked ? h("div", { class: "estimate" },
         h("span", { class: "dim" }, t("estimate ask")),
-        BUCKETS.map(([bucket, label]) => h("button", { class: "btn flat", type: "button", onclick: () => estimate(task, bucket) }, t(label)))) : null);
+        BUCKETS.map(([bucket, label]) => h("button", { class: "btn flat", type: "button", onclick: () => estimate(task, bucket) }, t(label)))) : OFFERS[offer]?.(language));
   }
 
   return { el, paint };

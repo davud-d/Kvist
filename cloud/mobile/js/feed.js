@@ -16,7 +16,7 @@ const TERMINAL_ACTIONS = new Set(["final_answer", "report_to_user", "refuse"]);
 // What shows the model is alive: the wait that warms the status line's colour starts over.
 const LIFE = new Set(["stream_chunk", "reasoning_chunk", "step", "action_result", "status"]);
 // Commands the cloud's runner sends to keep a task in its conversation (runner/kvist_runner/task.py).
-const RUNNER_COMMANDS = new Set(["new", "session", "resume"]);
+const RUNNER_COMMANDS = new Set(["new", "session", "resume", "scheduled-run"]);
 
 export function createFeed() {
   return {
@@ -198,6 +198,19 @@ export function reduce(feed, sent, { replay = false } = {}) {
     case "manifest":
       feed.mentions = ev.mentions;
       return;
+    case "errand_run":
+      // Nobody wrote: the schedule began this turn, and this line stands where the person's words would.
+      feed.askedAt = ev.at ?? (replay ? null : Date.now() / 1000);
+      push(feed, { kind: "errand", due_at: ev.due_at });
+      return;
+    case "remembered": {
+      const about = feed.items.findLast((item) => item.kind === "remembered" && item.line_id === ev.line_id);
+      if (about) {
+        Object.assign(about, { text: ev.message, state: ev.state });
+        touch(feed, about);
+      } else push(feed, { kind: "remembered", text: ev.message, line_id: ev.line_id, state: ev.state });
+      return;
+    }
     case "user":
       // A woken turn has a "user" event with no words; its time counts all the same.
       feed.askedAt = ev.at ?? (replay ? null : Date.now() / 1000);

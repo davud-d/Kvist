@@ -7,7 +7,7 @@ import { mountMentions } from "../mentions.js";
 import { activate, answer, mayRun, pause, runCommand, sendGoal, stopAll, wake } from "../actions.js";
 import { nextEnd, questionCard, stillOpen, takesWords } from "../questions.js";
 import { sessionOp } from "../bridge.js";
-import { account, canResume, onAccount, projectName, workedFor, workSeconds } from "../cloud.js";
+import { account, api, canResume, onAccount, projectName, workedFor, workSeconds } from "../cloud.js";
 import { fill, frameThrottle, h, icon, keyedList } from "../dom.js";
 import { joinDrafts, keepDraft, readDraft } from "../drafts.js";
 import { feedBlocks } from "../feed.js";
@@ -24,6 +24,8 @@ import { attachCommandHint, offeredCommands } from "./commands.js";
 import { makeOrb, orbState, setOrb, syncOrb } from "./orb.js";
 import { mountNotices } from "./notices.js";
 import { mountResult } from "./result-line.js";
+import { bracketSpan } from "../starters.js";
+import { toast } from "./toast.js";
 import { fieldMenus, runPicks } from "./run-picks.js";
 import { openRename } from "./settings-dialogs.js";
 
@@ -67,7 +69,20 @@ export function mountChat(root) {
   const banner = h("button", { class: "closed-bar", type: "button", hidden: true });
   const question = h("div", { class: "question" });
   const disclaimer = h("p", { class: "disclaimer" }, t("disclaimer"));
-  const result = mountResult();
+  const result = mountResult({ insert: (text) => {
+    write(joinDrafts(input.value, text));
+    const [from, to] = bracketSpan(text);
+    const start = input.value.length - text.length;
+    input.focus();
+    input.setSelectionRange(start + from, start + to);
+  } });
+  document.addEventListener("kvist:forget", (event) => {
+    if (!shownAgent) return;
+    api(`/api/tasks/${shownAgent.session}/forget`, { method: "POST", body: { line_id: event.detail.line } }).catch((error) => {
+      event.detail.failed();
+      toast(error.localized ?? String(error), "error");
+    });
+  });
   const dock = h("div", { class: "chat-bottom" }, question, result.el, composer, hint, banner, disclaimer);
   root.append(header, notices, h("div", { class: "session-body" }, feed, empty), dock);
   mountNotices(notices);

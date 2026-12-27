@@ -12,7 +12,9 @@ import * as native from "../native.js";
 import { openSheet, toast } from "../sheet.js";
 import { advancedSheet } from "./advanced.js";
 import { paySheet, plansSheet } from "./billing.js";
+import { errandsSheet } from "./errands.js";
 import { servicesSheet } from "./services.js";
+import { telegramSheet } from "./telegram.js";
 
 export function hoursCard(sub, closeSheet) {
   // A store app shows what the account has and sells nothing (native.storeBuild).
@@ -66,6 +68,15 @@ async function leaveNothing() {
   await forgetVisit();
 }
 
+async function setMemory(value, button) {
+  try {
+    account.me = await api("/api/me", { method: "PATCH", body: { memory: value } });
+    for (const other of button.parentElement.children) other.classList.toggle("on", other === button);
+  } catch (error) {
+    toast(error.localized, "error");
+  }
+}
+
 export function accountSheet({ go }) {
   const hours = h("div");
   let stop = () => {};
@@ -79,11 +90,15 @@ export function accountSheet({ go }) {
       return [
         hours,
         h("div", { class: "group" },
+          h("button", { class: "row", type: "button", onclick: () => errandsSheet({ go, leave: close }) },
+            icon("clock", 20), h("span", { class: "row-main" }, t("errands")), icon("chevron-right", 18)),
+          h("button", { class: "row", type: "button", onclick: telegramSheet },
+            icon("plane", 20), h("span", { class: "row-main" }, "Telegram"), icon("chevron-right", 18)),
           h("button", { class: "row", type: "button", onclick: () => servicesSheet({ go, leave: close }) },
             icon("bag", 20), h("span", { class: "row-main" }, t("food and shopping")), icon("chevron-right", 18)),
           native.inApp() ? null : h("a", { class: "row", href: "/connections?mobile=1" },
             account.me?.gmail != null ? h("img", { src: "/assets/gmail.svg", width: 22, height: 17, alt: "" }) : null,
-            "Telegram · Gmail"),
+            t("auto sending")),
           h("button", { class: "row", type: "button", onclick: () => advancedSheet({ go }) },
             icon("key", 20), h("span", { class: "row-main" }, t("advanced")), icon("chevron-right", 18))),
         h("div", { class: "group" },
@@ -95,6 +110,9 @@ export function accountSheet({ go }) {
                 close();
                 location.reload();
               } }, code.toUpperCase())))),
+          h("div", { class: "row static" }, icon("bookmark", 20), h("span", { class: "row-main" }, t("memory"), h("small", { class: "whole" }, t("memory about"))),
+            h("div", { class: "segments inline" }, ["on", "off"].map((value) => h("button", { type: "button", class: account.me?.memory === value ? "on" : "",
+              onclick: (event) => setMemory(value, event.currentTarget) }, t(`memory ${value}`))))),
           h("a", { class: "row", href: "/terms", onclick: (event) => { event.preventDefault(); native.open(`${location.origin}/terms`); } }, icon("file", 20), h("span", { class: "row-main" }, t("terms")), icon("external", 16)),
           h("a", { class: "row", href: "/privacy", onclick: (event) => { event.preventDefault(); native.open(`${location.origin}/privacy`); } }, icon("lock", 20), h("span", { class: "row-main" }, t("privacy row")), icon("external", 16))),
         h("button", { class: "row danger", type: "button", onclick: async () => {

@@ -25,6 +25,7 @@ from . import (
     chatgpt,
     commands,
     delivery,
+    errands,
     exports,
     finik,
     freedompay,
@@ -47,6 +48,7 @@ from . import (
     search,
     services,
     tasks,
+    telegram_chat,
     updates,
     uploads,
     wallet,
@@ -83,6 +85,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         asyncio.create_task(billing.sweep_forever(app)),
         asyncio.create_task(updates.sweep_forever(app)),
         asyncio.create_task(account.purge_forever(app)),
+        asyncio.create_task(errands.sweep_forever(app)),
     ]
     if isinstance(app.state.provider, Fleet):
         loops.append(asyncio.create_task(Rebalancer(app.state.provider, app.state.gateway).run()))
@@ -177,6 +180,8 @@ def create_app(
     app.include_router(screens.router)
     app.include_router(pages.router)
     app.include_router(services.router)
+    app.include_router(errands.router)
+    app.include_router(telegram_chat.router)
     app.include_router(billing.router)
     app.include_router(wallet.router)
     app.include_router(finik.router)

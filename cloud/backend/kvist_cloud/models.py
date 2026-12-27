@@ -89,6 +89,12 @@ class User(Base):
     gmail_read: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     telegram_connection: Mapped[str | None] = mapped_column(String(255), unique=True)
     telegram_chats: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # Their own private chat with Kvist's bot (telegram_chat.py), the task it goes on with, and the last update taken.
+    telegram_chat_id: Mapped[int | None] = mapped_column(BigInteger, unique=True, index=True, nullable=True)
+    telegram_task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    telegram_update: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    # Whether Kvist may read their words for what to remember: "on", "off", or "" while they have not been asked.
+    memory: Mapped[str] = mapped_column(String(3), default="", server_default="")
     apple_sub: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     apple_token_enc: Mapped[str] = mapped_column(Text, default="", server_default="")
     name: Mapped[str] = mapped_column(String(200), default="")
@@ -210,6 +216,27 @@ class TelegramPair(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
+class TelegramLink(Base):
+    """A one-time code in the link the person opens to join their Telegram to the account."""
+
+    __tablename__ = "telegram_links"
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class TelegramNote(Base):
+    """Which task a message of the bot's was about, so that a reply to it goes there."""
+
+    __tablename__ = "telegram_notes"
+
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    message_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    task_id: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class Subscription(Base):
     __tablename__ = "subscriptions"
 
@@ -303,6 +330,10 @@ class Task(Base):
     delivery: Mapped[str] = mapped_column(Text, default="", server_default="")
     delivery_status: Mapped[str] = mapped_column(String(20), default="", server_default="")
     mail_read: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # The chat an errand reports into (errands.py).
+    errand: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Written to from the person's Telegram: its answers go there too.
+    telegram: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # The public id opens the session only for its owner.
     public_id: Mapped[str] = mapped_column(String(24), unique=True, index=True, default=new_public_id)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
@@ -348,6 +379,35 @@ class Task(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class Errand(Base):
+    """Work done on a schedule (errands.py). Its reports live in a chat of its own, made by the first run."""
+
+    __tablename__ = "errands"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    instruction: Mapped[str] = mapped_column(Text)
+    # When it repeats: {"time", "weekdays" | "every_days" + "anchor"} or {"every_minutes"}; {} = once.
+    repeat: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    # None: a one-time errand whose time has passed.
+    next_run: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
+    # The occurrence the current (or last) run is for.
+    due_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # A run was started and has not ended; one paused for lack of hours is still this.
+    active: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    paused: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    runs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Failed runs in a row.
+    failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_run: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # done | failed | stopped | skipped, and the code of the reason for the last two kinds of trouble.
+    last_status: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    last_reason: Mapped[str] = mapped_column(String(60), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class TaskEvent(Base):

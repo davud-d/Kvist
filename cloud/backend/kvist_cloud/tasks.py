@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import re
+from dataclasses import replace
 from datetime import datetime
 from typing import Annotated, Literal
 from urllib.parse import urlparse
@@ -15,7 +16,7 @@ from pydantic import Field
 from sqlalchemy import event, func, select, update
 from sqlalchemy.orm import Session
 
-from . import commands, images, ledger
+from . import commands, errands, images, ledger
 from .auth import ban_active, current_user, session_value, user_from_cookie
 from .config import Settings
 from .db import get_db, lock_account, releases_lock, session_scope, utcnow
@@ -42,7 +43,7 @@ PERSISTED = frozenset(
         "message", "final", "error", "input_request", "input_closed", "stream_start", "stream_commit",
         "reasoning_start", "reasoning_commit", "usage", "session_title", "artifact", "helper", "skill",
         "turn_end", "wake", "command_result", "session", "notice", "sandbox_notice", "task_state", "user",
-        "manifest",
+        "manifest", "errand_run", "remembered",
     }
 )
 # The page needs commands and optional mention completions. The rest (providers, themes,
@@ -227,6 +228,7 @@ def task_view(db: Session, task: Task) -> dict[str, object]:
         "status": task.status,
         "reason": "" if task.status_reason == HOURS_PAID else task.status_reason,
         "files_made": task.files_made,
+        "errand": task.errand,
         # When the task last stopped to wait for the person: a window that opens once per pause keys on it.
         "paused_at": task.paused_at.isoformat() if task.paused_at else None,
         "human_estimate": task.human_estimate,
@@ -728,6 +730,7 @@ def _go_on(db: Session, task: Task) -> None:
     from .limits import _has_run, admit
 
     task.status_reason = ""
+    errands.begin_again(db, task)
     task.resume_requested = _has_run(db, task)
     task.started_at = None
     admit(db, task)
@@ -790,6 +793,25 @@ async def post_command(
     return await deliver(request.app, db, user, task, prepare_text(line), command=True)
 
 
+class ForgetIn(InputModel):
+    line_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+
+
+@router.post("/api/tasks/{task_id}/forget")
+async def forget_line(
+    task_id: RowId,
+    payload: ForgetIn,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Take back a line Kvist noted about the person, from the place in the chat that told of it."""
+    lock_account(db, user.id)
+    task = owned_task(db, user, task_id)
+    prepared = replace(prepare_text(f"/memory undo {payload.line_id}"), stored="")
+    return await deliver(request.app, db, user, task, prepared, command=True)
+
+
 async def send_held(app: FastAPI, machine_id: int, task_id: int) -> None:
     """The agent has begun its turn: what was written while it was starting goes to it, in order, and Kvist queues it.
 
@@ -840,6 +862,7 @@ def _take_up(db: Session, task: Task, message: dict) -> None:
     """A new run begins: with the words Kvist never got, if there are any, and `message` after them."""
     from .limits import _has_run
 
+    errands.give_way(db, task)
     unseen = task.pending_text
     if not unseen and task.status in (TaskStatus.PAUSED, TaskStatus.FAILED) and not _has_run(db, task):
         unseen = task.start_envelope or task.goal
@@ -851,6 +874,11 @@ def _take_up(db: Session, task: Task, message: dict) -> None:
         return
     first, *task.held_messages = [*task.held_messages, message]
     restart_with(db, task, first["text"], bool(first.get("command")))
+
+
+def _record_said(app: FastAPI, db: Session, task: Task, prepared: images.Prepared) -> None:
+    if prepared.stored:  # nothing for a button of the page's: the person said no words
+        record_user(app, db, task, prepared.stored)
 
 
 async def deliver(
@@ -871,7 +899,7 @@ async def deliver(
         task.held_messages and task.status in (TaskStatus.RUNNING, TaskStatus.WAITING_FOR_USER)
     ):
         keep(task, words)
-        record_user(app, db, task, prepared.stored)
+        _record_said(app, db, task, prepared)
         db.commit()
         return task_payload(db, task)
     if task.status in (TaskStatus.RUNNING, TaskStatus.WAITING_FOR_USER):
@@ -884,11 +912,11 @@ async def deliver(
         if not delivered:
             raise ApiError(503, "machine_offline", "The machine is not reachable. / Машина недоступна.")
         _catch_up(db, task)
-        record_user(app, db, task, prepared.stored)
+        _record_said(app, db, task, prepared)
         db.commit()
         return task_payload(db, task)
     _take_up(db, task, words)
-    record_user(app, db, task, prepared.stored)
+    _record_said(app, db, task, prepared)
     db.commit()
     await _dispatch(app, task.machine_id)
     return task_payload(db, task)
