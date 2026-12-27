@@ -503,7 +503,7 @@ def _settle(app: FastAPI, db: Session, errand: Errand, chat: Task | None) -> Non
         return
     reason = chat.status_reason if chat is not None else ""
     errand.last_status, errand.last_reason = "failed", reason
-    if reason == "hours_exhausted":
+    if reason in ("hours_exhausted", "daily_limit"):
         return  # not a fault of the errand's; the next one says it was skipped
     errand.failures += 1
     errand.paused = errand.failures >= MAX_FAILURES

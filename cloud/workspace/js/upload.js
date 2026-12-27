@@ -7,7 +7,7 @@ import { t } from "./i18n.js";
 export const MiB = 1024 * 1024;
 export const LIMITS = { fileBytes: 20 * MiB, perMessage: 50, perHour: 500, perHourBytes: 200 * MiB };
 // What Kvist reads (the server decides by the first bytes; the name only keeps the folder's other files out of the way).
-export const DOCUMENT_EXTENSIONS = ["pdf", "docx", "xlsx", "pptx", "odt", "ods", "odp", "csv", "txt", "png", "jpg", "jpeg"];
+export const DOCUMENT_EXTENSIONS = ["pdf", "docx", "xlsx", "pptx", "doc", "xls", "ppt", "odt", "ods", "odp", "csv", "txt", "png", "jpg", "jpeg"];
 export const DOCUMENT_ACCEPT = DOCUMENT_EXTENSIONS.map((ext) => `.${ext}`).join(",");
 
 /** Why a run stopped, where the page does something about it: the person pressed "cancel", is signed out, or has no time left. */

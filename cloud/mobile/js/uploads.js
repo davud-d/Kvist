@@ -6,8 +6,8 @@ import { api } from "./api.js";
 
 export const MAX_FILES = 10;
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
-// What the server accepts by its first bytes: PDF, Office Open XML, OpenDocument, plain text and CSV. Old .doc/.xls are not.
-const EXTENSIONS = ["xlsx", "docx", "pptx", "pdf", "csv", "txt", "odt", "ods", "odp"];
+// What the server accepts by its first bytes: PDF, Office Open XML, OpenDocument, plain text and CSV. The old .doc, .xls and .ppt too.
+const EXTENSIONS = ["xlsx", "docx", "pptx", "xls", "doc", "ppt", "pdf", "csv", "txt", "odt", "ods", "odp"];
 export const FILE_ACCEPT = EXTENSIONS.map((ext) => `.${ext}`).join(",");
 
 const extensionOf = (name) => String(name).split(".").pop().toLowerCase();

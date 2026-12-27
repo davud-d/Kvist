@@ -197,7 +197,7 @@
     "trialPrice": "Free",
     "cta": "Try it free",
     "note": "Free, no card. About {n} minutes of Kvist's work to try it.",
-    "fine": "We only see your name and email address.",
+    "fine": "From Google and Apple we get only your name and email address.",
     "githubLink": "Sign in with GitHub",
     "paidTitle": "What it costs",
     "paidLede": "You pay for the time Kvist works. While she waits for your answer, the time stands still.",
@@ -383,6 +383,7 @@
     "disputeSent": "Sent. We will answer by email."
   },
   "settings": {
+    "deleteAccount": "Delete the account",
     "sending": "Automatic sending",
     "title": "Settings",
     "planTitle": "Plan",

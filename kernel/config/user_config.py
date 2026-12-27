@@ -928,7 +928,7 @@ def ensure_provider_credentials(
         return current
 
     # Every start resolves the same values again; rewriting an unchanged config cost a durable write per start.
-    if any(stored.get(key) != value for key, value in changed_values.items()):
+    if not _keys_are_lent() and any(stored.get(key) != value for key, value in changed_values.items()):
         _update_user_config(save_credentials, config_path)
     return collected
 
@@ -1038,16 +1038,16 @@ def _resolve_secret(payload: dict[str, object], key_name: str) -> str | None:
     if key_name == USER_CONFIG_KEY:
         candidate_keys = USER_CONFIG_KEYS
 
-    for candidate_key in candidate_keys:
-        value = payload.get(candidate_key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
+    saved = next((value.strip() for value in map(payload.get, candidate_keys)
+                  if isinstance(value, str) and value.strip()), None)
+    given = next(filter(None, (os.getenv(name, "").strip() for name in _ENV_KEY_ALIASES.get(key_name, ()))), None)
+    return (given or saved) if _keys_are_lent() else (saved or given)
 
-    for env_name in _ENV_KEY_ALIASES.get(key_name, ()):
-        env_value = os.getenv(env_name, "").strip()
-        if env_value:
-            return env_value
-    return None
+
+def _keys_are_lent() -> bool:
+    """In Kvist Cloud each task brings a key of its own in the environment and it dies with the task: one saved by an
+    earlier task is refused by the provider."""
+    return os.environ.get("KVIST_CLOUD_WORKSPACE") == "1"
 
 
 # ── Custom provider CRUD ───────────────────────────────────────────────────

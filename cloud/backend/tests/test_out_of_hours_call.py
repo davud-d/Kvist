@@ -185,14 +185,15 @@ def test_on_a_remote_machine_only_what_works_on_a_built_in_model_pauses(world):
     assert here.state(waiting) == (TaskStatus.WAITING_FOR_USER, "")  # it asks the person, not the model
 
 
-def test_the_daily_limit_of_a_new_payer_is_not_the_end_of_the_hours(world):
+def test_the_daily_limit_of_a_new_payer_pauses_under_its_own_name(world):
+    """Not "hours are out": a payment would not lift it. Unpaused, the task would read as done with an English refusal."""
     here = world(plan="start", hours=50, model=OPUS)
     with here.scope() as db:
         entry = db.scalar(select(LedgerEntry))
         db.add(LedgerEntry(user_id=1, period_start=entry.period_start, kind=LedgerKind.MODEL_OVERAGE, seconds=-59_000))
     answer = here.call()
     assert (answer.status_code, answer.json()["error"]["type"]) == (402, "new_account_daily_limit")
-    assert here.state() == (TaskStatus.RUNNING, "") and here.sent == []
+    assert here.state() == (TaskStatus.RUNNING, "daily_limit") and len(here.sent) == 1
 
 
 # -- only calls in flight are in the way ------------------------------------------------------------------------

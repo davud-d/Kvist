@@ -6,7 +6,7 @@ import { h, modal, replace, skeleton } from "../dom.js";
 import { plansOpen, shortDate } from "../format.js";
 import { locale, rememberLocale, setLocale, t } from "../i18n.js";
 import { gmailCard } from "../gmail.js";
-import { errandsCard, memoryCard, telegramCard } from "../errands.js";
+import { deleteAccount, errandsCard, memoryCard, telegramCard } from "../errands.js";
 import { servicesCard } from "../services.js";
 import { resetMachineDialog } from "../machinereset.js";
 import { errorBox } from "../ui.js";
@@ -163,7 +163,8 @@ export async function settingsScreen(root, { me, navigate }) {
       h("p.dim", {}, me?.github ? t("settings.signedInAs", { login: me.login }) : me?.name || (me?.google ? "Google" : "Apple")),
       h("a.btn.ghost", { href: "/connections" }, t("settings.sending")),
       me?.github === false ? h("a.btn.ghost", { href: "/auth/github/login?link=1&next=/settings" }, "+ GitHub") : null,
-      h("p", {}, h("button.btn.ghost", { type: "button", text: t("common.signOut"), onclick: signOut }))),
+      h("p", {}, h("button.btn.ghost", { type: "button", text: t("common.signOut"), onclick: signOut })),
+      h("p", {}, h("button.btn.ghost", { type: "button", text: t("settings.deleteAccount"), onclick: deleteAccount }))),
     h("section.card", { id: "machine" }, h("h2.h3", {}, t("settings.machineTitle")), machineBox)));
   const target = document.getElementById(location.hash.slice(1));
   if (target && root.contains(target)) target.scrollIntoView();

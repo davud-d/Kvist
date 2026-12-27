@@ -92,10 +92,10 @@ export function paymentProblem(error) {
 }
 
 const PAUSE_REASONS = new Set(["hours_exhausted", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted",
-  "machine_sleeping", "machine_suspended", "core_updated", "agent_error", "user", "region_locked", "task_frozen", "no_model_for_remote"]);
+  "machine_sleeping", "machine_suspended", "core_updated", "agent_error", "user", "region_locked", "task_frozen", "no_model_for_remote", "daily_limit"]);
 
 // Failures the person can fix themselves, so the banner says how (the runner's reasons, kvist_runner/workspace.py).
-const FAILED_REASONS = new Set(["repo_access", "clone_failed"]);
+const FAILED_REASONS = new Set(["repo_access", "clone_failed", "model_unavailable"]);
 
 /**
  * The one line to show above the composer, or null. Most urgent first: a lost connection, then whatever stops the

@@ -819,3 +819,15 @@ def test_files_in_flight_count_against_the_hour(client_factory, engine, monkeypa
         uploads._release(user.id, 1)
         uploads._release(user.id, 1)
     assert uploads._reserved == {}
+
+
+def test_the_old_office_formats_are_known_by_what_is_inside():
+    def ole(stream: str) -> bytes:
+        return uploads.OLE_MAGIC + b"\0" * 504 + stream.encode("utf-16-le")
+
+    uploads.check_content("выписка.xls", ole("Workbook"))
+    uploads.check_content("договор.doc", ole("WordDocument"))
+    uploads.check_content("урок.ppt", ole("PowerPoint Document"))
+    for name, data in (("a.xls", ole("WordDocument")), ("a.doc", b"MZ" + ole("WordDocument")), ("a.msi", ole("Workbook"))):
+        with pytest.raises(ApiError):
+            uploads.check_content(name, data)

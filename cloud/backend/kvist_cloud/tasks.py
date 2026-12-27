@@ -53,7 +53,7 @@ MANIFEST_KEPT = ("slash_commands", "plugin_commands")
 PAUSE_REASONS = frozenset(
     {"hours_exhausted", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted",
      "machine_sleeping", "machine_suspended", "core_updated", "region_locked", "task_frozen",
-     "no_model_for_remote"}
+     "no_model_for_remote", "daily_limit"}
 )
 # The server's marks on a task it has asked to pause because the hours ran out (limits.py): asked, and paid for before
 # the pause has come. Kept until the run has ended (gateway._exit), so whichever way it ends, the task goes on after a
@@ -64,6 +64,7 @@ STOPPING = PAUSE_REASONS | HOURS_MARKS
 # A pause the person made stays theirs when the hours run out as well, or a release is switched: only they end it.
 LEAVES_A_PAUSE = (HOURS_OUT, "core_updated")
 # The core's own words when the model's provider answered with a client error (400-499) again and again.
+MODEL_AWAY = "Agent stopped: the model is unavailable."
 MODEL_REFUSED = re.compile(r"Failed to get model response: Error code: 4\d\d")
 
 
@@ -136,6 +137,8 @@ def apply_event(task: Task, event: dict) -> None:
         elif not out_of_hours and task.outcome == "incomplete" and MODEL_REFUSED.search(task.final_message):
             # The agent gave up because the model's provider kept refusing: a setting to fix, not a task to retry.
             _finish(task, TaskStatus.FAILED, "model_refused")
+        elif not task.status_reason and task.outcome == "incomplete" and task.final_message.startswith(MODEL_AWAY):
+            _finish(task, TaskStatus.FAILED, "model_unavailable")
         elif (task.status_reason in STOPPING or event.get("paused")
               or (task.status == TaskStatus.PAUSED and task.outcome == "incomplete")):
             _finish(task, TaskStatus.PAUSED, task.status_reason or "user")
@@ -405,6 +408,8 @@ class InputIn(InputModel):
     request_id: str = Field(min_length=1, max_length=200)
     value: str | None = Field(default=None, max_length=GOAL_LIMIT)
     approved: bool | None = None
+    # "Always allow": the approval holds for this kind of command in the project from now on.
+    remember: bool = False
 
 
 def owned_task(db: Session, user: User, task_id: int) -> Task:
@@ -617,7 +622,13 @@ def _file_writes(db: Session, task_id: int):
 
 def count_files_made(db: Session, task_id: int) -> int:
     """How many different files the task has written so far: the same number the changes list shows."""
-    return len({event["path"] for event in _file_writes(db, task_id)})
+    made = {event["path"] for event in _file_writes(db, task_id)}
+    ends = select(TaskEvent.payload).where(TaskEvent.task_id == task_id, TaskEvent.type == "turn_end")
+    for payload in db.scalars(ends):
+        for name in ("presentations", "documents"):  # written by a script, found by the runner
+            paths = payload.get(name)
+            made.update(path for path in (paths if isinstance(paths, list) else []) if isinstance(path, str))
+    return len(made)
 
 
 # What a person's own guess of the time a task would have cost them is worth, as a lower bound (spec 2.3): "under
@@ -944,6 +955,8 @@ async def answer_input(
     response: dict[str, object] = {"request_id": payload.request_id}
     if payload.approved is not None:
         response["approved"] = payload.approved
+        if payload.approved and payload.remember:
+            response["remember"] = True
     else:
         response["value"] = payload.value
     db.commit()

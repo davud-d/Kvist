@@ -18,7 +18,7 @@ def test_discover_only_recent_decks(tmp_path):
     (tmp_path / "out/Deck.PPTX").write_bytes(b"new")
     (tmp_path / "alias.odp").symlink_to(tmp_path / "old.ppt")
     (tmp_path / "index.html").touch()
-    assert slides.recent_decks(tmp_path, 2_000_000_000) == ["out/Deck.PPTX"]
+    assert slides.recent_files(tmp_path, 2_000_000_000)[0] == ["out/Deck.PPTX"]
 
 
 def test_preview_refuses_links_and_special_files(tmp_path):
@@ -50,3 +50,12 @@ def test_no_unconfined_fallback(tmp_path, monkeypatch):
     with pytest.raises(subprocess.CalledProcessError):
         slides.render_slides(tmp_path, Path("test.pptx"), tmp_path / "result")
     assert calls == ["bwrap"]
+
+
+def test_documents_a_script_made_are_found_and_its_helpers_are_not(tmp_path):
+    for name in ("Отчёт.xlsx", "Договор.docx", "счёт.pdf", "собрать.py", "~$Отчёт.xlsx"):
+        (tmp_path / name).write_bytes(b"new")
+    (tmp_path / "venv").mkdir()
+    (tmp_path / "venv" / "sample.csv").write_bytes(b"x")
+    decks, documents = slides.recent_files(tmp_path, 0)
+    assert decks == [] and sorted(documents) == ["Договор.docx", "Отчёт.xlsx", "счёт.pdf"]

@@ -161,10 +161,10 @@ test("the files a turn made stand under its answer; one deleted again is not amo
     { type: "user", text: "make them" },
     ...wrote(1, "a.txt"), ...wrote(2, "b.txt"), ...wrote(3, "b.txt", "delete_file"),
     { type: "final", message: "Done." },
-    { type: "turn_end", presentations: ["talk.pptx"] },
+    { type: "turn_end", presentations: ["talk.pptx"], documents: ["sums.xlsx"] },
   ], { replay: true });
   assert.equal(feed.items.at(-1).kind, "files");
-  assert.deepEqual(feed.items.at(-1).files, ["a.txt", "talk.pptx"]);
+  assert.deepEqual(feed.items.at(-1).files, ["talk.pptx", "sums.xlsx", "a.txt"], "what was asked for stands first");
   reduce(feed, { type: "turn_end" });
   assert.equal(feed.items.filter((i) => i.kind === "files").length, 1, "the next turn starts with none");
 });

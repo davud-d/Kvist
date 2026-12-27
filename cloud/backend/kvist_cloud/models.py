@@ -486,6 +486,8 @@ class CheckoutStatus:
     PENDING = "pending"
     PAID = "paid"
     REVOKED = "revoked"
+    # Given up on the payment page. Should the money come after all, it is applied.
+    CANCELLED = "cancelled"
     # Platega confirmed a payment that is not what we asked for, or money arrived that cannot be applied.
     # Nothing is credited; an operator looks at the log line with the checkout id.
     MISMATCH = "mismatch"

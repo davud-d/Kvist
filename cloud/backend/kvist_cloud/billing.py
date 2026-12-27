@@ -385,7 +385,7 @@ def apply_remote(db: Session, checkout: BillingCheckout, remote: dict, now: date
         log.error("billing: a status that is not a string for checkout %s", checkout.id)
         return
     if status == "CONFIRMED":
-        if checkout.status != CheckoutStatus.PENDING:
+        if checkout.status not in (CheckoutStatus.PENDING, CheckoutStatus.CANCELLED):
             return
         if not remote_matches(checkout, remote):
             checkout.status = CheckoutStatus.MISMATCH
@@ -396,6 +396,8 @@ def apply_remote(db: Session, checkout: BillingCheckout, remote: dict, now: date
             regions.record_payment(db, checkout.user_id, country, "platega", now)
     elif status in {"CANCELED", "CHARGEBACKED"} and checkout.status == CheckoutStatus.PAID:
         revoke(db, checkout)
+    elif status == "CANCELED" and checkout.status == CheckoutStatus.PENDING:
+        checkout.status = CheckoutStatus.CANCELLED
 
 
 async def sync_transaction(app: FastAPI, transaction_id: str) -> None:

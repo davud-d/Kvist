@@ -309,3 +309,61 @@ def test_an_old_runner_gets_no_errands(client_factory, engine, fake_provider):
         machine.send_json({"type": "hello", "tasks": [], "features": []})
         client.post("/api/tasks", json={"goal": "hi"})
         assert "KVIST_CLOUD_SCHEDULE_URL" not in received(machine, "start_task")["env"]
+
+
+# -- what the first critic found (Dec 28) --------------------------------------------------------
+
+
+def test_an_always_allow_reaches_kvist(cloud):
+    client, machine = cloud
+    task_id, _headers = ask_kvist(client, machine)
+    relay(machine, task_id, {"type": "input_request", "request_id": "r1", "kind": "confirm"})
+    relay(machine, task_id, {"type": "task_state", "state": "awaiting_input"})
+    eventually(lambda: client.get(f"/api/tasks/{task_id}").json()["status"] == TaskStatus.WAITING_FOR_USER)
+    answer = {"request_id": "r1", "approved": True, "remember": True}
+    assert client.post(f"/api/tasks/{task_id}/input", json=answer).status_code == 200
+    assert received(machine, "input_response")["response"] == answer
+
+
+def test_files_a_script_made_are_counted(cloud):
+    client, machine = cloud
+    task_id, _headers = ask_kvist(client, machine)
+    relay(machine, task_id, {"type": "final", "outcome": "done", "message": "Готово."})
+    relay(machine, task_id, {"type": "turn_end", "documents": ["Отчёт.xlsx"], "presentations": ["Урок.pptx"]})
+    eventually(lambda: client.get(f"/api/tasks/{task_id}").json()["files_made"] == 2)
+
+
+def test_a_model_that_did_not_answer_is_no_success(cloud):
+    client, machine = cloud
+    task_id, _headers = ask_kvist(client, machine)
+    relay(machine, task_id, {"type": "final", "outcome": "incomplete",
+                             "message": "Agent stopped: the model is unavailable. overloaded"})
+    eventually(lambda: client.get(f"/api/tasks/{task_id}").json()["status"] == TaskStatus.FAILED)
+    assert client.get(f"/api/tasks/{task_id}").json()["reason"] == "model_unavailable"
+
+
+def test_the_first_days_limit_pauses_and_says_so(cloud):
+    from types import SimpleNamespace
+
+    from kvist_cloud import limits
+
+    client, machine = cloud
+    task_id, _headers = ask_kvist(client, machine)
+    client.portal.call(limits.on_daily_limit, client.app, SimpleNamespace(task_id=task_id))
+    assert received(machine, "control")["action"] == "hours_exhausted"
+    relay(machine, task_id, {"type": "task_state", "state": "paused"})
+    leaves(machine, task_id, "hours_exhausted")
+    eventually(lambda: client.get(f"/api/tasks/{task_id}").json()["status"] == TaskStatus.PAUSED)
+    assert client.get(f"/api/tasks/{task_id}").json()["reason"] == "daily_limit"
+
+
+def test_files_can_be_taken_after_the_plan_ended(client_factory, engine, fake_provider):
+    from kvist_cloud.models import Machine, MachineStatus, Subscription, SubscriptionStatus
+
+    client = signed_in(client_factory, engine)
+    with in_db(engine) as db:
+        db.execute(update(Subscription).values(status=SubscriptionStatus.CANCELLED))
+        db.execute(update(Machine).values(status=MachineStatus.ASLEEP))
+    fake_provider.calls.clear()
+    assert client.post("/api/machines/1/export").status_code == 202
+    eventually(lambda: ("wake", "m1") in fake_provider.calls)

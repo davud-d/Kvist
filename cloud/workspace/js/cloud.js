@@ -228,7 +228,7 @@ const LOW_SHARE = 0.2;
 // What the notice about a paused task offers to do about it.
 const PAUSE_ACTIONS = { invalid_key: "key", hours_exhausted: "plan", region_locked: "model", no_model_for_remote: "model" };
 const MACHINE_REASONS = ["create_failed", "wake_failed", "wake_timeout", "sleep_failed", "delete_failed"];
-const PAUSE_REASONS = ["hours_exhausted", "region_locked", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted", "machine_sleeping", "machine_suspended", "task_frozen", "no_model_for_remote"];
+const PAUSE_REASONS = ["hours_exhausted", "region_locked", "provider_unavailable", "invalid_key", "command_time_limit", "machine_restarted", "machine_sleeping", "machine_suspended", "task_frozen", "no_model_for_remote", "daily_limit"];
 
 /**
  * What the person should be told before it bites: nothing to run on, hours nearly gone, the server in trouble, a
@@ -404,11 +404,11 @@ export async function refreshHours() {
 }
 
 /**
- * Back from the payment page with the time still out: the provider's notice may be on its way or lost, so the server is
- * asked to look the payment up itself.
+ * Back from the payment page: the provider's notice may be on its way or lost, so the server is asked to look the payment
+ * up itself. Also with some time left: a few minutes must not leave a paid plan waiting.
  */
 export async function lookForPayment() {
-  if (!timeIsOut(account.sub)) return;
+  if (!timeIsOut(account.sub) && !(await quietly("/api/billing/eligibility"))?.payment_pending) return;
   try {
     await api("/api/billing/sync", { method: "POST" });
   } catch (error) {

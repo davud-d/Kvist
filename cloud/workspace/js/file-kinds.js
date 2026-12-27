@@ -92,3 +92,7 @@ export function fileKind(path) {
 export const isPicture = (path) => typeof path === "string" && SHOWABLE.test(path);
 
 export const isDeck = (path) => typeof path === "string" && /\.(pptx?|odp)$/i.test(path);
+
+/** The files a script made in this turn, as the machine found them (turn_end): decks and other documents. */
+export const foundFiles = (ev) => [...[ev.presentations].flat().filter((path) => typeof path === "string" && isDeck(path)),
+  ...[ev.documents].flat().filter((path) => typeof path === "string")];

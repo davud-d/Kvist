@@ -146,6 +146,9 @@ ODF = {
     "ods": b"application/vnd.oasis.opendocument.spreadsheet",
     "odp": b"application/vnd.oasis.opendocument.presentation",
 }
+# The old Office formats: one container, told apart by the name of the stream that holds the document.
+OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+OLE = {"doc": ("WordDocument",), "xls": ("Workbook", "Book"), "ppt": ("PowerPoint Document",)}
 TEXT_EXTENSIONS = {"csv", "txt", "tsv"}
 # Tab, newline, carriage return and the printable range are text; the other control bytes (DEL too) are not.
 TEXT_BYTES = bytes([9, 10, 13, *range(32, 127), *range(128, 256)])
@@ -213,6 +216,9 @@ def check_content(path: str, data: bytes) -> None:
         return
     if extension in TEXT_EXTENSIONS and data and _is_text(data):
         return
+    if extension in OLE and data.startswith(OLE_MAGIC):
+        if any(name.encode("utf-16-le") in data for name in OLE[extension]):
+            return
     if extension in OOXML and data.startswith(b"PK"):
         names = _zip_names(data, extension)
         if "[Content_Types].xml" in names and any(name.startswith(OOXML[extension]) for name in names):

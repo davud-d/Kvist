@@ -9,7 +9,7 @@
 import { parseImageGoal } from "./envelope.js";
 import { lang } from "./i18n.js";
 import { inToolWords } from "./tool-words.js";
-import { isDeck } from "./web/file-kinds.js";
+import { foundFiles } from "./web/file-kinds.js";
 
 // The answer itself is the last action of a response; the core sends no result for it, so it is no card.
 const TERMINAL_ACTIONS = new Set(["final_answer", "report_to_user", "refuse"]);
@@ -147,9 +147,10 @@ function noteMade(feed, call, delta) {
   else if (delta) feed.made.delete(call.path);
 }
 
-function showMade(feed, presentations) {
-  for (const path of Array.isArray(presentations) ? presentations : []) if (isDeck(path)) feed.made.add(path);
-  if (feed.made.size) push(feed, { kind: "files", files: [...feed.made], taskId: feed.task?.id });
+function showMade(feed, ev) {
+  // The documents first: what the person asked for stands above the script that made it.
+  const files = new Set([...foundFiles(ev), ...feed.made]);
+  if (files.size) push(feed, { kind: "files", files: [...files], taskId: feed.task?.id });
   feed.made = new Set();
 }
 
@@ -348,7 +349,7 @@ export function reduce(feed, sent, { replay = false } = {}) {
       return;
     case "turn_end":
       settleStreams(feed);
-      showMade(feed, ev.presentations);
+      showMade(feed, ev);
       feed.dialogs = [];
       for (const call of feed.calls.values()) {
         if (call.phase !== "run") continue;

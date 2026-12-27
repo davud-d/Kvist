@@ -1,5 +1,11 @@
 // Both documents need the saved colours before their first paint, including history restores.
 (() => {
+  // A phone has a page of its own; an address with a question in it (a sign-in, a setting) is answered only here.
+  const place = /^\/workspace(\/(?:[sp]\/[^/]+)?)?$/.exec(location.pathname);
+  if (place && !location.search && matchMedia("(max-width: 640px) and (pointer: coarse)").matches) {
+    location.replace(`/m${place[1] || "/"}`);
+    return;
+  }
   function applyAppearance() {
     let prefs;
     try {

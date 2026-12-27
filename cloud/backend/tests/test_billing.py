@@ -303,6 +303,21 @@ def test_a_platega_outage_during_a_callback_asks_for_a_retry(client_factory):
 # -- reversals -------------------------------------------------------------------------------------
 
 
+def test_a_payment_given_up_is_no_longer_waited_for(client_factory, engine):
+    client, platega = paid_client(client_factory)
+    first = client.post("/api/billing/checkout", json={"plan": "start"}).json()["redirect"]
+    row = checkout_row(engine)
+    platega.pay(row.transaction_id, "CANCELED")
+    client.post("/api/billing/sync")
+    assert checkout_row(engine).status == CheckoutStatus.CANCELLED
+    assert client.get("/api/billing/eligibility").json()["payment_pending"] is False
+    assert client.post("/api/billing/checkout", json={"plan": "start"}).json()["redirect"] != first
+    # The money came after all: it is not lost.
+    platega.pay(row.transaction_id)
+    callback(client, row.transaction_id)
+    assert balance(engine) == 50 * 3600
+
+
 @pytest.mark.parametrize("status", ["CHARGEBACKED", "CANCELED"])
 def test_a_charged_back_plan_stops_working_and_cannot_come_back(client_factory, engine, status):
     client, platega = paid_client(client_factory)

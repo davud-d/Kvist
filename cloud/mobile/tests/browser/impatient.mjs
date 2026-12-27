@@ -696,13 +696,13 @@ only("m", "a file too large, a file of another kind and a name the server refuse
   await documents(page).setInputFiles({ name: "big.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(20 * 1024 * 1024 + 1, 32) });
   const large = await said(page);
   await page.evaluate(() => document.getElementById("toasts").replaceChildren());
-  await documents(page).setInputFiles({ name: "contract.doc", mimeType: "application/msword", buffer: Buffer.from("x") });
+  await documents(page).setInputFiles({ name: "contract.exe", mimeType: "application/octet-stream", buffer: Buffer.from("x") });
   const other = await said(page);
   await page.evaluate(() => document.getElementById("toasts").replaceChildren());
   await documents(page).setInputFiles(csv(`${"x".repeat(130)}.csv`));
   await page.locator(".toast.error").waitFor();
   const name = await said(page);
-  return { bug: !/20 MB/.test(large) || !/contract\.doc: .*another kind/.test(other) || !/name/i.test(name) || await page.locator(".filechip").count() !== 0,
+  return { bug: !/20 MB/.test(large) || !/contract\.exe: .*another kind/.test(other) || !/name/i.test(name) || await page.locator(".filechip").count() !== 0,
     saw: JSON.stringify([large, other, name]) };
 });
 

@@ -137,3 +137,17 @@ def test_the_command_is_a_turn_and_only_in_the_cloud(agent_factory, server, monk
     monkeypatch.delenv("KVIST_CLOUD_WORKSPACE")
     [refused] = [event for event in serve() if event["type"] == "command_result"]
     assert refused["ok"] is False
+
+
+def test_a_task_in_the_cloud_uses_its_own_key_and_leaves_none(tmp_path, monkeypatch):
+    from kernel.config.user_config import ensure_provider_credentials, load_user_config
+
+    path = tmp_path / "config.json"
+    monkeypatch.setenv("KVIST_CLOUD_WORKSPACE", "1")
+    path.write_text(json.dumps({"deepseek_api_key": "of-the-first-task"}), encoding="utf-8")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "of-this-task")
+    given = ensure_provider_credentials("deepseek", "m", ("deepseek_api_key",), path)
+    assert given["deepseek_api_key"] == "of-this-task"
+    assert load_user_config(path)["deepseek_api_key"] == "of-the-first-task"
+    monkeypatch.delenv("KVIST_CLOUD_WORKSPACE")
+    assert ensure_provider_credentials("deepseek", "m", ("deepseek_api_key",), path)["deepseek_api_key"] == "of-the-first-task"

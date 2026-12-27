@@ -32,6 +32,15 @@ export const STARTERS = [
     ],
   },
   {
+    id: "study",
+    label: { ru: "Учёба", en: "Study" },
+    lines: [
+      { ru: "Сделай презентацию на [10] слайдов на тему [фотосинтез]: на слайдах коротко, что говорить — в заметках", en: "Make a [10]-slide presentation about [photosynthesis]: few words on the slides, what to say in the notes", photo: false },
+      { ru: "Объясни тему [интегралы] простыми словами и составь 10 вопросов с ответами, чтобы проверить себя, в Word", en: "Explain [integrals] in plain words and write 10 questions with answers to test myself, in Word", photo: false },
+      { ru: "Составь план подготовки к экзамену по [истории] до [20 января], по дням, в Excel", en: "Make a day-by-day plan to prepare for the [history] exam by [20 January], in Excel", photo: false },
+    ],
+  },
+  {
     id: "business",
     label: { ru: "Бизнес", en: "Business" },
     lines: [
@@ -56,6 +65,7 @@ export const AFTER_UPLOAD = {
   accounting: { ru: "Сверь эти две выписки и покажи, каких платежей нет в одной из них", en: "Compare these two statements and show which payments are missing from one of them" },
   clinic: { ru: "Из этой выгрузки записей посчитай, сколько пациентов не пришли в декабре, по врачам", en: "From this export of appointments, count how many patients did not show up in December, by doctor" },
   shop: { ru: "Найди в этом остатке товары, которые не продавались 60 дней", en: "Find the items in this stock list that have not sold in 60 days" },
+  study: { ru: "Сделай презентацию по этому файлу: [10] слайдов, на слайдах коротко", en: "Make a presentation from this file: [10] slides, few words on them" },
   business: { ru: "Прочитай этот договор и выпиши сроки, штрафы и что мы обязаны сделать", en: "Read this contract and list the deadlines, penalties and what we are obliged to do" },
   home: { ru: "Разбери эти квитанции за квартиру: за что сколько и что выросло", en: "Go through these utility bills: what each part costs and what went up" },
 };

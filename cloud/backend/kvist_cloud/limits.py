@@ -216,6 +216,12 @@ async def on_call_refused(app: FastAPI, caller: Caller) -> None:
         await _pause_for_hours(app, Task.id.in_(task_ids))
 
 
+async def on_daily_limit(app: FastAPI, caller: Caller) -> None:
+    """A new payer has spent today's share on built-in models: the task waits for the person, and says why."""
+    if caller.task_id is not None:
+        await _pause_for_hours(app, Task.id == caller.task_id, Task.status.in_(TaskStatus.ACTIVE), reason="daily_limit")
+
+
 def _may_be_built_in(db: Session, task_id: int) -> bool:
     """Whether a Remote task may be the one on a built-in model, by what its Kvist said at hello. A task on the
     person's own DeepSeek or Anthropic key with a model of the same name looks the same."""
@@ -245,18 +251,18 @@ async def _ask_to_pause(app: FastAPI, machine_id: int, task_id: int) -> None:
     await app.state.gateway.send(machine_id, {"type": "control", "task_id": task_id, "action": "hours_exhausted"})
 
 
-async def _pause_for_hours(app: FastAPI, *which: ColumnElement[bool]) -> None:
+async def _pause_for_hours(app: FastAPI, *which: ColumnElement[bool], reason: str = "hours_exhausted") -> None:
     with session_scope(app.state.session_factory) as db:
         # A task the person is cancelling stays cancelled: marked, it would come back with the next payment.
         # One that has not been sent to its machine has no run to pause: the dispatch looks at the hours itself, and a
         # mark left on it would keep the pause it needs later from being asked for.
         running = list(db.scalars(select(Task).where(
-            *which, Task.status_reason.not_in(("hours_exhausted", "cancelled")),
+            *which, Task.status_reason.not_in(("hours_exhausted", "daily_limit", "cancelled")),
             or_(Task.status != TaskStatus.STARTING, Task.started_at.is_not(None)))))
         for task in running:
             if task.status_reason != "user":  # a pause the person asked for stays theirs: a payment does not end it
-                task.status_reason = "hours_exhausted"
+                task.status_reason = reason
         targets = [(task.machine_id, task.id) for task in running]
     for machine_id, task_id in targets:
-        log.info("task %s: hours are over, pausing", task_id)
+        log.info("task %s: pausing (%s)", task_id, reason)
         await _ask_to_pause(app, machine_id, task_id)

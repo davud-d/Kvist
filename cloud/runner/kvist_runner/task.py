@@ -21,7 +21,7 @@ from .config import RunnerConfig
 from .guard import provider_trouble, scrub, with_machine_limits
 from .pages import PageRelay
 from .screens import ScreenRelay
-from .slides import recent_decks
+from .slides import recent_files
 from .workspace import WorkspaceError, prepare
 
 log = logging.getLogger("kvist_runner.task")
@@ -304,10 +304,12 @@ class TaskProcess:
             event = self.pages.sanitize(event)
         if event.get("type") == "turn_end":
             now = time.time_ns()
-            decks = await asyncio.to_thread(recent_decks, self._workdir, self._deck_since)
+            decks, documents = await asyncio.to_thread(recent_files, self._workdir, self._deck_since)
             self._deck_since = now
             if decks:
                 event["presentations"] = [scrub(path, self._secrets) for path in decks]
+            if documents:
+                event["documents"] = [scrub(path, self._secrets) for path in documents]
         event = self._with_thought(event)
         self._emit({"type": "event", "task_id": self.task_id, "event": event})
         await self._track(event)

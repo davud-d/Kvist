@@ -18,17 +18,25 @@ FORMATS = {
 }
 
 
-def recent_decks(root: Path, since: int) -> list[str]:
-    """Generators write binary decks outside the core's text-file tools."""
+# What else a person asks for as a file. Scripts and data that only served the work are not here.
+DOCUMENTS = (".xlsx", ".xls", ".ods", ".csv", ".docx", ".doc", ".odt", ".pdf")
+SKIPPED_FOLDERS = frozenset({"node_modules", "target", "venv", "site-packages", "__pycache__"})
+MAX_FOUND = 32
+
+
+def recent_files(root: Path, since: int) -> tuple[list[str], list[str]]:
+    """The decks and the other documents changed since: a script writes them past the core's own file tools."""
+    decks: list[str] = []
+    documents: list[str] = []
     if root.is_symlink():
-        return []
-    decks = []
+        return decks, documents
     remaining = 20000
     for folder, dirs, names in os.walk(root):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in {"node_modules", "target"}]
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in SKIPPED_FOLDERS]
         remaining -= len(names) + len(dirs)
         for name in names:
-            if name.startswith((".", "~$")) or not name.lower().endswith(tuple(FORMATS)):
+            suffix = os.path.splitext(name)[1].lower()
+            if name.startswith((".", "~$")) or not (suffix in FORMATS or suffix in DOCUMENTS):
                 continue
             path = Path(folder) / name
             relative = path.relative_to(root).as_posix()
@@ -37,15 +45,15 @@ def recent_decks(root: Path, since: int) -> list[str]:
             try:
                 info = path.lstat()
             except OSError as error:
-                log.debug("Deck changed during scan: %s", error)
+                log.debug("File changed during scan: %s", error)
                 continue
             if stat.S_ISREG(info.st_mode) and info.st_mtime_ns >= since:
-                decks.append(relative)
-            if len(decks) >= 32:
-                return decks
+                (decks if suffix in FORMATS else documents).append(relative)
+            if len(decks) + len(documents) >= MAX_FOUND:
+                return decks, documents
         if remaining <= 0:
             break
-    return decks
+    return decks, documents
 
 
 # Only the selected document enters the sandbox. The private profile and pages die with it.

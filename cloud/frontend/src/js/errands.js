@@ -2,7 +2,7 @@
 // whether she may remember how they like to work.
 import { api } from "./api.js";
 import { h, modal, replace } from "./dom.js";
-import { workTime } from "./format.js";
+import { shortDate, workTime } from "./format.js";
 import { locale, t } from "./i18n.js";
 import { errorBox } from "./ui.js";
 import { monthWords, repeatWords, stateWords } from "../../../mobile/js/errand-words.js";
@@ -82,6 +82,26 @@ export function telegramCard(state) {
   return h("section.card", { id: "telegram" }, h("h2.h3", {}, "Telegram"),
     h("p.dim", {}, tr("Your own chat with Kvist: give her tasks there, and get the answers and the reports of errands.",
       "Личный чат с Kvist: пишите ей задачи, а она пришлёт ответы и отчёты по поручениям.")), box, problem);
+}
+
+/** Leaving for good: asked here once more, and undone by signing in again before the date. */
+export function deleteAccount() {
+  modal((close) => {
+    const box = h("div.stack");
+    const problem = h("div", { role: "alert" });
+    replace(box, h("h2.h3", {}, tr("Delete the account?", "Удалить аккаунт?")),
+      h("p", {}, tr("Chats, files, errands and your server will be erased, and the remaining hours are lost. Sign in again before the date we name, and the account stays.",
+        "Чаты, файлы, поручения и ваш сервер будут стёрты, оставшиеся часы пропадут. Если войти снова до названной даты, аккаунт останется.")), problem,
+      h("div.row", {},
+        action(tr("Delete", "Удалить"), problem, async () => {
+          const { erase_after: after } = await api("/api/me/delete", { method: "POST", body: { confirm: true } });
+          const date = shortDate(after, locale());
+          replace(box, h("p", {}, tr(`The account will be erased on ${date}.`, `Аккаунт будет стёрт ${date}.`)),
+            h("div.row", {}, h("a.btn", { href: "/" }, tr("Close", "Закрыть"))));
+        }, "danger"),
+        h("button.btn.ghost", { type: "button", autofocus: true, onclick: close }, tr("Keep", "Оставить"))));
+    return box;
+  });
 }
 
 export function memoryCard(me) {

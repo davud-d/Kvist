@@ -421,6 +421,8 @@ async def _handle(request: Request, wire: str) -> Response:
         if (reservation.status, reservation.code) == (402, "hours_exhausted"):
             # Before the answer: the core ends its run on it, and that end must read as a pause for hours.
             await limits.on_call_refused(app, caller)
+        elif (reservation.status, reservation.code) == (402, "new_account_daily_limit"):
+            await limits.on_daily_limit(app, caller)
         return _api_error(wire, reservation)
     held = reservation_micros(admitted.spec, prepared.input_estimate, prepared.max_tokens)
     payee = admitted.routes[0].payee

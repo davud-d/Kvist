@@ -156,7 +156,8 @@ async def _start(
         await app.state.gateway.send(machine.id, message)
     else:
         # Asleep: wake it; the request goes out when its runner connects.
-        spawn(app, wake(app, machine.id))
+        # Whoever takes their own files needs no plan for it.
+        spawn(app, wake(app, machine.id, for_work=False))
     return export_view(export)
 
 
