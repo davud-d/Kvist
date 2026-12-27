@@ -233,7 +233,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         "ask on the terminal unless --yes is given.",
     )
     parser.add_argument("--skill", help="Skill id for --skill-op.")
-    parser.add_argument("--skill-path", help="Package folder for --skill-op install.")
+    parser.add_argument("--skill-path", help="Package folder for --skill-op install; a skill of Claude Code, Codex or OpenCode is translated.")
     parser.add_argument("--skill-version", help="Version for --skill-op remove-version.")
     parser.add_argument("--yes", action="store_true", help="Confirm --skill-op approve/install-deps without asking.")
     parser.add_argument("--language", choices=("en", "ru"), help="Language of --skill-op texts.")
@@ -252,7 +252,14 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--blender", nargs="?", const="", metavar="FILE.blend",
                         help="Open a live Blender window with this terminal. / Открыть Blender вместе с терминалом.")
     parser.add_argument("--mcp-name", help="Server name for --mcp-op add/remove.")
-    parser.add_argument("--mcp-payload", help="JSON server definition for --mcp-op add.")
+    parser.add_argument("--mcp-payload", help="JSON server definition for --mcp-op add; one written for Claude Code or OpenCode works too.")
+    parser.add_argument(
+        "--agents-op",
+        choices=("list", "follow", "unfollow"),
+        help="Skills and MCP servers of Claude Code, Codex and OpenCode on this computer: list them, or follow an agent "
+        "(--from) so that Kvist has them too, translated, and keeps up with every change.",
+    )
+    parser.add_argument("--from", dest="agents_from", metavar="AGENTS", help="claude, codex, opencode (comma-separated) for --agents-op.")
     parser.add_argument(
         "--connection-op",
         choices=("list", "add", "remove"),
@@ -786,6 +793,12 @@ if _DIRECT_CLI_ARGS is not None and _DIRECT_CLI_ARGS.connection_op:
     from kernel.plugins.skill_ops import main_connection_op
 
     main_connection_op(_DIRECT_CLI_ARGS)
+    raise SystemExit(0)
+
+if _DIRECT_CLI_ARGS is not None and _DIRECT_CLI_ARGS.agents_op:
+    from kernel.plugins.skill_ops import main_agents_op
+
+    main_agents_op(_DIRECT_CLI_ARGS)
     raise SystemExit(0)
 
 if _DIRECT_CLI_ARGS is not None and _DIRECT_CLI_ARGS.mcp_op:
@@ -5702,6 +5715,12 @@ def main() -> None:
         from kernel.plugins.skill_ops import main_memory_op
 
         main_memory_op(args)
+        return
+
+    if args.agents_op:
+        from kernel.plugins.skill_ops import main_agents_op
+
+        main_agents_op(args)
         return
 
     if args.mcp_op:

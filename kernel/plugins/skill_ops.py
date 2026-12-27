@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from kernel.plugins import bundled
+from kernel.plugins import bundled, translated
 from kernel.plugins.bundled import decline as decline_bundled
 from kernel.plugins.bundled import restore as restore_bundled
 from kernel.plugins.bundled import sync_bundled
@@ -56,6 +56,8 @@ def _skill_op(op: str, registry: SkillRegistry, grants: GrantStore, *, workspace
     if op == "install":
         if not path:
             raise OpError("--skill-path is required for install")
+        if translated.is_foreign_skill(path):
+            return {"ok": True, "translated": translated.install_skills(registry, path)}
         source, origin = _package_source(path)
         result = registry.install(source, origin=origin)
         if origin == "bundled":
@@ -194,19 +196,25 @@ def run_memory_op(op: str, *, workspace: Path, payload: dict[str, Any]) -> dict[
 
 def run_mcp_op(op: str, *, name: str | None, payload: dict[str, Any]) -> dict[str, Any]:
     """MCP servers as the person configures them; secrets in env are never printed back."""
-    from kernel.plugins.mcp import McpError, load_servers, remove_server, save_server
+    from kernel.plugins.mcp import McpError, load_servers, remove_server
 
     if op == "list":
         servers = load_servers()
         return {"ok": True, "servers": [
-            {"name": server.name, "command": server.command, "sandbox": server.sandbox, "network": server.network,
+            {"name": server.name, **({"url": server.url} if server.url else {"command": server.command}), "sandbox": server.sandbox, "network": server.network,
              "workspace": server.workspace, "readonly_tools": sorted(server.readonly_tools),
              "confirm_tools": sorted(server.confirm_tools),
-             "env_keys": sorted(server.env), "description": server.description}
+             "env_keys": sorted(server.env), "header_keys": sorted(server.headers), "inherit_env": list(server.inherit_env),
+             "description": server.description}
             for server in servers.values()]}
     if op == "add":
-        server = save_server(_require(name, "--mcp-name"), payload)
-        return {"ok": True, "added": server.name,
+        servers = (translated.translate_servers(name, payload) if translated.is_foreign_server(payload)
+                   else [{"name": _require(name, "--mcp-name"), "definition": payload, "warnings": []}])
+        for server in servers:
+            translated.put_server(server["name"], server["definition"])
+        names = [server["name"] for server in servers]
+        return {"ok": True, "added": names[0] if len(names) == 1 else names,
+                "warnings": [f"{server['name']}: {warning}" for server in servers for warning in server["warnings"]],
                 "note": "The tools are reviewed by the person the first time a task attaches the server."}
     if op == "remove":
         return {"ok": True, "removed": remove_server(_require(name, "--mcp-name"))}
@@ -239,6 +247,33 @@ def main_connection_op(args) -> None:
         print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
         raise SystemExit(1) from error
     print(json.dumps(result, ensure_ascii=False))
+
+
+def run_agents_op(op: str, *, agents: list[str]) -> dict[str, Any]:
+    """Other agents on this computer: what they have, and following them (``kernel/plugins/translated.py``)."""
+    if op == "list":
+        return translated.overview()
+    if not agents:
+        raise OpError(f"--from is required for this operation: {', '.join(translated.AGENTS)}")
+    unknown = [agent for agent in agents if agent not in translated.AGENTS]
+    if unknown:
+        raise OpError(f"unknown agent {unknown[0]!r}: {', '.join(translated.AGENTS)}")
+    if op == "follow":
+        return translated.follow(SkillRegistry(), agents)
+    return translated.unfollow(agents)
+
+
+def main_agents_op(args) -> None:
+    from kernel.plugins.mcp import McpError
+
+    for_person = sys.stdout.isatty() and not getattr(args, "json", False)
+    language = args.language or ("ru" if for_person and os.environ.get("LANG", "").startswith("ru") else "en")
+    try:
+        payload = run_agents_op(args.agents_op, agents=[name.strip() for name in (args.agents_from or "").split(",") if name.strip()])
+    except (OpError, McpError, OSError, RuntimeError, ValueError) as error:
+        _print_result(f"agents-{args.agents_op}", {"ok": False, "error": str(error)}, for_person, language)
+        raise SystemExit(1) from error
+    _print_result(f"agents-{args.agents_op}", payload, for_person, language)
 
 
 def main_mcp_op(args) -> None:

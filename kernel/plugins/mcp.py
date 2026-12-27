@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Model Context Protocol servers behind the same tool registry as skills.
 
-Only local stdio servers the person configured themselves are supported, in
+Only servers the person configured themselves are used, from
 ``<config_dir>/plugins/mcp.json`` (managed with ``kvist --mcp-op``)::
 
     {"servers": {"github": {"command": ["github-mcp", "stdio"], "env": {"TOKEN": "…"},
@@ -28,7 +28,10 @@ The rules the registry applies to skills apply here:
 * cancelling a call sends ``notifications/cancelled``, but what a server
   already did cannot be undone and is reported as unknown.
 
-Remote (HTTP) servers are not supported in this version.
+A remote server has ``"url"`` and ``"headers"`` instead of ``"command"``: ``kvist-session --mcp-bridge`` then
+stands between, HTTP on one side and stdio on the other. ``"inherit_env"`` names variables of Kvist's own
+environment the server gets; only these are also filled in where a text of the definition says ``${NAME}``
+or ``${NAME:-default}``, so a secret can stay in the environment.
 """
 from __future__ import annotations
 
@@ -36,6 +39,7 @@ import base64
 import binascii
 import hashlib
 import json
+import os
 import queue
 import re
 import shutil
@@ -46,6 +50,7 @@ from pathlib import Path
 from typing import Any
 
 from kernel.session.durable_json import JsonStorageError, read_json_object, update_json_object
+from kernel.session.native import bundled_session_binary, find_session_binary
 from kernel.plugins.paths import make_private_data_dir, plugins_root, private_data_dir
 from kernel.sandbox.redaction import redact_text
 from kernel.plugins.resources import ManagedProcess, Owner, Resource, ResourceManager
@@ -69,6 +74,9 @@ MAX_TOOLS = 100
 MAX_IMAGES = 4
 MAX_IMAGE_DATA_CHARS = 28 * 1024 * 1024  # base64 of the 20 MiB a derived attachment may hold
 _WIRE_RE = re.compile(r"[^a-z0-9_]")
+_REFERENCE_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+# What the bridge needs to get out of a network that has a proxy.
+_PROXY_VARIABLES = tuple(name for upper in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY") for name in (upper, upper.lower()))
 
 
 class McpError(Exception):
@@ -87,6 +95,9 @@ class ServerConfig:
     description: str
     confirm_tools: frozenset[str] = frozenset()
     review_changes: bool = False  # Built-in sessions only. Never inferred from a server or mcp.json.
+    url: str = ""  # A remote server; ``command`` is then empty.
+    headers: dict[str, str] = field(default_factory=dict)
+    inherit_env: tuple[str, ...] = ()
 
 
 def config_path() -> Path:
@@ -94,6 +105,11 @@ def config_path() -> Path:
 
 
 def load_servers(path: Path | None = None) -> dict[str, ServerConfig]:
+    return {name: parse_server(name, raw) for name, raw in load_definitions(path).items()}
+
+
+def load_definitions(path: Path | None = None) -> dict[str, Any]:
+    """The servers as they are written in the file."""
     target = path or config_path()
     if not target.is_file():
         return {}
@@ -101,10 +117,7 @@ def load_servers(path: Path | None = None) -> dict[str, ServerConfig]:
         document = read_json_object(target, boundary=target.parent, empty_as_missing=True)
     except JsonStorageError as error:
         raise McpError(f"mcp.json is damaged: {error}") from None
-    servers = {}
-    for name, raw in (document.get("servers") or {}).items():
-        servers[name] = parse_server(name, raw)
-    return servers
+    return document.get("servers") or {}
 
 
 def parse_server(name: str, raw: Any) -> ServerConfig:
@@ -112,13 +125,23 @@ def parse_server(name: str, raw: Any) -> ServerConfig:
         raise McpError(f"server name {name!r} must be lowercase letters, digits and single underscores")
     if not isinstance(raw, dict):
         raise McpError(f"server {name} must be an object")
-    command = raw.get("command")
-    if not isinstance(command, list) or not command or not all(isinstance(part, str) and part for part in command):
+    url = raw.get("url", "")
+    if not isinstance(url, str) or (url and "command" in raw):
+        raise McpError(f"server {name}: it has either a command or a url")
+    command = raw.get("command", [] if url else None)
+    if not url and (not isinstance(command, list) or not command or not all(isinstance(part, str) for part in command) or not command[0]):
         raise McpError(f"server {name}: command must be a non-empty list of strings")
+    headers = raw.get("headers", {})
+    if not isinstance(headers, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in headers.items()):
+        raise McpError(f"server {name}: headers must be an object of strings")
+    inherit = raw.get("inherit_env", [])
+    if not isinstance(inherit, list) or not all(isinstance(item, str) and item for item in inherit):
+        raise McpError(f"server {name}: inherit_env must be a list of variable names")
     env = raw.get("env", {})
     if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
         raise McpError(f"server {name}: env must be an object of strings")
-    sandbox = raw.get("sandbox", "bwrap")
+    # The bridge to a remote server is Kvist's own program; there is no code of the server's to confine.
+    sandbox = "none" if url else raw.get("sandbox", "bwrap")
     workspace = raw.get("workspace", "none")
     if sandbox not in ("bwrap", "none") or workspace not in ("none", "read", "write"):
         raise McpError(f"server {name}: sandbox is bwrap|none and workspace is none|read|write")
@@ -131,7 +154,8 @@ def parse_server(name: str, raw: Any) -> ServerConfig:
     if set(confirm) & set(readonly):
         raise McpError(f"server {name}: confirmation tools cannot be read-only")
     return ServerConfig(name, list(command), dict(env), sandbox, bool(raw.get("network", False)), workspace,
-                        frozenset(readonly), str(raw.get("description", ""))[:300], frozenset(confirm))
+                        frozenset(readonly), str(raw.get("description", ""))[:300], frozenset(confirm),
+                        url=url, headers=dict(headers), inherit_env=tuple(inherit))
 
 
 def save_server(name: str, raw: dict[str, Any], path: Path | None = None) -> ServerConfig:
@@ -196,7 +220,7 @@ class McpClient:
 
     def start(self) -> None:
         argv = self._argv()
-        env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", **self.server.env}
+        env = self._environment()
         self.process = ManagedProcess(argv, label=f"MCP server {self.server.name}", env=env,
                                       cwd=str(self._workspace) if self.server.workspace != "none" else None,
                                       memory_mb=2048, pids_max=512, protocol=True)
@@ -209,6 +233,31 @@ class McpClient:
         }, timeout=START_TIMEOUT)
         self.server_info = reply.get("serverInfo") or {}
         self.notify("notifications/initialized", {})
+
+    def _environment(self) -> dict[str, str]:
+        server = self.server
+        env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
+               **{name: os.environ[name] for name in server.inherit_env if name in os.environ},
+               **{name: self._filled(value) for name, value in server.env.items()}}
+        if server.url:
+            env.update({name: os.environ[name] for name in _PROXY_VARIABLES if name in os.environ})
+            env["KVIST_MCP_URL"] = self._filled(server.url)
+            env["KVIST_MCP_HEADERS"] = json.dumps({name: self._filled(value) for name, value in server.headers.items()})
+        return env
+
+    def _filled(self, text: str) -> str:
+        """``text`` with the variables the definition may read (``inherit_env``) in place of ``${NAME}``."""
+        def value(found: re.Match[str]) -> str:
+            name, default = found[1], found[2]
+            if name not in self.server.inherit_env:
+                return found[0]
+            # Claude Code gives its servers the project's folder under this name.
+            known = os.environ.get(name, str(self._workspace) if name == "CLAUDE_PROJECT_DIR" else default)
+            if known is None:
+                raise McpError(f"server {self.server.name} needs the environment variable {name}, and it is not set")
+            return known
+
+        return _REFERENCE_RE.sub(value, text)
 
     def list_tools(self) -> list[dict[str, Any]]:
         tools: list[dict[str, Any]] = []
@@ -313,8 +362,14 @@ class McpClient:
         return result if isinstance(result, dict) else {}
 
     def _argv(self) -> list[str]:
+        if self.server.url:
+            program = bundled_session_binary() or find_session_binary()
+            if program is None:
+                raise McpError(f"server {self.server.name} is remote, which needs the native program kvist-session")
+            return [program, "--mcp-bridge"]
+        command = [self._filled(part) for part in self.server.command]
         if self.server.sandbox == "none":
-            return list(self.server.command)
+            return command
         bwrap = resolve_bubblewrap_path()
         if bwrap is None:
             raise McpError(f"server {self.server.name} asks for a sandbox, and Bubblewrap is unavailable")
@@ -348,7 +403,7 @@ class McpClient:
                 argv += ["--tmpfs", str(config_dir)]
             append_secret_masks(argv, self._workspace, targets)
             argv += ["--chdir", str(self._workspace)]
-        return [*argv, "--", *self.server.command]
+        return [*argv, "--", *command]
 
 
 @dataclass(slots=True)

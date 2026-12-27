@@ -20,7 +20,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -29,10 +31,11 @@ from pathlib import Path
 from typing import Any, Callable
 
 from kernel.plugins import capabilities as caps
+from kernel.plugins import translated
 from kernel.plugins.builder import BuildLedger
 from kernel.plugins.grants import GrantStore
 from kernel.plugins.host import RunnerHost, RunnerStartError, ServiceError
-from kernel.plugins.manifest import KIND_TOOLS, MAX_INSTRUCTIONS_BYTES, ManifestError, VIEW_PLACEHOLDER_RE, ToolDef, supports_platform
+from kernel.plugins.manifest import KIND_TOOLS, MAX_INSTRUCTIONS_BYTES, ManifestError, VIEW_PLACEHOLDER_RE, ToolDef, package_files, supports_platform
 from kernel import cloud_mail_mcp
 from kernel.food.connected import in_cloud
 from kernel.plugins.mcp import AttachedServer, McpClient, McpError, ServerConfig, load_servers, render_result, tools_digest, wire_tool_name
@@ -62,6 +65,9 @@ _INSTRUCTIONS_PREAMBLE = (
 # Skill ids installed by the builder in this process, per registry root. A new process starts empty,
 # which is what "after a restart" means; keying by root keeps separate registries (tests) apart.
 _PENDING_RESTART: dict[str, set[str]] = {}
+# What an instructions skill brings besides texts for the model, and how its instructions name the folder.
+FILES_PREFIX = "files/"
+SKILL_DIR_REFERENCE = "${KVIST_SKILL_DIR}"
 RESTART_REASON = "installed in this session; it becomes available after Kvist is restarted"
 
 
@@ -170,6 +176,9 @@ class SkillManager:
         self._events_lock = threading.Condition()
         self._event_seq = 0
         self._catalog_cache: tuple[float, list[CatalogEntry]] | None = None
+        self._catalog_revision = translated.revision()
+        # Where the files of an attached skill were laid out, by package digest.
+        self._files_dirs: dict[str, Path] = {}
         self.build = BuildLedger()
         self.mcp_attached: dict[str, AttachedServer] = {}
         self._blender: ServerConfig | None = None
@@ -186,6 +195,8 @@ class SkillManager:
 
     def catalog(self, refresh: bool = False) -> list[CatalogEntry]:
         now = time.monotonic()
+        if self._catalog_revision != translated.revision():
+            self._catalog_revision, refresh = translated.revision(), True
         if refresh or self._catalog_cache is None or now - self._catalog_cache[0] > 30:
             self._catalog_cache = (now, self.registry.catalog())
         entries = self._catalog_cache[1]
@@ -336,6 +347,9 @@ class SkillManager:
         }
         if connected:
             result.update(tools=connected["tools"], note=connected.get("note", "Its tools are connected."))
+        files_dir = self._files_dir(skill)
+        if files_dir is not None:
+            result["files_dir"] = str(files_dir)
         references = self.registry.references(entry)
         if references:
             result["references"] = references
@@ -389,8 +403,44 @@ class SkillManager:
             })
         return {"attached": rows}
 
+    def _files_dir(self, skill: AttachedSkill) -> Path | None:
+        """A copy of an instructions skill's ``files/`` in the scratchpad, where the agent may read and run them.
+
+        The installed package lies in Kvist's own folder, which no command sees.
+        """
+        entry = skill.entry
+        if entry.manifest is None or entry.manifest.kind == KIND_TOOLS or entry.version_dir is None:
+            return None
+        known = self._files_dirs.get(entry.digest)
+        if known is not None and known.is_dir():
+            return known
+        files = [(name, path) for name, path in package_files(entry.version_dir) if name.startswith(FILES_PREFIX)]
+        if not files:
+            return None
+        scratch = self._agent.executor.scratchpad.ensure()
+        # Filled beside the scratchpad and moved in whole: a running command could plant links in a folder it sees.
+        staging = Path(tempfile.mkdtemp(prefix="kvist-skill-", dir=scratch.parent))
+        try:
+            for name, path in files:
+                target = staging / name.removeprefix(FILES_PREFIX)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                data = path.read_bytes()
+                target.write_bytes(data)
+                if data.startswith(b"#!"):
+                    target.chmod(0o700)
+            home = scratch / f"skill-{skill.id}-{staging.name.removeprefix('kvist-skill-')}"
+            staging.rename(home)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        self._files_dirs[entry.digest] = home
+        return home
+
     def render_instructions(self, skill: AttachedSkill, text: str, reference: str = "") -> str:
         body = defang_prompt_boundary_tags(redact_text(text))[:MAX_INSTRUCTIONS_BYTES]
+        if SKILL_DIR_REFERENCE in body:
+            files_dir = self._files_dir(skill)
+            body = body.replace(SKILL_DIR_REFERENCE, str(files_dir)) if files_dir is not None else body
         page = f' reference="{reference}"' if reference else ""
         return (f'<SKILL_INSTRUCTIONS skill="{skill.id}" version="{skill.version}"{page}>\n{_INSTRUCTIONS_PREAMBLE}\n\n'
                 f"{body}\n</SKILL_INSTRUCTIONS>")
@@ -1136,10 +1186,16 @@ def _mcp_approval_text(server: ServerConfig, tools: list[dict[str, Any]], langua
     where = ("в песочнице" if ru else "in a sandbox") if server.sandbox == "bwrap" else \
         ("без песочницы, с вашими правами" if ru else "without a sandbox, with your rights")
     network = ("да" if server.network else "нет") if ru else ("yes" if server.network else "no")
-    lines = [f"{server.name}: {caps.one_line(server.description)}".rstrip(": "),
-             f"{'Команда' if ru else 'Command'}: {caps.one_line(' '.join(server.command))} ({where}; "
-             f"{'сеть' if ru else 'network'}: {network}; {'проект' if ru else 'workspace'}: {server.workspace})", "",
-             "Инструменты:" if ru else "Tools:"]
+    lines = [f"{server.name}: {caps.one_line(server.description)}".rstrip(": ")]
+    if server.url:
+        lines.append(f"{'Адрес' if ru else 'Address'}: {caps.one_line(server.url)} "
+                     f"({'сервер в сети, получает всё, что ему отправят' if ru else 'a remote server; it receives whatever is sent to it'})")
+    else:
+        lines.append(f"{'Команда' if ru else 'Command'}: {caps.one_line(' '.join(server.command))} ({where}; "
+                     f"{'сеть' if ru else 'network'}: {network}; {'проект' if ru else 'workspace'}: {server.workspace})")
+    if server.inherit_env:
+        lines.append(f"{'Получает переменные окружения' if ru else 'Gets environment variables'}: {caps.one_line(', '.join(server.inherit_env))}")
+    lines += ["", "Инструменты:" if ru else "Tools:"]
     for tool in tools[:40]:
         mark = " (read-only)" if tool["name"] in server.readonly_tools else ""
         if tool["name"] in server.confirm_tools:

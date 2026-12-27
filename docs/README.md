@@ -19,6 +19,7 @@
 - [Ordering food](food.md): Yandex Eda in Russia, Kazakhstan, Belarus, Uzbekistan, Kyrgyzstan and Armenia
 - [Shopping](marketplace.md) on Ozon and Wildberries
 - [Skills and MCP servers](SKILLS.md): tools the model can call, with permissions and a sandbox
+- [From Claude Code, Codex and OpenCode](TRANSLATE.md): their skills and MCP servers in Kvist, live
 - [UI API](UI_API.md): your own interface or editor plugin on the stdio protocol
 - [How a tool call is shown](TOOL_VIEW.md)
 

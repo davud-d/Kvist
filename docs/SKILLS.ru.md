@@ -71,9 +71,13 @@ reader и plan, журнал, pending action).
   SKILL.md           инструкции (путь задаётся полем "instructions")
   references/*.md    необязательные длинные страницы, читаются по запросу (`skills read`), до 64 КиБ каждая
   plugin.py          только для kind "tools"
+  files/             необязательно, для скиллов-инструкций: скрипты и данные для агента (см. ниже)
   tests/             необязательно, запускается `kvist --skill-op check` (см. ниже)
   ...                прочие файлы, действуют лимиты размера и количества
 ```
+
+При подключении скилла-инструкции с `files/` Kvist копирует эту папку во временную папку агента и подставляет её путь
+вместо `${KVIST_SKILL_DIR}` в тексте инструкций; сам установленный пакет командам недоступен.
 
 Установленные пакеты хранятся как `<config_dir>/plugins/skill/<id>/versions/<version>/`
 (неизменяемо) с указателем `active.json`, данными скилла `data/` и управляемым окружением
@@ -411,6 +415,7 @@ kvist --skill-op list
 kvist --skill-op show --skill browser
 kvist --skill-op install --skill-path ./my_skill            # подготовить, проверить, установить (ещё не подтверждён)
 kvist --skill-op install --skill-path bundled:browser       # вернуть удалённый встроенный скилл
+kvist --skill-op install --skill-path claude:pdf            # скилл Claude Code, Codex или OpenCode (TRANSLATE.ru.md)
 kvist --skill-op approve --skill browser                    # спросит в терминале (--yes — подтвердить сразу)
 kvist --skill-op install-deps --skill browser               # pip в собственное окружение скилла
 kvist --skill-op revoke | rollback | uninstall | remove-version | reset-data --skill browser
@@ -465,8 +470,9 @@ kvist --skill-op check --skill-path ./my_skill              # независим
 ## MCP-серверы
 
 Серверы настраивает только человек: `kvist --mcp-op list|add|remove` (хранятся в
-`<config_dir>/plugins/mcp.json`). Версия 1 поддерживает **локальные stdio**-серверы;
-удалённые HTTP/SSE-серверы не поддерживаются.
+`<config_dir>/plugins/mcp.json`). Сервер — это локальная программа (`command`, stdio) или
+удалённый адрес (`url` и `headers`, streamable HTTP; без SSE и без входа через браузер). Описания для Claude Code,
+Codex и OpenCode переводятся: [TRANSLATE.ru.md](TRANSLATE.ru.md).
 
 ```json
 {"servers": {"github": {"command": ["github-mcp", "stdio"], "env": {"TOKEN": "…"},
@@ -489,6 +495,8 @@ kvist --skill-op check --skill-path ./my_skill              # независим
   сохраняется между задачами: туда кладут токен входа. Настройки Kvist и папки других серверов не видны, а в проекте
   скрыты секретные файлы (`.env`, ключи) и всё из `KVIST-IGNORE.md`, как и от команд shell. `--mcp-op remove`
   удаляет папку. При `"sandbox": "none"` сервер работает с вашими правами и видит всё.
+* `inherit_env` перечисляет переменные окружения Kvist, которые получит сервер. В `command`, `env`, `url` и `headers`
+  значения `${NAME}` и `${NAME:-default}` подставляются только для этих имён.
 * Процесс сервера принадлежит задаче и останавливается вместе с ней. Отмена вызова шлёт
   `notifications/cancelled`, но то, что сервер уже сделал, не откатить, и это сообщается как
   неизвестное.
@@ -580,7 +588,7 @@ Python-зависимости по-прежнему ставятся через 
   В BSD есть Xvfb, но нет Bubblewrap, поэтому скиллы, запускающие код, там не стартуют; в Windows и macOS нет сопоставимого
   скрытого экрана (один сеанс, один общий указатель). Поэтому на этих системах скилл показывается как недоступный, а нигде
   кроме Linux его никто не проверял: у авторов нет таких машин.
-* В файловом API ctx нет удаления, переноса и бинарной записи. MCP — только stdio.
+* В файловом API ctx нет удаления, переноса и бинарной записи. MCP: stdio и streamable HTTP, без SSE и OAuth.
 * ACP (Zed) показывает события скиллов, экрана, помощниц и артефактов текстом и не имеет
   паузы.
 * Плагин JetBrains обновлён, но его Kotlin-код в этой работе не компилировался.

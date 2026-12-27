@@ -47,7 +47,7 @@ def _serve_daemon(args: argparse.Namespace) -> None:
 
 # What looks at or changes a machine's own state, so with --remote it runs on that machine: its sessions,
 # memory, provider settings, skills, MCP servers, connections.
-_FORWARDED_OPERATIONS = ("session_op", "memory_op", "remote_op", "config_op", "config_info", "skill_op", "mcp_op", "connection_op")
+_FORWARDED_OPERATIONS = ("session_op", "memory_op", "remote_op", "config_op", "config_info", "skill_op", "agents_op", "mcp_op", "connection_op")
 # Anything that is not a frontend starting; the main machine is for starting a frontend only.
 _NOT_A_LAUNCH = (
     *_FORWARDED_OPERATIONS, "remote_attach", "remote_serve", "doctor", "commit_message", "complete", "complete_server",

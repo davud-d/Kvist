@@ -24,7 +24,10 @@ _WORDS = {
         "removed_version": "removed version", "data_removed": "data removed", "data_none": "no data to remove",
         "deps_done": "dependencies installed", "versions": "Versions", "check_ok": "passed", "check_bad": "failed",
         "error": "Error", "permissions": "Permissions", "similar": "Similar installed skills",
-        "author_tests": "Author's tests",
+        "author_tests": "Author's tests", "from": "from", "added": "added", "updated": "updated", "removed": "removed",
+        "failed": "not translated", "following": "Following", "following_none": "No agent is followed.",
+        "nothing_new": "nothing to change", "agent_empty": "nothing found", "in_kvist": "in Kvist as",
+        "live": "Every Kvist started from now on takes over their changes as they happen.",
     },
     "ru": {
         "kind": "Вид", "status": "Состояние", "rights": "Права",
@@ -37,7 +40,10 @@ _WORDS = {
         "removed_version": "удалена версия", "data_removed": "данные удалены", "data_none": "данных нет",
         "deps_done": "зависимости установлены", "versions": "Версии", "check_ok": "пройдена",
         "check_bad": "не пройдена", "error": "Ошибка", "permissions": "Права", "similar": "Похожие скиллы",
-        "author_tests": "Тесты автора",
+        "author_tests": "Тесты автора", "from": "из", "added": "добавлено", "updated": "обновлено", "removed": "удалено",
+        "failed": "не переведено", "following": "Слежу за", "following_none": "Ни за одним агентом не слежу.",
+        "nothing_new": "менять нечего", "agent_empty": "ничего не найдено", "in_kvist": "в Kvist как",
+        "live": "Каждая Kvist, запущенная с этого момента, подхватывает их изменения сразу.",
     },
 }
 _TOOLS_SHOWN = 4
@@ -110,6 +116,12 @@ def _card_lines(row: dict[str, Any], words: dict[str, str]) -> list[Text]:
 
 
 def _install(payload: dict[str, Any], console: Console, words: dict[str, str]) -> None:
+    if "translated" in payload:
+        for row in payload["translated"]:
+            state = words["installed"] if row["created"] else words["already"]
+            console.print(Text.assemble(("✓ ", "bold green"), (row["id"], "bold"), f" — {state}, {words['from']} {row['from']}"))
+            _warn(row["warnings"], console)
+        return
     state = words["installed"] if payload.get("created") else words["already"]
     console.print(Text.assemble(("✓ ", "bold green"), (f"{payload.get('installed')} {payload.get('version')}", "bold"),
                                 f" — {state}, {words['active']} {payload.get('active_version')}"))
@@ -117,6 +129,48 @@ def _install(payload: dict[str, Any], console: Console, words: dict[str, str]) -
         console.print(Text(f"  ○ {payload['reason']}", style="yellow"))
     if payload.get("note"):
         console.print(Text(f"  {payload['note']}", style="dim"))
+
+
+def _warn(lines: list[str], console: Console) -> None:
+    for line in lines:
+        console.print(Text(f"  ! {line}", style="yellow"))
+
+
+def _agents(payload: dict[str, Any], console: Console, words: dict[str, str]) -> None:
+    from kernel.plugins.translated import AGENTS
+
+    for agent, label in AGENTS.items():
+        skills = [row for row in payload["skills"] if row["agent"] == agent]
+        servers = [row for row in payload["servers"] if row["agent"] == agent]
+        problems = [row for row in payload["problems"] if row["agent"] == agent]
+        followed = f"  · {words['following'].lower()}" if agent in payload["following"] else ""
+        console.print(Text.assemble((label, "bold"), (followed, "green")))
+        if not (skills or servers or problems):
+            console.print(Text(f"  {words['agent_empty']}", style="dim"))
+        for row in skills:
+            there = f"  ✓ {words['in_kvist']} {row['installed_as']}" if row["installed_as"] else ""
+            console.print(Text.assemble(f"  {agent}:{row['id']}", (there, "green")))
+        for row in servers:
+            console.print(Text.assemble(f"  mcp:{row['name']}", (f"  {row['runs']}", "dim"), ("  ✓" if row["installed"] else "", "green")))
+        _warn([f"{row['source']}: {row['error']}" for row in problems], console)
+        console.print()
+
+
+def _following(payload: dict[str, Any], console: Console, words: dict[str, str]) -> None:
+    from kernel.plugins.translated import AGENTS
+
+    for change in payload.get("changes") or []:
+        failed = change["change"] == "failed"
+        name = f"mcp:{change['id']}" if change["what"] == "server" else change["id"]
+        console.print(Text.assemble(("✗ " if failed else "✓ ", "bold red" if failed else "bold green"), (name, "bold"),
+                                    f" — {words[change['change']]}, {words['from']} {change['from']}"))
+        _warn([*change.get("warnings", []), *([change["error"]] if failed else [])], console)
+    if payload.get("changes") == []:
+        console.print(Text(words["nothing_new"], style="dim"))
+    _warn([f"{row['source']}: {row['error']}" for row in payload.get("problems") or []], console)
+    names = ", ".join(AGENTS[agent] for agent in payload["following"])
+    console.print(f"{words['following']}: {names}" if names else words["following_none"])
+    console.print(Text(payload.get("note") or words["live"], style="dim"))
 
 
 def _show(payload: dict[str, Any], console: Console, words: dict[str, str]) -> None:
@@ -177,6 +231,9 @@ _VIEWS: dict[str, Callable[..., None]] = {
     "list": _list,
     "show": _show,
     "install": _install,
+    "agents-list": _agents,
+    "agents-follow": _following,
+    "agents-unfollow": _following,
     "approve": _approve,
     "check": _check,
     "revoke": _done(lambda p, w: w["revoked"] if p.get("revoked") else w["revoked_none"]),

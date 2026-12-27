@@ -23,6 +23,8 @@ back, and repeats until done. Several frontends drive the same Python core.
   session, work that outlives its window, the live list of sessions (`docs/UI_API.md` §8j; `test_hub_native.py`). Used by Codex CLI and Space.
   It also answers `/btw` (`src/btw/`, docs/UI_API.md §7) beside the core, in the gateway or as `kvist-session --btw`; there is
   no Python twin, the core only writes `<session>.btw.json` (`kernel/agent/btw_card.py`). Never read an address or a key from it.
+  `src/translate/` turns skills and MCP servers of Claude Code, Codex and OpenCode into Kvist's, watches them for changes and
+  bridges remote MCP servers to stdio (`docs/TRANSLATE.md`); no Python twin, `kernel/plugins/translated.py` installs the results.
 - `kernel/recorder-rs/` — Rust crate `kvist-rec` (Linux): records the `app_screen` skill's virtual screen to MP4 with
   its own small H.264 encoder, about 10 MiB of memory; run by `kernel/plugins/recorder.py`.
 - `kernel/llm/catalog.json` — the provider, model, role, effort and API-setting tables, as data: Python loads it

@@ -67,9 +67,13 @@ guard of the loop (repeat guard, reader/plan barriers, journal, pending action) 
   SKILL.md           instructions (path set by "instructions")
   references/*.md    optional longer pages, read on request (`skills read`), 64 KiB each
   plugin.py          only for kind "tools"
+  files/             optional, instructions skills: scripts and data for the agent (see below)
   tests/             optional, run by `kvist --skill-op check` (see below)
   ...                other files, size and count limits apply
 ```
+
+When an instructions skill with `files/` is attached, Kvist copies that folder into the scratchpad and writes its path
+wherever the instructions say `${KVIST_SKILL_DIR}`; the installed package itself is out of reach for commands.
 
 Installed packages are stored as `<config_dir>/plugins/skill/<id>/versions/<version>/`
 (immutable) with an `active.json` pointer, a per-skill `data/` and a managed dependency
@@ -407,6 +411,7 @@ kvist --skill-op list
 kvist --skill-op show --skill browser
 kvist --skill-op install --skill-path ./my_skill            # stage, check, install (not approved yet)
 kvist --skill-op install --skill-path bundled:browser       # bring back a bundled skill you uninstalled
+kvist --skill-op install --skill-path claude:pdf            # a skill of Claude Code, Codex or OpenCode (TRANSLATE.md)
 kvist --skill-op approve --skill browser                    # asks on the terminal (--yes to confirm)
 kvist --skill-op install-deps --skill browser               # pip into the skill's own env
 kvist --skill-op revoke | rollback | uninstall | remove-version | reset-data --skill browser
@@ -459,8 +464,9 @@ the last one always needs the person.
 ## MCP servers
 
 Servers are configured by the person only: `kvist --mcp-op list|add|remove` (stored in
-`<config_dir>/plugins/mcp.json`). Version 1 supports **local stdio** servers; remote
-HTTP/SSE servers are not supported.
+`<config_dir>/plugins/mcp.json`). A server is a local program (`command`, stdio) or a
+remote address (`url` and `headers`, streamable HTTP; no SSE and no browser sign-in). Definitions written for Claude Code,
+Codex or OpenCode are translated: [TRANSLATE.md](TRANSLATE.md).
 
 ```json
 {"servers": {"github": {"command": ["github-mcp", "stdio"], "env": {"TOKEN": "…"},
@@ -482,6 +488,8 @@ HTTP/SSE servers are not supported.
   between tasks: a sign-in token goes there. Kvist's settings and the folders of other servers stay out of sight, and
   in the project secret files (`.env`, keys) and `KVIST-IGNORE.md` entries are hidden, as from shell commands.
   `--mcp-op remove` deletes the folder. With `"sandbox": "none"` the server runs with your rights and sees everything.
+* `inherit_env` names variables of Kvist's own environment the server gets. In `command`, `env`, `url` and `headers`,
+  `${NAME}` and `${NAME:-default}` are filled in for these names only.
 * The server process belongs to the task and stops with it. Cancelling a call sends
   `notifications/cancelled`, but what the server already did cannot be undone and is
   reported as unknown.
@@ -570,7 +578,7 @@ out skills this OS can never run; `--skill-op list` shows them with the reason.
   Xvfb but no Bubblewrap, so skills that run code do not start there; Windows and macOS have no comparable hidden screen (one
   session, one shared pointer). The skill is therefore listed as unavailable on those systems, and nobody has tested it
   anywhere else because the authors have no such machines.
-* The ctx file API has no delete, move or binary write. MCP is stdio only.
+* The ctx file API has no delete, move or binary write. MCP: stdio and streamable HTTP, no SSE, no OAuth.
 * ACP (Zed) shows skill, screen, helper and artifact events as text and has no pause.
 * The JetBrains plugin is updated but its Kotlin was not compiled in this change.
 * Attachments expire after 30 days; one helper at a time; 4 skills per task.

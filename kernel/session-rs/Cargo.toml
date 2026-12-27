@@ -17,6 +17,8 @@ regex = "1.13.1"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
 # find_files.rs: the walk ripgrep makes, with its ignore-file rules.
 ignore = "0.4.35"
+notify = "8"
+toml = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

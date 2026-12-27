@@ -160,6 +160,7 @@ from kernel.session.session_titler import (
     GENERATION_TIMEOUT_SECONDS, REVIEW_TURNS, TitleReview, conversation_turns, generate_session_title, is_conversation_turn,
 )
 from kernel.config import self_update
+from kernel.plugins import translated
 from kernel.config.user_config import cloud_memory_answer
 from kernel.tray.tray_link import TrayLink, is_terminal_host
 from kernel.protocol.ui import AgentUI
@@ -413,6 +414,7 @@ class LocalAgent:
         # Only interactive frontends can show "restart"; headless runs must not swap the binary.
         if self.config.end_session_enabled and not self.is_helper:
             self_update.start(self._ui.print_notice, self._ui.debug_print)
+            translated.start(self._ui.print_notice)
         # Headless runs are billed too, so they refresh the price table like any other.
         if not self.is_helper:
             price_source.start()

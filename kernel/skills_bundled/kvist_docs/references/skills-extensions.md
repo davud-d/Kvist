@@ -20,8 +20,17 @@ Full format: `docs/SKILLS.md`.
 
 ## MCP servers
 
-Only the person configures them: `kvist --mcp-op list|add|remove`. Local stdio servers only. Their tools
+Only the person configures them: `kvist --mcp-op list|add|remove`. A local program (stdio) or a remote address
+(`url` + `headers`, streamable HTTP; no SSE, no browser sign-in). Their tools
 appear as `mcp__<server>__<tool>` after approval; a tool counts as read-only only if the person listed it.
+
+## From Claude Code, Codex, OpenCode
+
+`kvist --agents-op list` shows the skills and MCP servers those agents have on this computer.
+`kvist --agents-op follow --from claude` (or `codex`, `opencode`, comma-separated) translates all of them and
+keeps up with every later change; `unfollow` stops. One skill once: `--skill-op install --skill-path claude:<name>`
+or the path of a downloaded one. A server's JSON from its README works in `--mcp-op add` as it is.
+Full page: `docs/TRANSLATE.md`.
 
 ## Helpers
 
