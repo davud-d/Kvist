@@ -150,7 +150,8 @@ def _least_output(body: dict) -> int:
     if thinking.get("budget_tokens"):
         # The vendor refuses a limit at or under the budget it was given.
         return thinking["budget_tokens"] + MIN_OUTPUT_TOKENS
-    effort = (body.get("output_config") or {}).get("effort") or body.get("reasoning_effort") or "none"
+    effort = (body.get("output_config") or {}).get("effort") or body.get("reasoning_effort") or (
+        body.get("reasoning") or {}).get("effort") or "none"
     if thinking.get("type") == "disabled" or (not thinking and effort == "none"):
         return MIN_OUTPUT_TOKENS
     return MIN_THINKING_OUTPUT_TOKENS
@@ -245,7 +246,10 @@ def settle(db: Session, reservation_id: int, caller: Caller, spec: ModelSpec, us
     held = reservation.seconds
     db.delete(reservation)
     # No final usage (the stream was cut): the whole reservation is the price.
-    cost = cost_micros(spec, usage) if usage is not None else micros_for_seconds(held // penalty, anchor)
+    held_micros = micros_for_seconds(held // penalty, anchor)
+    # What OpenRouter paid may be more than tokens x price (a search inside the model, a price that moved since the
+    # last hour). It is somebody else's number, so it never counts for more than was held for the call.
+    cost = max(cost_micros(spec, usage), min(usage.reported_micros, held_micros)) if usage is not None else held_micros
     used = usage or Usage()
     now = utcnow()
     charged = 0

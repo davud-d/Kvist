@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""The built-in models as data (llm_models.json): vendors, prices, coefficients, caps; and the money arithmetic.
+"""The built-in models as data (llm_models.json): vendors, prices, caps; and the money arithmetic.
+
+`coefficient` counts a coefficient from the prices, for our own list and for every other model OpenRouter serves
+(llm_openrouter.py), by the method of docs/CLOUD_MODELS_COEF.md (private). The file carries it too, for the landing
+page's build; a number there that is not the counted one stops the start.
 
 Money is integer micro-USD. A price is USD per 1M tokens, so tokens x price is exactly micro-USD; decimals keep
 that exact where binary floats would not.
@@ -33,12 +37,30 @@ class Prices:
 
 
 @dataclass(frozen=True, slots=True)
+class Method:
+    """An hour of Kvist's work, measured on 136 real runs, in millions of tokens; and what is added to its cost."""
+
+    new_tokens: float
+    cache_read: float
+    # The same hour when the model's context is capped at `short_context`.
+    short_cache_read: float
+    short_context: int
+    output: float
+    reserve: float
+    # Endpoints sold for their speed make more calls an hour.
+    fast_names: tuple[str, ...]
+    fast_pace: float
+
+
+@dataclass(frozen=True, slots=True)
 class Usage:
     # Uncached input only (Anthropic `input_tokens`; OpenAI-style prompt_tokens minus cached).
     input_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
     output_tokens: int = 0
+    # What OpenRouter says the call cost it to make, in micro-USD; 0 from the vendors, who say nothing.
+    reported_micros: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +87,13 @@ class ModelSpec:
     enabled: bool
     # The model's id at OpenRouter; "" = only the vendor itself serves it.
     openrouter: str = ""
+    # Kvist's own provider for it: "anthropic", "deepseek" or "openrouter".
+    core: str = ""
+    # In the short list everybody sees; the rest are found by search.
+    featured: bool = True
+    vision: bool = False
+    # Whose list of countries applies (regions.json); "" = open weights, anybody may run them.
+    region: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +101,7 @@ class Catalog:
     anchor_usd_per_base_hour: float
     overage_plain_ratio: float
     sdk_penalty: int
+    method: Method
     vendors: dict[str, Vendor]
     models: dict[str, ModelSpec]
 
@@ -124,7 +154,7 @@ def _vendor(vendor_id: str, raw: object) -> Vendor:
     return Vendor(id=vendor_id, wire=wire, base_url=_string(raw, "base_url", where).rstrip("/"))
 
 
-def _model(raw: object, vendors: dict[str, Vendor]) -> ModelSpec:
+def _model(raw: object, vendors: dict[str, Vendor], method: Method, anchor: float) -> ModelSpec:
     if not isinstance(raw, dict):
         raise CatalogError("a model must be an object")
     model_id = _string(raw, "id", "model")
@@ -132,7 +162,6 @@ def _model(raw: object, vendors: dict[str, Vendor]) -> ModelSpec:
     vendor = _string(raw, "vendor", where)
     if vendor not in vendors:
         raise CatalogError(f"{where}: unknown vendor {vendor!r}")
-    coef = _positive_int(raw, "coef", where)
     openrouter = raw.get("openrouter", "")
     if not isinstance(openrouter, str):
         raise CatalogError(f"{where}: openrouter must be a string")
@@ -143,13 +172,17 @@ def _model(raw: object, vendors: dict[str, Vendor]) -> ModelSpec:
             raise CatalogError(f"{where}: long_context must be an object or null")
         long_above = _positive_int(long_raw, "above", where)
         long_prices = _prices(long_raw.get("prices"), f"{where} long_context")
+    prices, context_cap = _prices(raw.get("prices"), where), _positive_int(raw, "context_cap", where)
+    coef = _coefficient(prices, context_cap, model_id, method, anchor)
+    if raw.get("coef") != coef:
+        raise CatalogError(f"{where}: coef must be {coef}, as its prices make it")
     return ModelSpec(
         id=model_id, vendor=vendor, label=_string(raw, "label", where), upstream=_string(raw, "upstream", where),
         coef=coef, fast_model=_string(raw, "fast_model", where),
-        context_cap=_positive_int(raw, "context_cap", where), max_output=_positive_int(raw, "max_output", where),
-        prices=_prices(raw.get("prices"), where), long_above=long_above, long_prices=long_prices,
+        context_cap=context_cap, max_output=_positive_int(raw, "max_output", where),
+        prices=prices, long_above=long_above, long_prices=long_prices,
         sdk=bool(raw.get("sdk", False)), enabled=bool(raw.get("enabled", True)),
-        openrouter=openrouter,
+        openrouter=openrouter, core=vendor, vision=bool(raw.get("vision", False)), region=vendor,
     )
 
 
@@ -158,6 +191,22 @@ def _positive_number(raw: dict, key: str) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
         raise CatalogError(f"{key} must be a positive number")
     return float(value)
+
+
+def _method(raw: object) -> Method:
+    if not isinstance(raw, dict):
+        raise CatalogError("method must be an object")
+    names = raw.get("fast_names")
+    if not isinstance(names, list) or not all(isinstance(name, str) and name for name in names):
+        raise CatalogError("method: fast_names must be a list of strings")
+    reserve = _positive_number(raw, "reserve")
+    if reserve < 1:
+        raise CatalogError("method: reserve below 1 sells at a loss")
+    return Method(
+        new_tokens=_positive_number(raw, "new_tokens"), cache_read=_positive_number(raw, "cache_read"),
+        short_cache_read=_positive_number(raw, "short_cache_read"),
+        short_context=_positive_int(raw, "short_context", "method"), output=_positive_number(raw, "output"),
+        reserve=reserve, fast_names=tuple(names), fast_pace=_positive_number(raw, "fast_pace"))
 
 
 def load_catalog(path: Path | None = None) -> Catalog:
@@ -170,9 +219,10 @@ def load_catalog(path: Path | None = None) -> Catalog:
     if not isinstance(raw, dict) or not isinstance(raw.get("vendors"), dict) or not isinstance(raw.get("models"), list):
         raise CatalogError("the catalog needs vendors (an object) and models (a list)")
     vendors = {vendor_id: _vendor(vendor_id, body) for vendor_id, body in raw["vendors"].items()}
+    method, anchor = _method(raw.get("method")), _positive_number(raw, "anchor_usd_per_base_hour")
     models: dict[str, ModelSpec] = {}
     for body in raw["models"]:
-        spec = _model(body, vendors)
+        spec = _model(body, vendors, method, anchor)
         if spec.id in models:
             raise CatalogError(f"model {spec.id} is listed twice")
         models[spec.id] = spec
@@ -183,20 +233,73 @@ def load_catalog(path: Path | None = None) -> Catalog:
     if isinstance(sdk_penalty, bool) or not isinstance(sdk_penalty, int) or sdk_penalty < 1:
         raise CatalogError("sdk_penalty must be an integer of at least 1")
     return Catalog(
-        anchor_usd_per_base_hour=_positive_number(raw, "anchor_usd_per_base_hour"),
+        anchor_usd_per_base_hour=anchor,
         overage_plain_ratio=_positive_number(raw, "overage_plain_ratio"),
-        sdk_penalty=sdk_penalty, vendors=vendors, models=models,
+        sdk_penalty=sdk_penalty, method=method, vendors=vendors, models=models,
     )
 
 
 @cache
-def catalog() -> Catalog:
+def own_catalog() -> Catalog:
+    """The models we checked by hand."""
     return load_catalog()
+
+
+_installed: Catalog | None = None
+
+
+def catalog() -> Catalog:
+    """Everything on sale now: our own list and, once it was read, OpenRouter's."""
+    return _installed or own_catalog()
+
+
+def complete() -> bool:
+    """Whether OpenRouter's list was read: only then a model that is not here is really gone."""
+    return _installed is not None
+
+
+def install(everything: Catalog | None) -> None:
+    global _installed
+    _installed = everything
 
 
 def _decimal(value: float) -> Decimal:
     # str(): the shortest decimal that round-trips, so 0.1 stays 0.1 and not 0.1000000000000000055...
     return Decimal(str(value))
+
+
+def hour_cost(prices: Prices, context_cap: int, name: str, method: Method) -> Decimal:
+    """USD for an hour of Kvist's work on this model."""
+    short = context_cap <= method.short_context
+    cost = (_decimal(method.new_tokens) * _decimal(max(prices.cache_write, prices.input))
+            + _decimal(method.short_cache_read if short else method.cache_read) * _decimal(prices.cache_read)
+            + _decimal(method.output) * _decimal(prices.output))
+    fast = any(word in name.lower() for word in method.fast_names)
+    return cost * _decimal(method.fast_pace) if fast else cost
+
+
+# Below 5 the steps are 2, 3 and 5; 1 is the person's own key, which costs us nothing.
+SMALL_STEPS = (2, 3, 5)
+STEP = 5
+
+
+def rounded_up(exact: Decimal) -> int:
+    """To a round number, never down: 37 is 40, 26 is 30, 8 is 10, 35 stays 35."""
+    for step in SMALL_STEPS:
+        if exact <= step:
+            return step
+    return int((exact / STEP).to_integral_value(rounding=ROUND_CEILING)) * STEP
+
+
+def _coefficient(prices: Prices, context_cap: int, name: str, method: Method, anchor: float) -> int:
+    if min(prices.input, prices.cache_read, prices.cache_write, prices.output) <= 0:
+        raise CatalogError(f"model {name}: a price of zero has no coefficient")
+    return rounded_up(hour_cost(prices, context_cap, name, method) / _decimal(anchor) * _decimal(method.reserve))
+
+
+def coefficient(prices: Prices, context_cap: int, name: str, cat: Catalog) -> int:
+    """How many minutes of the plan a minute on this model takes."""
+    return _coefficient(prices, context_cap, name, cat.method, cat.anchor_usd_per_base_hour)
 
 
 def cost_micros(spec: ModelSpec, usage: Usage) -> int:

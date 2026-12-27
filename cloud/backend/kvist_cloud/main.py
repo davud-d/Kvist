@@ -37,6 +37,7 @@ from . import (
     ledger,
     llm_billing,
     llm_gateway,
+    llm_openrouter,
     machines,
     mail,
     notifications,
@@ -86,6 +87,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         asyncio.create_task(updates.sweep_forever(app)),
         asyncio.create_task(account.purge_forever(app)),
         asyncio.create_task(errands.sweep_forever(app)),
+        asyncio.create_task(llm_openrouter.refresh_forever(app)),
     ]
     if isinstance(app.state.provider, Fleet):
         loops.append(asyncio.create_task(Rebalancer(app.state.provider, app.state.gateway).run()))
@@ -127,6 +129,7 @@ def create_app(
     app.state.session_factory = make_session_factory(engine)
     app.state.http_transport = http_transport
     app.state.vault = Vault(settings.master_key)
+    llm_openrouter.start(app)
     app.state.provider = provider or make_provider(settings, app.state.session_factory)
     app.state.remote_provider = RemoteProvider()
     app.state.background = set()

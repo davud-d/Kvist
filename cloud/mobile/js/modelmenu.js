@@ -6,7 +6,7 @@ import { dial } from "./dial.js";
 import { fill, h, icon } from "./dom.js";
 import { lang, t } from "./i18n.js";
 import { providerMark } from "./mark.js";
-import { markOf, modelGroups, shortTime } from "./model-groups.js";
+import { everyModel, markOf, modelGroups, shortTime } from "./model-groups.js";
 import { lockCountry } from "./rules.js";
 import { openSheet, toast } from "./sheet.js";
 import { keySheet } from "./sheets/key.js";
@@ -99,11 +99,27 @@ function modelList(close) {
     providerMark(mark, name, 20), h("span", { class: "pick-name" }, name), h("span", { class: "pick-end" }, end),
     h("span", { class: "pick-check" }, on ? icon("check", 18) : null));
 
+  const modelRow = (m) => row({ mark: markOf(m.vendor), name: m.label, end: shortTime(m.work_seconds_left, lang.current),
+    on: Boolean(account.key?.builtin) && account.key.model_id === m.id, run: () => pickBuiltin(m, close) });
+
+  /** The whole list with its search in place of the short one. */
+  function paintEvery() {
+    const results = h("div", {});
+    const search = h("input", { class: "model-search", type: "search", placeholder: t("search every model"), aria: { label: t("search every model") }, spellcheck: "false", autocomplete: "off" });
+    const find = () => {
+      const makers = everyModel(account.models, search.value);
+      fill(results, makers.map((maker) => h("div", {}, h("div", { class: "pick-maker" }, maker.name), maker.models.map(modelRow))),
+        makers.length ? null : h("p", { class: "model-note" }, t("no such model")));
+    };
+    search.addEventListener("input", find);
+    fill(list, h("div", { class: "pick-search" }, h("div", { class: "model-search-row" },
+      h("button", { class: "pick-back", type: "button", aria: { label: t("short model list") }, onclick: paint }, icon("chevron-right", 18)), search)), results);
+    find();
+  }
+
   function paint() {
     const { key, sub, models } = account;
     const { main, older, closed } = modelGroups(models, key?.builtin ? key.model_id : "");
-    const modelRow = (m) => row({ mark: markOf(m.vendor), name: m.label, end: shortTime(m.work_seconds_left, lang.current),
-      on: Boolean(key?.builtin) && key.model_id === m.id, run: () => pickBuiltin(m, close) });
     // On an own model an hour of work takes one hour of the plan; a plan on the person's own machine counts none.
     const ownTime = !sub || sub.status === "none" || sub.unmetered ? "" : shortTime(sub.balance_seconds, lang.current);
     fill(list,
@@ -116,6 +132,9 @@ function modelList(close) {
         more = true;
         paint();
       } }, h("span", { class: "pick-name" }, t("more models", { n: older.length }))) : null,
+      models.some((m) => m.featured === false) ? h("button", { class: "pick-row quiet", type: "button", onclick: paintEvery },
+        h("span", { class: "mark-tile", style: { "--size": "20px" } }, icon("search", 18)), h("span", { class: "pick-name" }, t("every model")),
+        h("span", { class: "pick-check" }, icon("chevron-right", 16))) : null,
       h("button", { class: "pick-row", type: "button", onclick: () => {
         close();
         openOwnModels();

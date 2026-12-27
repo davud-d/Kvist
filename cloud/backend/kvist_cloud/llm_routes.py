@@ -30,6 +30,7 @@ OPENROUTER_ANTHROPIC_URL = "https://openrouter.ai/api"
 OPENROUTER_OPENAI_URL = "https://openrouter.ai/api/v1"
 # Open models are served there by dozens of hosts: 4-bit copies are left out, they answer worse than the model we name.
 OPENROUTER_QUANTIZATIONS = ("fp8", "fp16", "bf16", "fp32", "unknown")
+PRICE_SLACK = 1.01
 # Why 30 seconds: rate limits are counted per minute; each change of route also loses the vendor's prompt cache.
 BUSY_SECONDS = 30.0
 # Why 10 minutes: a refused key or an empty balance waits for the operator, and each look costs a call its time.
@@ -50,7 +51,7 @@ class Route:
 
 def routes_for(db: Session, vault: Vault, settings: Settings, caller: Caller, spec: ModelSpec) -> list[Route]:
     """Every way this caller's call may go, the best one first; empty = the model is not served."""
-    payees = [spec.vendor]
+    payees = [spec.vendor] if spec.upstream else []
     if spec.openrouter and not caller.is_sdk:
         payees.append(OPENROUTER)
     routes = [Route(payee, key) for payee in payees if (key := vendor_keys.key_for(db, vault, settings, payee))]
@@ -100,18 +101,21 @@ def _headers(**auth: str) -> dict[str, str]:
 def _openrouter_request(route: Route, wire: str, spec: ModelSpec, body: dict, end_user: str,
                         prefix_hash: str) -> tuple[str, dict[str, str], dict]:
     # Our privacy policy promises that nobody trains on the tasks' data.
-    provider: dict[str, object] = {"data_collection": "deny"}
+    # The hosts' prices differ up to thirty times, and the person pays by ours: never dearer than that. The hundredth
+    # above it is for the rounding of prices as small as 0.0000001.
+    provider: dict[str, object] = {"data_collection": "deny", "max_price": {
+        "prompt": f"{spec.prices.input * PRICE_SLACK:.6f}", "completion": f"{spec.prices.output * PRICE_SLACK:.6f}"}}
     # session_id keeps a conversation on one host, where its prompt cache is.
     body = {**body, "model": spec.openrouter, "user": end_user, "session_id": f"{end_user}-{prefix_hash}",
             "provider": provider}
     headers = _headers(authorization=f"Bearer {route.key}")
     if wire == "anthropic":
         return f"{OPENROUTER_ANTHROPIC_URL}/v1/messages", headers, body
+    body.pop("stream_options", None)
+    if spec.core == OPENROUTER:
+        return f"{OPENROUTER_OPENAI_URL}/chat/completions", headers, body  # written in its own words already
     provider["quantizations"] = list(OPENROUTER_QUANTIZATIONS)
     provider["require_parameters"] = True
-    # The hosts' prices differ up to thirty times, and the person pays by ours: never dearer than that.
-    provider["max_price"] = {"prompt": str(spec.prices.input), "completion": str(spec.prices.output)}
-    body.pop("stream_options", None)
     thinking = (body.pop("thinking", None) or {}).get("type")
     effort = body.pop("reasoning_effort", None)
     if thinking == "disabled":

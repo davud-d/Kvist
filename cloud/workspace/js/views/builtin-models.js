@@ -5,7 +5,7 @@
 import { account, api, refreshHours, refreshKey, lockSentence, refreshModels } from "../cloud.js";
 import { fill, h, icon } from "../dom.js";
 import { lang, t } from "../i18n.js";
-import { markOf, modelGroups, shortTime } from "../model-groups.js";
+import { everyModel, markOf, modelGroups, shortTime } from "../model-groups.js";
 import { modelName } from "../models.js";
 import { effortDial } from "./effort.js";
 import { openModal } from "./modal.js";
@@ -40,6 +40,8 @@ export function modelPanel(close, onOwn) {
   // Outside the list that scrolls: the way to make the hours last is always in sight.
   const own = h("button", { class: "pick-row pick-own", type: "button", onclick: onOwn });
   let more = false;
+  // The whole list with its search in place of the short one.
+  let every = false;
   let reason = "";
   const pick = (run) => async () => {
     // One choice at a time: the next one waits for the server's word on this.
@@ -52,7 +54,23 @@ export function modelPanel(close, onOwn) {
     h("span", { class: "pick-check" }, on ? icon("check", 16) : null));
   const modelRow = (model) => row({ mark: markOf(model.vendor), name: model.label, end: shortTime(model.work_seconds_left, lang.current), on: chosen(model), run: () => choose(model, close) });
 
+  function paintEvery() {
+    const results = h("div", { class: "pick-results" });
+    const search = h("input", { class: "model-search", type: "search", placeholder: t("search every model"), "aria-label": t("search every model"), spellcheck: "false" });
+    const find = () => {
+      const makers = everyModel(account.models, search.value);
+      fill(results, ...makers.flatMap((maker) => [h("div", { class: "pick-maker" }, maker.name), ...maker.models.map(modelRow)]),
+        makers.length ? null : h("p", { class: "model-note" }, t("no such model")));
+      results.scrollTop = 0;
+    };
+    search.addEventListener("input", find);
+    fill(list, h("div", { class: "model-search-row" }, h("button", { class: "pick-back", type: "button", "aria-label": t("short model list"), onclick: () => { every = false; paint(); } }, icon("chev", 16)), search), results);
+    find();
+    search.focus();
+  }
+
   function paint() {
+    if (every) return;
     const { key, sub } = account;
     const { main, older, closed } = modelGroups(account.models, key?.builtin ? key.model_id : "");
     // On an own model an hour of work takes one hour of the plan; a plan on the person's own machine counts none.
@@ -65,6 +83,8 @@ export function modelPanel(close, onOwn) {
       ...main.map(modelRow),
       ...(more ? older.map(modelRow) : []),
       older.length && !more ? h("button", { class: "pick-row quiet", type: "button", onclick: () => { more = true; paint(); } }, h("span", { class: "pick-name" }, t("more models").replace("{n}", older.length))) : null,
+      account.models.some((model) => model.featured === false) ? h("button", { class: "pick-row quiet", type: "button", onclick: () => { every = true; paintEvery(); } },
+        h("span", { class: "pick-plus" }, icon("search", 16)), h("span", { class: "pick-name" }, t("every model"))) : null,
       ...closed.map((group) => h("div", {},
         h("button", { class: "pick-row quiet", type: "button", "aria-expanded": String(reason === group.vendor), onclick: () => { reason = reason === group.vendor ? "" : group.vendor; paint(); } },
           providerMark(markOf(group.vendor), group.name), h("span", { class: "pick-name" }, group.name), h("span", { class: "pick-check" }, icon("lock", 14))),

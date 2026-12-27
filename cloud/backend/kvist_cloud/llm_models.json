@@ -1,8 +1,22 @@
 {
-  "_comment": "Built-in models of Kvist Cloud. Prices: USD per 1M tokens at the vendor's list (DeepSeek: peak). coef: base seconds charged per second a task runs. openrouter: the model's id at OpenRouter, at the same prices or below. See docs/CLOUD_MODELS_COEF.md (private).",
+  "_comment": "Built-in models of Kvist Cloud, checked by hand. Prices: USD per 1M tokens at the vendor's list (DeepSeek: peak). openrouter: the model's id at OpenRouter. coef: minutes of the plan a minute of work takes, counted from the prices by `method` (an hour of Kvist's work in millions of tokens); the loader refuses any other number. See docs/CLOUD_MODELS_COEF.md (private).",
   "anchor_usd_per_base_hour": 0.175,
   "overage_plain_ratio": 1.5,
   "sdk_penalty": 3,
+  "method": {
+    "new_tokens": 0.92,
+    "cache_read": 17.4,
+    "short_cache_read": 10.35,
+    "short_context": 100000,
+    "output": 0.163,
+    "reserve": 1.1,
+    "fast_names": [
+      "highspeed",
+      "lightning",
+      "ultraspeed"
+    ],
+    "fast_pace": 1.5
+  },
   "vendors": {
     "anthropic": {
       "wire": "anthropic",
@@ -23,7 +37,7 @@
       "fast_model": "claude-haiku-5-5",
       "id": "claude-fable-5-2",
       "label": "Claude Fable 5.2",
-      "coef": 150,
+      "coef": 125,
       "prices": {
         "input": 8,
         "cache_read": 0.2,
@@ -32,7 +46,8 @@
       },
       "upstream": "claude-fable-5-2",
       "openrouter": "anthropic/claude-fable-5.2",
-      "long_context": null
+      "long_context": null,
+      "vision": true
     },
     {
       "vendor": "anthropic",
@@ -43,7 +58,7 @@
       "fast_model": "claude-haiku-5-5",
       "id": "claude-fable-5-1",
       "label": "Claude Fable 5.1",
-      "coef": 200,
+      "coef": 155,
       "prices": {
         "input": 10,
         "cache_read": 0.25,
@@ -52,7 +67,8 @@
       },
       "upstream": "claude-fable-5-1",
       "openrouter": "anthropic/claude-fable-5.1",
-      "long_context": null
+      "long_context": null,
+      "vision": true
     },
     {
       "vendor": "anthropic",
@@ -72,7 +88,8 @@
       },
       "upstream": "claude-opus-5-5",
       "openrouter": "anthropic/claude-opus-5.5",
-      "long_context": null
+      "long_context": null,
+      "vision": true
     },
     {
       "vendor": "anthropic",
@@ -92,7 +109,8 @@
       },
       "upstream": "claude-opus-5",
       "openrouter": "anthropic/claude-opus-5",
-      "long_context": null
+      "long_context": null,
+      "vision": true
     },
     {
       "vendor": "anthropic",
@@ -112,7 +130,8 @@
       },
       "upstream": "claude-sonnet-5-5",
       "openrouter": "anthropic/claude-sonnet-5.5",
-      "long_context": null
+      "long_context": null,
+      "vision": true
     },
     {
       "vendor": "anthropic",
@@ -132,7 +151,8 @@
       },
       "upstream": "claude-sonnet-5",
       "openrouter": "anthropic/claude-sonnet-5",
-      "long_context": null
+      "long_context": null,
+      "vision": true
     },
     {
       "vendor": "anthropic",
@@ -143,7 +163,7 @@
       "fast_model": "claude-haiku-5-5",
       "id": "claude-sonnet-4-6",
       "label": "Claude Sonnet 4.6",
-      "coef": 75,
+      "coef": 70,
       "prices": {
         "input": 3,
         "cache_read": 0.3,
@@ -152,7 +172,8 @@
       },
       "upstream": "claude-sonnet-4-6",
       "openrouter": "anthropic/claude-sonnet-4.6",
-      "long_context": null
+      "long_context": null,
+      "vision": true
     },
     {
       "vendor": "anthropic",
@@ -180,7 +201,8 @@
         }
       },
       "upstream": "claude-haiku-5-5",
-      "openrouter": "anthropic/claude-haiku-5.5"
+      "openrouter": "anthropic/claude-haiku-5.5",
+      "vision": true
     },
     {
       "vendor": "anthropic",
@@ -200,7 +222,8 @@
       },
       "upstream": "claude-haiku-4-5",
       "openrouter": "anthropic/claude-haiku-4.5",
-      "long_context": null
+      "long_context": null,
+      "vision": true
     },
     {
       "vendor": "deepseek",

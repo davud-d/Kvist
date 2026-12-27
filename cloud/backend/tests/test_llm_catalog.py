@@ -3,17 +3,22 @@ from __future__ import annotations
 
 import copy
 import json
+from decimal import Decimal
 
 import pytest
 
 from kvist_cloud.llm_catalog import (
     CatalogError,
+    Prices,
     Usage,
     catalog,
     cost_micros,
+    hour_cost,
     load_catalog,
     micros_for_seconds,
+    own_catalog,
     reservation_micros,
+    rounded_up,
     seconds_for_micros,
 )
 
@@ -61,7 +66,10 @@ def test_task_models_are_model_and_fast_model():
 @pytest.mark.parametrize("mutate", [
     lambda raw: raw["models"][0].update(vendor="ghost"),
     lambda raw: raw["models"][0].update(fast_model="ghost"),
+    lambda raw: raw["models"][0]["prices"].update(cache_read=0),
+    lambda raw: raw["method"].update(reserve=0.5),
     lambda raw: raw["models"][0].update(coef=0),
+    lambda raw: raw["models"][0]["prices"].update(output=400),
     lambda raw: raw["models"][0].update(context_cap=0),
     lambda raw: raw["models"][0].update(max_output=-1),
     lambda raw: raw["models"][0]["prices"].update(output=-1),
@@ -132,3 +140,31 @@ def test_every_model_may_be_opened_to_personal_keys():
     from kvist_cloud.llm_catalog import catalog
 
     assert all(spec.sdk for spec in catalog().models.values())
+
+
+# --- the coefficient by our method ----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("exact", "round_number"), [
+    ("0.01", 2), ("2", 2), ("2.1", 3), ("3.6", 5), ("8", 10), ("26", 30), ("35", 35), ("35.01", 40), ("37", 40),
+    ("131", 135),
+])
+def test_a_coefficient_is_a_round_number_never_below_the_exact_one(exact, round_number):
+    assert rounded_up(Decimal(exact)) == round_number
+
+
+@pytest.mark.parametrize(("prices", "context", "name", "usd"), [
+    ((4, 0.2, 5, 20), 256_000, "Claude Opus 5.5", 11.34),
+    ((2, 0.2, 2.5, 10), 256_000, "Claude Sonnet 5", 7.41),
+    ((0.1, 0.01, 0.125, 0.5), 100_000, "Claude Haiku 5.5", 0.30),
+    ((2.5, 0.25, 2.5, 15), 256_000, "GPT-5.4", 9.10),
+    ((4, 0.2, 4, 20), 256_000, "Kimi K3.1 Pro Highspeed", 15.61),
+])
+def test_an_hours_cost_is_the_one_in_the_documents_table(prices, context, name, usd):
+    assert float(hour_cost(Prices(*prices), context, name, own_catalog().method)) == pytest.approx(usd, rel=0.01)
+
+
+def test_the_models_we_sell_ourselves():
+    assert {spec.id: spec.coef for spec in own_catalog().models.values()} == {
+        "claude-fable-5-2": 125, "claude-fable-5-1": 155, "claude-opus-5-5": 75, "claude-opus-5": 120,
+        "claude-sonnet-5-5": 40, "claude-sonnet-5": 50, "claude-sonnet-4-6": 70, "claude-haiku-5-5": 2,
+        "claude-haiku-4-5": 25, "deepseek-flash": 5, "deepseek-v4-pro": 20}

@@ -173,6 +173,7 @@ def test_listing_has_every_field_for_the_enabled_models(client_factory, engine):
     by_id = _listed(client)
     fable, flash = catalog().model("claude-fable-5-2"), catalog().model("deepseek-flash")
     assert set(by_id["claude-fable-5-2"]) == {"id", "label", "vendor", "vendor_label", "coef", "default", "vision",
+                                              "featured",
                                               "locked", "lock", "work_seconds_left", "sdk_open", "available"}
     assert by_id["claude-fable-5-2"]["work_seconds_left"] == 30 * 3600 // fable.coef
     assert by_id["deepseek-flash"]["work_seconds_left"] == 30 * 3600 // flash.coef

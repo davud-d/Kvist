@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { markOf, modelGroups, shortTime } from "../../js/model-groups.js";
+import { everyModel, markOf, modelGroups, shortTime } from "../../js/model-groups.js";
 
 const model = (label, coef, extra = {}) => ({ id: label.toLowerCase().replace(/[ .]/g, "-"), label, coef, vendor: label.startsWith("Claude") ? "anthropic" : "deepseek", ...extra });
 const MODELS = [model("Claude Sonnet 4.6", 75), model("Claude Sonnet 5", 50), model("Claude Sonnet 5.5", 40), model("DeepSeek V4 Pro", 20), model("DeepSeek V4.1 Flash", 5), model("Claude Haiku 5.5", 2)];
@@ -34,4 +34,15 @@ test("time in the column is short and never promises more than there is", () => 
 
 test("Claude and GPT are known by their own marks, not their makers'", () => {
   assert.deepEqual(["anthropic", "chatgpt", "openai", "deepseek"].map(markOf), ["claude", "openai", "openai", "deepseek"]);
+});
+
+test("the short list holds only what Kvist recommends and the model in use; the whole list has everything, by maker", () => {
+  const all = [...MODELS, model("GPT-6.2 Sol", 40, { id: "openai/gpt-6.2-sol", vendor: "openai", vendor_label: "OpenAI", featured: false }),
+    model("Gemini 3.1 Pro", 50, { id: "google/gemini-3.1-pro", vendor: "google", vendor_label: "Google", featured: false, locked: true })];
+  assert.equal(labels(modelGroups(all).main).includes("GPT-6.2 Sol"), false);
+  assert.deepEqual(modelGroups(all).closed, []);
+  assert.ok(labels(modelGroups(all, "openai/gpt-6.2-sol").main).includes("GPT-6.2 Sol"));
+  assert.deepEqual(everyModel(all, "").map((maker) => maker.vendor).sort(), ["anthropic", "deepseek", "openai"]);
+  for (const query of ["gpt 6.2", "OpenAI sol", "openai/gpt-6.2"]) assert.deepEqual(everyModel(all, query).flatMap((maker) => labels(maker.models)), ["GPT-6.2 Sol"]);
+  assert.deepEqual(everyModel(all, "no such thing"), []);
 });

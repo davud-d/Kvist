@@ -305,7 +305,7 @@ def remote_builtin_environment(db: Session, settings: Settings, task: Task, spec
     if not {spec.id, spec.fast_model} <= llm_auth.sdk_models(db, settings):
         return None
     env = builtin_environment_for(settings, task, spec, user)
-    env[BUILTIN_WIRES[spec.vendor].key_env] = llm_auth.issue_machine_key(db, settings, machine)
+    env[BUILTIN_WIRES[spec.core].key_env] = llm_auth.issue_machine_key(db, settings, machine)
     return env
 
 

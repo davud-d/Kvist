@@ -22,7 +22,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
-from . import ledger, llm_auth, plans, regions
+from . import ledger, llm_auth, llm_catalog, plans, regions, vendor_keys
 from .auth import current_user, http_client
 from .chatgpt import require_enabled
 from .config import Settings
@@ -103,9 +103,6 @@ router = APIRouter()
 # The built-in models are a provider of their own next to the customer's key and ChatGPT: the model is a catalog id.
 BUILTIN_PROVIDER = "kvist"
 DEFAULT_BUILTIN_MODEL = "deepseek-flash"
-# The catalog has no such columns: the names a person sees, and the vendors whose models read pictures.
-VENDOR_LABELS = {"anthropic": "Anthropic", "deepseek": "DeepSeek"}
-VISION_VENDORS = frozenset({"anthropic"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,12 +299,13 @@ class BuiltinWire:
 BUILTIN_WIRES: dict[str, BuiltinWire] = {
     "anthropic": BuiltinWire("anthropic", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "anthropic"),
     "deepseek": BuiltinWire("deepseek", "DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "openai/v1"),
+    vendor_keys.OPENROUTER: BuiltinWire("openrouter", "OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "openai/v1"),
 }
 
 
 def builtin_environment(settings: Settings, task: Task, spec: ModelSpec) -> dict[str, str]:
     """Kvist talks only to our gateway; the vendor's own key never leaves the server."""
-    wire = BUILTIN_WIRES[spec.vendor]
+    wire = BUILTIN_WIRES[spec.core]
     return {
         "AGENT_LLM_PROVIDER": wire.provider,
         wire.base_env: f"{settings.public_url}/gateway/llm/{wire.path}",
@@ -649,26 +647,33 @@ def list_models(
     now = utcnow()
     sdk_open = llm_auth.sdk_models(db, request.app.state.settings)
     own_machine = _on_remote(db, user.id)
+    everybodys = not own_machine and _whole_list_open(db, request.app.state.settings)
     return [
         {"id": spec.id, "label": spec.label, "vendor": spec.vendor, "vendor_label": _vendor_label(spec.vendor),
-         "coef": spec.coef, "default": spec.id == DEFAULT_BUILTIN_MODEL, "vision": spec.vendor in VISION_VENDORS,
+         "coef": spec.coef, "default": spec.id == DEFAULT_BUILTIN_MODEL, "vision": spec.vision,
+         "featured": spec.featured,
          "locked": (lock := _lock(db, user, spec, now)) is not None, "lock": lock,
          "work_seconds_left": balance // spec.coef, "sdk_open": spec.id in sdk_open,
          # Only a Remote machine is limited to what its key reaches; everywhere else every model is available.
          "available": not own_machine or spec.id in sdk_open}
-        for spec in catalog().models.values() if spec.enabled
+        for spec in catalog().models.values() if spec.enabled and (spec.featured or everybodys)
     ]
 
 
+def _whole_list_open(db: Session, settings: Settings) -> bool:
+    """Everything beyond our own short list is served by OpenRouter alone."""
+    return vendor_keys.has_key(db, settings, vendor_keys.OPENROUTER)
+
+
 def _vendor_label(vendor: str) -> str:
-    return VENDOR_LABELS.get(vendor, vendor.capitalize())
+    return vendor_keys.NAMES.get(vendor) or vendor.replace("-", " ").title()
 
 
 def _lock(db: Session, user: User, spec: ModelSpec, now: datetime) -> dict[str, str] | None:
     """Why this vendor is closed to the person, named by vendor and by the country that closed it."""
-    if not regions.locked(db, user.id, spec.vendor, now):
+    if not regions.locked(db, user.id, spec.region, now):
         return None
-    country = regions.locking_country(db, user.id, spec.vendor, now)
+    country = regions.locking_country(db, user.id, spec.region, now)
     return {"reason": "region", "vendor_label": _vendor_label(spec.vendor), "country": country,
             "country_name": regions.country_name(country, user.locale) if country else ""}
 
@@ -688,26 +693,30 @@ def _pending_switch(db: Session, user_id: int) -> Notification | None:
 
 
 def settle_region(db: Session, user: User) -> bool:
-    """A built-in model that became locked for the person's region is replaced by the default one, here and now, so
-    a paused task goes on with the next message. builtin_default stays as it was; the person sees one notice."""
+    """A built-in model that is no longer served, or became locked for the person's region, is replaced by the default
+    one, here and now, so a paused task goes on with the next message. builtin_default stays as it was; the person
+    sees one notice."""
     if user.model_provider != BUILTIN_PROVIDER:
         return False
-    spec = catalog().model(user.model_name)
+    model_id = user.model_name
+    spec = catalog().model(model_id)
     now = utcnow()
-    if spec is None or not regions.locked(db, user.id, spec.vendor, now):
+    gone = spec is None and llm_catalog.complete()
+    if not gone and (spec is None or not regions.locked(db, user.id, spec.region, now)):
         return False
     fallback = catalog().model(DEFAULT_BUILTIN_MODEL)
-    if fallback is None or regions.locked(db, user.id, fallback.vendor, now):
+    if fallback is None or regions.locked(db, user.id, fallback.region, now):
         return False
     # The page asks for its models and its key at the same moment: only the first of the two switches and says so.
     db.flush()  # the refresh must not drop what this session has changed
     lock_account(db, user.id)
     db.refresh(user, ["model_provider", "model_name"])
-    if user.model_provider != BUILTIN_PROVIDER or user.model_name != spec.id:
+    if user.model_provider != BUILTIN_PROVIDER or user.model_name != model_id:
         return False
     if _pending_switch(db, user.id) is None:
         db.add(Notification(user_id=user.id, kind=SWITCHED,
-                            params={"model_id": spec.id, "label": spec.label, "reason": "region"}))
+                            params={"model_id": model_id, "label": spec.label if spec else model_id.rsplit("/", 1)[-1],
+                                    "reason": "gone" if gone else "region"}))
     user.model_name = fallback.id
     return True
 
@@ -729,9 +738,9 @@ def switch_seen(user: User = Depends(current_user), db: Session = Depends(get_db
 def _select_builtin(user: User, db: Session, model_id: str, settings: Settings) -> dict[str, object]:
     """Switches to a built-in model; the saved keys stay, so switching back is one tap."""
     spec = catalog().model(model_id)
-    if spec is None or not spec.enabled:
+    if spec is None or not (spec.featured or _whole_list_open(db, settings)):
         raise ApiError(404, "model_not_found", "No such model. / Такой модели нет.")
-    if regions.locked(db, user.id, spec.vendor, utcnow()):
+    if regions.locked(db, user.id, spec.region, utcnow()):
         raise ApiError(403, "region_locked", "This model is not available in your region. "
                        "/ Эта модель недоступна в вашем регионе.")
     if _on_remote(db, user.id) and spec.id not in llm_auth.sdk_models(db, settings):

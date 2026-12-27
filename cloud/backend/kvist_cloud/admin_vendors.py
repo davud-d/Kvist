@@ -14,7 +14,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import llm_routes, vendor_keys
+from . import llm_openrouter, llm_routes, vendor_keys
 from .auth import admin_user, app_http_client
 from .db import get_db, utcnow
 from .errors import ApiError
@@ -76,6 +76,8 @@ def _store(db: Session, request: Request, admin: User, vendor: str, key: str) ->
     row.updated_by = admin.id
     row.last_check_at, row.last_check_ok, row.last_check_message = None, None, ""
     llm_routes.wake(vendor)
+    if vendor == vendor_keys.OPENROUTER:
+        llm_openrouter.ask()
     _record(db, admin, vendor, "set")
 
 
@@ -109,10 +111,17 @@ def _view(db: Session, request: Request) -> list[dict[str, object]]:
     return out
 
 
+def _answer(db: Session, request: Request) -> dict[str, object]:
+    state = request.app.state.openrouter
+    return {"vendors": _view(db, request),
+            # What OpenRouter's list brought, and the models whose price looks odd and waits three days.
+            "openrouter": {"models": len(state.models), "waiting": sorted(state.waiting)}}
+
+
 @router.get("/api/admin/vendors")
 def list_vendors(request: Request, _admin: User = Depends(admin_user),
                  db: Session = Depends(get_db)) -> dict[str, object]:
-    return {"vendors": _view(db, request)}
+    return _answer(db, request)
 
 
 @router.put("/api/admin/vendors")
@@ -120,7 +129,7 @@ def save_one(payload: KeyIn, request: Request, admin: User = Depends(admin_user)
              db: Session = Depends(get_db)) -> dict[str, object]:
     _store(db, request, admin, _known(payload.vendor), _clean(payload.key))
     db.commit()
-    return {"vendors": _view(db, request)}
+    return _answer(db, request)
 
 
 @router.put("/api/admin/vendors/all")
@@ -138,7 +147,7 @@ def save_many(payload: KeysIn, request: Request, admin: User = Depends(admin_use
         else:
             _store(db, request, admin, vendor, key)
     db.commit()
-    return {"vendors": _view(db, request)}
+    return _answer(db, request)
 
 
 @router.delete("/api/admin/vendors/{vendor}")
@@ -146,7 +155,7 @@ def delete_one(vendor: str, request: Request, admin: User = Depends(admin_user),
                db: Session = Depends(get_db)) -> dict[str, object]:
     _delete(db, admin, _known(vendor))
     db.commit()
-    return {"vendors": _view(db, request)}
+    return _answer(db, request)
 
 
 def _probe_request(vendor: str, key: str) -> tuple[str, dict[str, str]]:

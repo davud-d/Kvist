@@ -61,13 +61,16 @@ def test_anthropic_allowlist(db):
     assert not regions.locked(db, user.id, "anthropic", now)
 
 
-def test_deepseek_and_unknown_vendors_are_never_locked(db):
+def test_a_vendor_without_a_list_is_closed_where_anthropic_is_and_open_weights_nowhere(db):
     user = make_user(db)
     now = utcnow()
     db.add(RegionSignal(user_id=user.id, kind="payment", country="RU", source="platega", created_at=now))
     db.flush()
     assert not regions.locked(db, user.id, "deepseek", now)
-    assert not regions.locked(db, user.id, "somebody-new", now)
+    assert not regions.locked(db, user.id, "", now)
+    for vendor in ("somebody-new", "openai", "google"):
+        assert regions.locked(db, user.id, vendor, now)
+        assert regions.locking_country(db, user.id, vendor, now) == "RU"
     assert regions.locked(db, user.id, "anthropic", now)
 
 

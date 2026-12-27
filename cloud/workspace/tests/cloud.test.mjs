@@ -150,6 +150,7 @@ test("the server's one-time switch notice becomes the region banner, and nothing
   const key = { set: true, builtin: true, model_id: "ds", label: "DeepSeek V4.1 Flash", switched_from: { model_id: "claude", label: "Claude Haiku", reason: "region" } };
   assert.deepEqual(regionSwitch(key), { vendor: "Claude Haiku", to: "DeepSeek V4.1 Flash" });
   assert.equal(regionSwitch({ ...key, switched_from: undefined }), null);
+  assert.deepEqual(regionSwitch({ ...key, switched_from: { label: "GPT-6.2 Sol", reason: "gone" } }), { vendor: "GPT-6.2 Sol", to: "DeepSeek V4.1 Flash", gone: true });
   assert.equal(regionSwitch({ ...key, switched_from: { label: "X", reason: "other" } }), null);
   assert.equal(regionSwitch({ set: true, provider: "openai" }), null);
   assert.equal(warnings({ ready: true, sub: { status: "active", balance_seconds: 9e4, plan_seconds: 1e5 }, key, machine: { display_status: "ready" }, regionSwitch: { vendor: "Anthropic", to: "X" } })[0].action, "model");

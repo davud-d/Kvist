@@ -131,7 +131,7 @@ def _check_in(app: FastAPI, caller: Caller, wire: str, prepared: Prepared,
         if not routes:
             return _error(wire, 503, "vendor_off", "This model is not available right now.")
         now = utcnow()
-        if regions.locked(db, caller.user_id, spec.vendor, now):
+        if regions.locked(db, caller.user_id, spec.region, now):
             return _error(wire, 403, "region_locked",
                           "This model is not available in your region under the provider's rules.")
         refusal = abuse.admit(db, app.state.settings, caller, prepared.prefix_hash, client_ip, now)
@@ -307,8 +307,9 @@ def _sse_payloads(buffer: bytes, chunk: bytes) -> tuple[bytes, list[bytes]]:
 
 
 def _speaks_openrouter(call: _Call) -> bool:
-    """Its chat answers differ from the vendor's; on the Anthropic wire it answers in Anthropic's own words."""
-    return call.payee == OPENROUTER and call.wire == "openai"
+    """Its chat answers differ from DeepSeek's, whom Kvist believes to be talking to. On the Anthropic wire it answers
+    in Anthropic's own words, and for its other models Kvist knows it is OpenRouter."""
+    return call.payee == OPENROUTER and call.spec.core == "deepseek"
 
 
 async def _relay(call: _Call, client: httpx.AsyncClient, response: httpx.Response) -> AsyncIterator[bytes]:
@@ -481,8 +482,11 @@ def _model_entry(wire: str, spec: ModelSpec) -> dict:
         return {"type": "model", "id": spec.id, "display_name": spec.label, "created_at": "2025-01-01T00:00:00Z",
                 "max_input_tokens": spec.context_cap, "max_tokens": spec.max_output,
                 "context_cap": spec.context_cap}
-    return {"id": spec.id, "object": "model", "created": 0, "owned_by": "kvist-cloud",
-            "context_window": spec.context_cap, "context_cap": spec.context_cap}
+    entry = {"id": spec.id, "object": "model", "created": 0, "owned_by": "kvist-cloud",
+             "context_window": spec.context_cap, "context_cap": spec.context_cap}
+    if spec.core == OPENROUTER:
+        entry["architecture"] = {"input_modalities": ["text", "image"] if spec.vision else ["text"]}
+    return entry
 
 
 @router.get("/gateway/llm/{wire}/models")

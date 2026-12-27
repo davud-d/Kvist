@@ -435,6 +435,11 @@ body.dropping::after { content: attr(data-drop); position: fixed; inset: 10px; z
 .pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-end { flex: none; color: var(--text2); font-size: 15px; font-variant-numeric: tabular-nums; }
 .pick-check { flex: none; display: grid; place-items: center; width: 18px; }
+/* The whole list: its search stays in sight, the makers' names divide it. */
+.pick, .pick-list { min-width: 0; }
+.pick-search { position: sticky; top: -8px; z-index: 1; padding: 8px 0; background: var(--s1); }
+.pick-back { flex: none; display: grid; place-items: center; width: 34px; height: 100%; margin-left: -8px; transform: rotate(180deg); }
+.pick-maker { padding: 14px 10px 4px; color: var(--text3); font-size: 13px; }
 .chip-level { flex: none; color: var(--text3); }
 .dial-word { text-align: center; font-size: 22px; font-weight: 600; }
 .dial-reset { text-align: center; min-height: 44px; border-radius: 14px; background: var(--s2); font-size: 15px; }

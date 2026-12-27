@@ -180,13 +180,22 @@ back to a backend without migration support while a move is pending.
 
 ## Built-in models: the keys
 
-One OpenRouter key, pasted at `/admin` (Model vendors), serves every built-in model. A vendor's own key is optional:
+One OpenRouter key, pasted at `/admin` (Model vendors), serves every built-in model and puts all the other paid models of
+OpenRouter's list on sale (about three hundred). A vendor's own key is optional:
 
 - the vendor is asked first; what it does not take (429, an outage, a refused key, an empty balance, its monthly cap)
   goes to OpenRouter in the same call, and the vendor is left alone for 30 seconds (10 minutes for a key or a balance);
 - people's personal API keys (`kvk_`) and Remote machines use the vendors' own keys only: OpenRouter's terms (7.4)
   forbid reselling API access;
-- OpenRouter is asked for hosts that keep no data, no 4-bit copies, and never above the catalog's price.
+- OpenRouter is asked for hosts that keep no data and never charge above our price; for our DeepSeek also no 4-bit copies.
+
+The list is read once an hour (`llm_openrouter.py`) and the coefficients are counted from its prices. Left out: free models,
+`:batch`, routers and `~latest` aliases, models that answer with pictures, video or sound, and those with a context under
+64 thousand tokens. A price that jumped more than three times, or a new model over five times cheaper than its relatives,
+waits for three days without a change; `/admin` names those. Our own models never get cheaper than `llm_models.json` says.
+The last good list is kept in `openrouter_models.json` in the data directory. In OpenRouter's privacy settings switch off the
+providers that train on prompts: then the list has only the models that can really answer. A closed model whose vendor has
+no list of countries in `regions.json` is closed where Anthropic is.
 
 `KVIST_CLOUD_LLM_VENDOR_MONTHLY_CAPS=openrouter=25,anthropic=400` limits what we spend at each in a calendar month (USD).
 

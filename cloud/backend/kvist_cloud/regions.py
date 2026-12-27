@@ -7,8 +7,12 @@ bank's or card's country). A VPN hides only the address, so one signal outside a
 that vendor's models; 90 clean days lift the lock by themselves.
 
 ``regions.json`` lists, per vendor, the countries it serves (``null`` = no known restriction). Anthropic's list is
-https://platform.claude.com/docs/en/api/supported-regions, as of 2026-12-21. Country level cannot tell Crimea,
-Donetsk and Luhansk (excluded by Anthropic) from the rest of Ukraine, so the whole of UA stays allowed.
+https://platform.claude.com/docs/en/api/supported-regions, as of 2026-12-21; OpenAI's is
+https://developers.openai.com/api/docs/supported-countries and Google's
+https://aistudio.google.com/docs/available-regions, both as of 2026-12-28. A vendor that is not in the file gets
+Anthropic's, the shortest one: OpenRouter's terms (5.7) make us answer for a closed model shown in the wrong country.
+Open weights have no vendor to ask ("" here). Country level cannot tell Crimea, Donetsk and Luhansk (excluded by
+Anthropic) from the rest of Ukraine, so the whole of UA stays allowed.
 """
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ from .models import RegionSignal
 log = logging.getLogger("kvist_cloud.regions")
 
 REGIONS_PATH = Path(__file__).with_name("regions.json")
+STRICTEST = "anthropic"
 LOCK_WINDOW = timedelta(days=90)
 IP_DEDUPE_WINDOW = timedelta(hours=24)
 ISO2 = re.compile(r"[A-Z]{2}")
@@ -46,9 +51,14 @@ def _allowed_lists() -> dict[str, frozenset[str] | None]:
             for vendor, entry in vendors.items()}
 
 
+def _allowed(vendor: str) -> frozenset[str] | None:
+    lists = _allowed_lists()
+    return lists.get(vendor, lists[STRICTEST]) if vendor else None
+
+
 def locked(db: Session, user_id: int, vendor: str, now: datetime) -> bool:
     """Whether this vendor's models are closed to this person: a signal of the last 90 days outside its list."""
-    allowed = _allowed_lists().get(vendor)
+    allowed = _allowed(vendor)
     if allowed is None:
         return False
     found = db.scalar(select(RegionSignal.id).where(
@@ -59,7 +69,7 @@ def locked(db: Session, user_id: int, vendor: str, now: datetime) -> bool:
 
 def locking_country(db: Session, user_id: int, vendor: str, now: datetime) -> str:
     """The country of the latest signal that closed this vendor to the person ("" when none did)."""
-    allowed = _allowed_lists().get(vendor)
+    allowed = _allowed(vendor)
     if allowed is None:
         return ""
     return db.scalar(select(RegionSignal.country).where(

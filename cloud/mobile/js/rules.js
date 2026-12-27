@@ -133,14 +133,15 @@ export function banner({ account, task = null, link = "up", seen = [] }) {
 
 /**
  * The server moved the account's built-in model to the default one because the chosen vendor does not allow the person's
- * country (key.switched_from). Said once: `seen` holds the keys already read. The words name both models.
+ * country, or because the model is no longer served (key.switched_from). Said once: `seen` holds the keys already read. The words name both models.
  */
 export function switchedNotice(key, seen = []) {
   const from = key?.switched_from;
-  if (!from?.label || from.reason !== "region") return null;
+  const text = { region: "banner switched", gone: "banner model gone" }[from?.reason];
+  if (!from?.label || !text) return null;
   const id = `${from.model_id}>${key.model_id ?? ""}`;
   if (seen.includes(id)) return null;
-  return { id: "switched", level: "info", text: "banner switched", params: { from: from.label, to: key.label ?? "" }, action: "dismiss", seenKey: id };
+  return { id: "switched", level: "info", text, params: { from: from.label, to: key.label ?? "" }, action: "dismiss", seenKey: id };
 }
 
 /** What of the account a purchase changes. */

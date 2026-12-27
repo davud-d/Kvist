@@ -19,9 +19,12 @@ function newerFirst(a, b) {
 // The model that makes the hours last longest stands first.
 const lastsLonger = (a, b) => a.coef - b.coef;
 
-/** {main, older, closed}: `chosen` (a model id) is always among `main`; `closed` holds {vendor, name, lock, models}. */
-export function modelGroups(models, chosen = "") {
-  const open = models.filter((model) => !model.locked && model.available !== false);
+const isOpen = (model) => !model.locked && model.available !== false;
+
+/** {main, older, closed}: only the models Kvist recommends (`featured`); the whole list is `everyModel`. `chosen` (a model id) is always among `main`; `closed` holds {vendor, name, lock, models}. */
+export function modelGroups(all, chosen = "") {
+  const models = all.filter((model) => model.featured !== false || model.id === chosen);
+  const open = models.filter(isOpen);
   const kinds = groupBy(open, kindOf);
   const main = [];
   const older = [];
@@ -35,6 +38,16 @@ export function modelGroups(models, chosen = "") {
   return { main: main.sort(lastsLonger), older: older.sort(lastsLonger), closed };
 }
 
+const plain = (text) => String(text ?? "").toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, " ");
+
+/** Everything the person may use, by maker, those with the most models first: [{vendor, name, models}]. Each word of `query` stands in the name or the maker's. */
+export function everyModel(all, query = "") {
+  const words = plain(query).split(" ").filter(Boolean);
+  const found = all.filter((model) => isOpen(model) && words.every((word) => plain(`${model.label} ${model.id} ${model.vendor_label}`).includes(word)));
+  return [...groupBy(found, (model) => model.vendor)].map(([vendor, models]) => ({ vendor, name: models[0].vendor_label || vendor, models }))
+    .sort((a, b) => b.models.length - a.models.length || a.name.localeCompare(b.name));
+}
+
 function groupBy(list, key) {
   const groups = new Map();
   for (const item of list) groups.set(key(item), [...(groups.get(key(item)) ?? []), item]);
@@ -42,7 +55,7 @@ function groupBy(list, key) {
 }
 
 /** The mark a model is known by: people know the model's name, not its maker's. */
-export const markOf = (vendor) => ({ anthropic: "claude", chatgpt: "openai" })[vendor] ?? vendor;
+export const markOf = (vendor) => ({ anthropic: "claude", chatgpt: "openai", google: "gemini", bytedance: "doubao" })[vendor] ?? vendor;
 
 /** Time in a narrow column: "10 h", "2.5 h", "20 min"; rounded down, so nobody is promised more than there is. */
 export function shortTime(seconds, language) {

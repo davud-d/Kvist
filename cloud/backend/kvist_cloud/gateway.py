@@ -152,7 +152,7 @@ def start_message(app: FastAPI, db: Session, task: Task, chatgpt_access: dict | 
     builtin = None
     if user.model_provider == BUILTIN_PROVIDER:
         builtin = catalog().model(user.model_name)
-        if builtin.vendor not in BUILTIN_WIRES or regions.locked(db, user.id, builtin.vendor, utcnow()):
+        if builtin.core not in BUILTIN_WIRES or regions.locked(db, user.id, builtin.region, utcnow()):
             log.warning("task %s: built-in model %s is not served to this account", task.id, builtin.id)
             return None
     elif user.model_provider == chatgpt.PROVIDER_ID:
@@ -335,7 +335,7 @@ def _start_refusal_reason(db: Session, task: Task, settings: Settings) -> str:
     if remote:
         return remote
     builtin = catalog().model(owner.model_name) if owner.model_provider == BUILTIN_PROVIDER else None
-    if builtin is not None and regions.locked(db, owner.id, builtin.vendor, utcnow()):
+    if builtin is not None and regions.locked(db, owner.id, builtin.region, utcnow()):
         return "region_locked"
     return "no_key"
 

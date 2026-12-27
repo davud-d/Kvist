@@ -22,6 +22,7 @@ OpenAI-compatible wire (DeepSeek now; the core's `_create_json_completion` + `re
   tools (function only), tool_choice, parallel_tool_calls
   response_format   json_object is what the core uses
   reasoning_effort  the core sends it for DeepSeek
+  reasoning         {"effort"} only, for the models Kvist calls as OpenRouter's
   thinking          DeepSeek's toggle {"type": enabled|disabled}, sent by the core through extra_body (flattened)
   stream_options    forced to {"include_usage": True} when streaming
   user              only for vendor "openai": DeepSeek's docs list no such field, so it is not sent there
@@ -46,6 +47,7 @@ OPENAI = "openai"
 _BYTES_PER_TOKEN_MIN = 2.5
 _CHARS_PER_TOKEN_MAX = 4.5
 _IMAGE_TOKENS = 2000
+_MAX_REPORTED_USD = 10_000
 
 _ANTHROPIC_BLOCKS = frozenset({
     "text", "image", "document", "tool_use", "tool_result", "thinking", "redacted_thinking",
@@ -54,6 +56,7 @@ _MEDIA_BLOCKS = frozenset({"image", "document"})
 _NESTED_BLOCK_HOLDERS = frozenset({"tool_result", "document"})
 _CLIENT_TOOL_KEYS = ("name", "description", "input_schema", "cache_control", "strict")
 _OPENAI_MESSAGE_KEYS = ("role", "content", "name", "tool_calls", "tool_call_id", "reasoning_content")
+_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 _OPENAI_PLAIN_FIELDS = (
     "temperature", "top_p", "seed", "presence_penalty", "frequency_penalty", "parallel_tool_calls",
 )
@@ -328,6 +331,13 @@ def _openai_thinking(body: dict) -> dict | None:
     return {"type": value["type"]}
 
 
+def _openai_reasoning(body: dict) -> dict | None:
+    """OpenRouter's own switch, sent by the core for its models: how hard to think and nothing else."""
+    value = body.get("reasoning")
+    effort = value.get("effort") if isinstance(value, dict) else None
+    return {"effort": effort} if effort in _REASONING_EFFORTS else None
+
+
 def _openai_token_limits(body: dict, spec: ModelSpec) -> dict[str, int]:
     # DeepSeek reads only `max_tokens`, so either spelling is sent as that, once; the smaller one wins.
     given = [value for key in ("max_tokens", "max_completion_tokens") if (value := _positive_int(body, key))]
@@ -358,6 +368,8 @@ def _openai_body(body: dict, spec: ModelSpec, vendor_id: str, end_user: str) -> 
         "thinking": _openai_thinking(body),
     }
     rebuilt.update({key: value for key, value in optional.items() if value})
+    if spec.core == "openrouter" and (reasoning := _openai_reasoning(body)):
+        rebuilt["reasoning"] = reasoning
     if stream:
         rebuilt["stream_options"] = {"include_usage": True}
     if vendor_id == "openai":
@@ -466,6 +478,14 @@ def _count(value: Any) -> int | None:
     return value
 
 
+def _reported(usage: dict) -> int:
+    """The call's cost as OpenRouter names it (`cost`, USD), in micro-USD; 0 when there is none or it is no number."""
+    cost = usage.get("cost")
+    if isinstance(cost, bool) or not isinstance(cost, int | float) or not 0 < cost < _MAX_REPORTED_USD:
+        return 0  # a NaN fails the comparison too
+    return math.ceil(cost * 1_000_000)
+
+
 class UsageReader:
     """Collects the final usage of one call from its SSE events or its JSON answer."""
 
@@ -503,7 +523,8 @@ class UsageReader:
             return None
         fields = self._fields
         return Usage(input_tokens=fields.get("input", 0), cache_read_tokens=fields.get("read", 0),
-                     cache_write_tokens=fields.get("write", 0), output_tokens=fields.get("output", 0))
+                     cache_write_tokens=fields.get("write", 0), output_tokens=fields.get("output", 0),
+                     reported_micros=fields.get("reported", 0))
 
     def known_usage(self, input_estimate: int, streamed_bytes: int) -> Usage:
         """The vendor's final usage if it came; else what is known: input from message_start or the estimate,
@@ -547,6 +568,7 @@ class UsageReader:
             if count is not None:
                 self._fields[key] = count
                 self._input_seen = self._input_seen or key == "input"
+        self._fields["reported"] = max(self._fields.get("reported", 0), _reported(usage))
 
     def _openai_usage(self, usage: Any) -> None:
         if not isinstance(usage, dict):
@@ -560,5 +582,5 @@ class UsageReader:
         if cached is None:
             cached = _count(usage.get("prompt_cache_hit_tokens"))
         cached = min(cached or 0, prompt)
-        self._fields = {"input": prompt - cached, "read": cached, "output": output}
+        self._fields = {"input": prompt - cached, "read": cached, "output": output, "reported": _reported(usage)}
         self._done = True

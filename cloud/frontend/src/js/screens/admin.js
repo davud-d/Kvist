@@ -286,14 +286,14 @@ function vendorRow(vendor, inputs, note, apply) {
   };
   const save = run(async () => {
     if (!input.value.trim()) return replace(note, t("admin.vendorNothing"));
-    apply((await put("/api/admin/vendors", { vendor: vendor.vendor, key: input.value })).vendors);
+    apply(await put("/api/admin/vendors", { vendor: vendor.vendor, key: input.value }));
   });
   const check = run(async () => {
     const result = await post("/api/admin/vendors/check", { vendor: vendor.vendor });
     const message = `${vendor.name}: ${t(result.ok ? "admin.vendorCheckOk" : "admin.vendorCheckBad")}`;
-    apply((await api("/api/admin/vendors")).vendors, message, true);
+    apply(await api("/api/admin/vendors"), message, true);
   });
-  const remove = run(async () => apply((await api(`/api/admin/vendors/${vendor.vendor}`, { method: "DELETE" })).vendors));
+  const remove = run(async () => apply(await api(`/api/admin/vendors/${vendor.vendor}`, { method: "DELETE" })));
   return h("li.stack", {},
     h("div.spread", {}, h("b", {}, vendor.name), h("span.small.dim", {}, vendorStatus(vendor))),
     h("div.row", {}, input,
@@ -312,13 +312,13 @@ function vendorsSection() {
     for (const [vendor, input] of inputs) if (input.value.trim()) keys[vendor] = input.value;
     if (!Object.keys(keys).length) return replace(note, t("admin.vendorNothing"));
     try {
-      draw((await put("/api/admin/vendors/all", { keys })).vendors, t("admin.vendorSaved"));
+      draw(await put("/api/admin/vendors/all", { keys }), t("admin.vendorSaved"));
     } catch (error) {
       replace(note, errorBox(error));
     }
   };
   // A check redraws the rows too; what is typed and not saved yet must survive it.
-  function draw(vendors, message = "", keepTyped = false) {
+  function draw({ vendors, openrouter }, message = "", keepTyped = false) {
     const typed = keepTyped ? new Map([...inputs].map(([vendor, input]) => [vendor, input.value])) : new Map();
     inputs = new Map();
     replace(note, message);
@@ -330,6 +330,8 @@ function vendorsSection() {
       h("h2.h3", { id: "vendors-title" }, t("admin.vendorsTitle")),
       h("p.small.dim", {}, t("admin.vendorsHint")),
       h("ul.list", {}, rows(router)),
+      openrouter.models ? h("p.small.dim", {}, t("admin.openrouterModels", { count: openrouter.models })) : null,
+      openrouter.waiting.length ? h("p.small.dim", {}, t("admin.openrouterWaiting", { models: openrouter.waiting.join(", ") })) : null,
       h("details", { open: directOpen, ontoggle: (event) => { directOpen = event.target.open; } },
         h("summary", {}, t("admin.vendorsDirect")),
         h("div.stack", {}, h("p.small.dim", {}, t("admin.vendorsDirectHint")), h("ul.list", {}, rows(direct)))),
@@ -340,7 +342,7 @@ function vendorsSection() {
   const load = async () => {
     replace(box, skeleton(4));
     try {
-      draw((await api("/api/admin/vendors")).vendors);
+      draw(await api("/api/admin/vendors"));
     } catch (error) {
       replace(box, errorBox(error, load));
     }

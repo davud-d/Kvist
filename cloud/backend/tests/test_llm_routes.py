@@ -83,7 +83,8 @@ def test_claude_goes_to_openrouter_on_the_anthropic_wire(rig, world):
     assert str(request.url) == "https://openrouter.ai/api/v1/messages"
     assert request.headers["authorization"] == f"Bearer {OPENROUTER_KEY}" and "x-api-key" not in request.headers
     assert body["model"] == "anthropic/claude-haiku-5.5"
-    assert body["provider"] == {"data_collection": "deny"}
+    assert body["provider"] == {"data_collection": "deny",
+                                "max_price": {"prompt": "0.101000", "completion": "0.505000"}}
     assert body["user"] and body["session_id"].startswith(body["user"])
     assert rig.settled[0][3] == "ok" and rig.settled[0][4].payee == OPENROUTER
 
@@ -95,7 +96,7 @@ def test_deepseek_goes_to_openrouter_never_dearer_than_the_person_pays(rig, worl
     sent = world.body()
     assert str(world.requests[0].url) == "https://openrouter.ai/api/v1/chat/completions"
     assert sent["model"] == "deepseek/deepseek-v4.1-flash-1214"
-    assert sent["provider"]["max_price"] == {"prompt": "0.3", "completion": "1.2"}
+    assert sent["provider"]["max_price"] == {"prompt": "0.303000", "completion": "1.212000"}
     assert sent["provider"]["data_collection"] == "deny" and "fp4" not in sent["provider"]["quantizations"]
     assert sent["reasoning"] == {"effort": "high"}
     assert not {"thinking", "reasoning_effort", "stream_options"} & set(sent)

@@ -254,7 +254,7 @@ export function warnings(state, agent = null, extra = []) {
     found.push({ id: `welcome-${sub.period_start}`, level: "info", text: "paid welcome", action: "own",
       value: workTime(workSeconds(sub.plan_seconds, sub)), to: duration(sub.plan_seconds) });
   }
-  if (state.regionSwitch) found.push({ id: `region-${state.regionSwitch.vendor}`, level: "warn", text: "warn region switched", value: state.regionSwitch.vendor, to: state.regionSwitch.to, action: "model" });
+  if (state.regionSwitch) found.push({ id: `region-${state.regionSwitch.vendor}`, level: "warn", text: state.regionSwitch.gone ? "warn model gone" : "warn region switched", value: state.regionSwitch.vendor, to: state.regionSwitch.to, action: "model" });
   if (machine?.display_status === "creating") {
     found.push({ id: "machine-preparing", level: "warn", text: "warn machine preparing" });
   }
@@ -279,11 +279,11 @@ function withTask(found, agent) {
   return found;
 }
 
-/** The server moved the account off a model that became locked in its region and says so once: `key.switched_from`. */
+/** The server moved the account off a model that became locked in its region, or is no longer served, and says so once: `key.switched_from`. */
 export function regionSwitch(key) {
   const from = key?.switched_from;
-  if (!from?.label || from.reason !== "region") return null;
-  return { vendor: from.label, to: key.label };
+  if (!from?.label || !["region", "gone"].includes(from.reason)) return null;
+  return { vendor: from.label, to: key.label, ...(from.reason === "gone" ? { gone: true } : {}) };
 }
 
 // -- the account ----------------------------------------------------------------------------

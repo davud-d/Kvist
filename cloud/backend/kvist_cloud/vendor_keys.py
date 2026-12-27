@@ -57,7 +57,7 @@ EXTRA_ENDPOINTS: dict[str, Endpoint] = {
 
 def vendor_ids() -> list[str]:
     """OpenRouter first, then the catalog's vendors, then the known ones that have no models yet."""
-    ids = [OPENROUTER, *llm_catalog.catalog().vendors]
+    ids = [OPENROUTER, *llm_catalog.own_catalog().vendors]
     return ids + [vendor for vendor in EXTRA_ENDPOINTS if vendor not in ids]
 
 
@@ -66,7 +66,7 @@ def vendor_name(vendor: str) -> str:
 
 
 def endpoint(vendor: str) -> Endpoint | None:
-    known = llm_catalog.catalog().vendors.get(vendor)
+    known = llm_catalog.own_catalog().vendors.get(vendor)
     if known is not None:
         return Endpoint(known.wire, known.base_url)
     return EXTRA_ENDPOINTS.get(vendor)
