@@ -796,7 +796,7 @@ only("m", "a built-in model that is refused, then one that is taken, seen from A
   await page.getByLabel("Chats").first().click();
   await page.locator(".drawer-account").click();
   await page.getByText("Advanced", { exact: true }).click();
-  const row = page.locator(".sheet .row", { hasText: "Model" }).first();
+  const row = page.locator(".sheet .row", { hasText: /^Model/ }).first();
   const before = await row.innerText();
   await row.click();
   let refusing = true;

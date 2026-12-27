@@ -315,7 +315,7 @@ scenario("built-in model: the box names the model at once; the list says what th
   await page.getByLabel("Chats").first().click();
   await page.locator(".drawer-account").click();
   await page.getByText("Advanced", { exact: true }).click();
-  await page.locator(".sheet .row", { hasText: "Model" }).first().click();
+  await page.locator(".sheet .row", { hasText: /^Model/ }).first().click();
   const menu = page.locator(".pick");
   await menu.waitFor();
   assert.match(await menu.innerText(), /DeepSeek V4\.1 Flash\s+1\.5 h/);
