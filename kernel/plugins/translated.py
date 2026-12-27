@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import shutil
 import subprocess
 import tempfile
@@ -25,8 +26,8 @@ from typing import Any, Callable
 from kernel.plugins.grants import GrantStore
 from kernel.plugins.manifest import MANIFEST_NAME, ManifestError
 from kernel.plugins.mcp import McpError, load_definitions, remove_server, save_server
-from kernel.plugins.paths import config_dir, plugins_root
-from kernel.plugins.registry import RegistryError, SkillRegistry
+from kernel.plugins.paths import config_dir, plugins_root, skills_root
+from kernel.plugins.registry import ACTIVE_FILE, RegistryError, SkillRegistry
 from kernel.session.durable_json import JsonStorageError, exclusive_storage_lock, read_json_object, write_json_object
 from kernel.session.native import bundled_session_binary, find_session_binary
 
@@ -44,7 +45,10 @@ _FOREIGN_SERVER_KEYS = frozenset({"mcpServers", "mcp_servers", "servers", "mcp",
 _log = logging.getLogger(__name__)
 # Raised after every change a watcher made, so that running agents read the catalog again.
 _revision = 0
-_started = False
+# The watcher of this process and whom it follows.
+_watcher: subprocess.Popen[bytes] | None = None
+_watched: list[str] = []
+_TYPED = re.compile(r"^/(?P<name>[\w-]+)(?:\s+(?P<request>.*))?$", re.DOTALL)
 
 
 class TranslateError(RuntimeError):
@@ -154,18 +158,55 @@ def _install(registry: SkillRegistry, state: dict[str, Any], source: Path, agent
         row = _ask("skill", "--source", str(source), "--out", str(package), *choice)["skill"]
         key = _key(row)
         known = state["skills"].get(key, {}).get("id")
-        skill_id = known if known and registry.versions(known) else _free_id(registry, row)
+        skill_id = known if known and registry.active_version(known) else _free_id(registry, row)
         if skill_id != row["id"]:
             shutil.rmtree(package)
             _ask("skill", "--source", str(source), "--out", str(package), "--agent", row["agent"], "--id", skill_id)
         result = registry.install(package, origin=ORIGIN)
     registry.activate(result.skill_id, result.version, result.digest)
     _forget_old_versions(registry, skill_id)
-    state["skills"][key] = {"id": skill_id, "version": row["version"], "content": row["content"]}
+    state["skills"][key] = {"id": skill_id, "version": row["version"], "content": row["content"],
+                            "summary": row["summary"]}
     if key in state["declined"]:
         state["declined"].remove(key)
     return {"id": skill_id, "name": row["name"], "from": AGENTS[row["agent"]], "version": row["version"],
             "created": result.created, "source": row["source"], "warnings": row["warnings"]}
+
+
+# --- as a slash command -----------------------------------------------------
+
+
+def command_name(skill_id: str) -> str:
+    return skill_id.replace("_", "-")
+
+
+def commands(taken: frozenset[str] | set[str]) -> dict[str, tuple[str, str]]:
+    """``/name`` -> (skill id, summary) of every translated skill, as it is called in the agent it came from.
+
+    ``taken`` names win. Read from one small file: the manifest is built at every start.
+    """
+    try:
+        known = _read_state()["skills"].values()
+    except JsonStorageError as error:
+        _log.warning("translated.json cannot be read: %s", error)
+        return {}
+    return {command_name(item["id"]): (item["id"], item.get("summary", "")) for item in known
+            if command_name(item["id"]) not in taken and (skills_root() / item["id"] / ACTIVE_FILE).is_file()}
+
+
+def expand_command(goal: str, taken: Callable[[], set[str]]) -> tuple[str, str] | None:
+    """For a typed ``/name request`` of a translated skill: the goal for the model and the request; else None."""
+    match = _TYPED.match(goal.strip())
+    if match is None:
+        return None
+    name = command_name(match["name"].casefold())
+    found = commands(taken()).get(name)
+    if found is None:
+        return None
+    request = (match["request"] or "").strip()
+    attach = json.dumps({"op": "attach", "skill": found[0]})
+    return (f"{request or f'/{name}'}\n\nThe person started this with /{name}, the command of the installed skill {found[0]}: call skills {attach} "
+            f"first and follow the skill for this request. Its $ARGUMENTS are: {request or '(nothing was typed)'}"), request
 
 
 def _key(row: dict[str, Any]) -> str:
@@ -230,6 +271,7 @@ def overview() -> dict[str, Any]:
         "servers": [{"agent": row["agent"], "name": row["name"], "runs": _runs(row["definition"]), "warnings": row["warnings"],
                      "installed": row["name"] in state["servers"]} for row in found["servers"]],
         "problems": found["problems"],
+        "account_skipped": found["account_skipped"],
     }
 
 
@@ -281,7 +323,7 @@ def _apply_skills(registry: SkillRegistry, state: dict[str, Any], rows: list[dic
                   readable: set[str], changes: list[dict[str, Any]]) -> None:
     here = {_key(row) for row in rows} | unread
     for key, known in list(state["skills"].items()):
-        if not registry.versions(known["id"]):
+        if registry.active_version(known["id"]) is None:
             # The person uninstalled it in Kvist: it stays away.
             del state["skills"][key]
             state["declined"].append(key)
@@ -341,30 +383,39 @@ def _apply_servers(state: dict[str, Any], rows: list[dict[str, Any]], unread: se
 
 
 def start(notice: Callable[[str], None]) -> None:
-    """Follow in the background for as long as this process runs; nothing starts when no agent is followed."""
-    global _started
-    if _started:
-        return
+    """Follow in the background for as long as this process runs; called again, it goes over to what is followed now."""
+    global _watcher, _watched
     try:
         following = _read_state()["following"]
     except JsonStorageError as error:
         _log.warning("translated.json cannot be read: %s", error)
         return
+    if following == _watched and (not following or (_watcher is not None and _watcher.poll() is None)):
+        return
+    stop()
     if not following:
         return
-    _started = True
-    threading.Thread(target=_watch, args=(following, notice), name="kvist-follow", daemon=True).start()
-
-
-def _watch(following: list[str], notice: Callable[[str], None]) -> None:
-    global _revision
     try:
         # Its stdin closes with this process, however that ends, and the watcher ends then.
-        watcher = subprocess.Popen([_program(), "--translate", "watch", "--from", ",".join(following)],
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        _watcher = subprocess.Popen([_program(), "--translate", "watch", "--from", ",".join(following)],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except (TranslateError, OSError) as error:
         _log.warning("other agents are not followed: %s", error)
         return
+    _watched = following
+    threading.Thread(target=_watch, args=(_watcher, notice), name="kvist-follow", daemon=True).start()
+
+
+def stop() -> None:
+    global _watcher, _watched
+    if _watcher is not None:
+        _watcher.kill()
+        _watcher.wait()
+    _watcher, _watched = None, []
+
+
+def _watch(watcher: subprocess.Popen[bytes], notice: Callable[[str], None]) -> None:
+    global _revision
     assert watcher.stdout is not None
     for line in watcher.stdout:
         try:

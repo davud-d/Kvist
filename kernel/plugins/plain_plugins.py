@@ -38,7 +38,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from kernel.agent.shell_mode import NOTHING_TYPED
 from kernel.context.language_utils import choose_localized_text
@@ -170,6 +170,11 @@ def typed_command(goal: str, workspace: Path) -> tuple[PluginCommand, str] | Non
     if command is None:
         return None
     return command, (match["request"] or "").strip()
+
+
+def taken_names(workspace: Path) -> Callable[[], set[str]]:
+    """The names built-in commands and plugins have, found out only when somebody asks."""
+    return lambda: builtin_names() | set(discover(workspace).commands)
 
 
 def expand(agent: Any, command: PluginCommand, request: str) -> str:

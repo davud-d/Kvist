@@ -684,7 +684,7 @@ def _run_command(
         CommandResultEvent(command.name, result.ok, result.message, result.effects),
         out_stream,
     )
-    if result.ok and "connected_services" in result.effects:
+    if result.ok and result.effects.keys() & {"connected_services", "commands_changed"}:
         _write_manifest(out_stream, session.agent, commands=sorted(handlers))
 
 

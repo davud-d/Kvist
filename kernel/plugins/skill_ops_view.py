@@ -27,6 +27,7 @@ _WORDS = {
         "author_tests": "Author's tests", "from": "from", "added": "added", "updated": "updated", "removed": "removed",
         "failed": "not translated", "following": "Following", "following_none": "No agent is followed.",
         "nothing_new": "nothing to change", "agent_empty": "nothing found", "in_kvist": "in Kvist as",
+        "account_skipped": "{count} skills of the claude.ai account are Anthropic's own: they may not be copied out of its services.",
         "live": "Every Kvist started from now on takes over their changes as they happen.",
     },
     "ru": {
@@ -43,6 +44,7 @@ _WORDS = {
         "author_tests": "Тесты автора", "from": "из", "added": "добавлено", "updated": "обновлено", "removed": "удалено",
         "failed": "не переведено", "following": "Слежу за", "following_none": "Ни за одним агентом не слежу.",
         "nothing_new": "менять нечего", "agent_empty": "ничего не найдено", "in_kvist": "в Kvist как",
+        "account_skipped": "Скиллов самой Anthropic в аккаунте claude.ai: {count}. Их нельзя копировать за пределы её сервисов.",
         "live": "Каждая Kvist, запущенная с этого момента, подхватывает их изменения сразу.",
     },
 }
@@ -154,6 +156,8 @@ def _agents(payload: dict[str, Any], console: Console, words: dict[str, str]) ->
             console.print(Text.assemble(f"  mcp:{row['name']}", (f"  {row['runs']}", "dim"), ("  ✓" if row["installed"] else "", "green")))
         _warn([f"{row['source']}: {row['error']}" for row in problems], console)
         console.print()
+    if payload["account_skipped"]:
+        console.print(Text(words["account_skipped"].format(count=payload["account_skipped"]), style="dim"))
 
 
 def _following(payload: dict[str, Any], console: Console, words: dict[str, str]) -> None:

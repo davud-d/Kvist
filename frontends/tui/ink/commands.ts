@@ -38,6 +38,7 @@ export const COMMANDS: readonly SlashCommand[] = [
   { name: "context", route: "core", hint: "Context size of the model and how much is used" },
   { name: "btw", route: "side", hint: "Ask how the work goes without stopping it: /btw <question>", needsArgument: true },
   { name: "memory", route: "core", hint: "What Kvist remembers: inspect, why <id>, forget <id>, remember <text>, pause" },
+  { name: "skills", route: "core", hint: "Take skills and MCP servers from Claude Code, Codex, OpenCode and follow them" },
   { name: "feedback", route: "core", hint: "Read the feedback Kvist drafted: send it as a GitHub issue, keep it or discard it" },
   { name: "rate", route: "core", hint: "Mark this session as a good or a bad training example" },
   { name: "doctor", route: "core", hint: "Check modules, frontends, provider, API keys and settings" },

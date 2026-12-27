@@ -16,6 +16,11 @@ kvist --skill-op install --skill-path ./some-skill      # a downloaded skill, a 
 kvist --mcp-op add < mcp.json                           # a definition from a server's README, as it is
 ```
 
+Inside Kvist, `/skills` opens the same as a dialog; `/skills follow claude`, `/skills unfollow claude` and
+`/skills install claude:pdf` do it in one line. A translated skill is also a command: `/fix-issue 42`, by the name it has in
+its own agent (a built-in command or a plugin of that name wins). A skill that arrives while Kvist is open works
+when typed at once, and joins the `/` menu after `/skills` or the next start. The local web page has a menu of its own without these.
+
 On a terminal the answers are drawn for a person; pipes and `--json` get one JSON object.
 
 ## Live
@@ -23,7 +28,7 @@ On a terminal the answers are drawn for a person; pipes and `--json` get one JSO
 `follow` translates everything now. From then on every Kvist you start with a dialog holds a small native
 watcher (`kvist-session --translate watch`). It waits for the system to report a changed file, waits
 0.4 s for quiet, and the new skill or server is there from the next message. Nothing is polled. A Kvist that was
-already open when you first ran `follow` keeps up after a restart.
+already open when you ran `follow` in a shell keeps up after a restart; `/skills` inside it works at once.
 
 * An edited skill becomes a new version; the last three are kept, so `--skill-op rollback` works.
   A task that already attached it finishes with the version it had.
@@ -42,8 +47,11 @@ repository, so they are taken only when you name them.
 | Codex | `~/.agents/skills`, `~/.codex/skills` | `~/.codex/prompts` | `~/.codex/config.toml` |
 | OpenCode | `~/.config/opencode/skills` | `~/.config/opencode/commands` | `opencode.json`, `opencode.jsonc` |
 
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_CONFIG_HOME` are respected. Skills synced from a claude.ai account
-(`skills/synced`) are not followed.
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_CONFIG_HOME` are respected. 
+**Your claude.ai account.** Claude Code downloads the skills enabled there into `~/.claude/skills/synced` when it starts,
+signed in with that account; Kvist asks claude.ai for nothing itself. Following Claude Code takes the skills that you or
+your organization made. Anthropic's own (`pdf`, `docx`, `xlsx`, ...) are left out: their licence forbids copies outside its
+services. Connectors of the account cannot be taken either, their sign-in stays with claude.ai.
 
 ## What happens to a skill
 

@@ -3511,7 +3511,7 @@ mod tests {
     fn the_arrows_choose_a_command_and_tab_completes_its_name() {
         let mut app = main_app();
         typing(&mut app, "/s");
-        assert_eq!(app.menu().len(), 5);
+        assert_eq!(app.menu().len(), 6);
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Tab);
         assert_eq!(app.input, "/style ");
@@ -3524,7 +3524,7 @@ mod tests {
         let mut app = main_app();
         typing(&mut app, "/s");
         press(&mut app, KeyCode::Up);
-        assert_eq!(app.chosen(), 4);
+        assert_eq!(app.chosen(), 5);
         press(&mut app, KeyCode::Down);
         assert_eq!(app.chosen(), 0);
     }

@@ -25,7 +25,7 @@ const fn command(name: &'static str, en: &'static str, ru: &'static str) -> Comm
     Command { name, en, ru, needs_argument: false }
 }
 
-pub const COMMANDS: [Command; 47] = [
+pub const COMMANDS: [Command; 48] = [
     command("help", "Show the commands", "Показать команды"),
     command("new", "Start a new session (the current one is kept)", "Начать новую сессию (текущая сохранится)"),
     command("session", "Pick a session, or /session <name> to switch", "Выбрать сессию или /session <имя>"),
@@ -59,6 +59,7 @@ pub const COMMANDS: [Command; 47] = [
     command("doctor", "Check modules, frontends, provider, keys and settings", "Проверить модули, интерфейсы, провайдера, ключи и настройки"),
     command("update", "Install the newest Kvist build now (then /restart)", "Установить свежую сборку Kvist сейчас (потом /restart)"),
     command("restart", "Start Kvist again in this session, on the newest installed version", "Запустить Kvist заново в этой же сессии, на свежей установленной версии"),
+    command("skills", "Take skills and MCP servers from Claude Code, Codex, OpenCode and follow them", "Взять скиллы и MCP-серверы из Claude Code, Codex, OpenCode и следить за ними"),
     command("feedback", "Read the feedback Kvist drafted: send it as a GitHub issue, keep it or discard it", "Прочитать черновик отзыва: отправить как issue на GitHub, оставить или удалить"),
     command("rate", "Mark this session as a good or a bad training example", "Отметить сессию как хороший или плохой пример для обучения"),
     command("permissions", "Command rules (allow, host, ask, deny) and auto mode (not safe)", "Правила для команд (allow, host, ask, deny) и автоматический режим (небезопасно)"),
@@ -233,7 +234,7 @@ mod tests {
     #[test]
     fn a_bare_slash_offers_every_command_and_typing_narrows_the_list() {
         assert_eq!(names("/").len(), COMMANDS.len());
-        assert_eq!(names("/s"), ["session", "style", "settings-api", "strime", "snow"]);
+        assert_eq!(names("/s"), ["session", "style", "skills", "settings-api", "strime", "snow"]);
         assert_eq!(names("/SE"), ["session", "settings-api"]);
         assert!(names("/zzz").is_empty());
         assert!(names("/m").contains(&"mode"), "/mode is a core command and belongs in the list");

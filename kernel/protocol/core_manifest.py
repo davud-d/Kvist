@@ -177,10 +177,13 @@ def _plugin_commands(workspace: str | None) -> dict[str, list[Any]]:
         return {"plugin_commands": [], "plugin_problems": []}
     from pathlib import Path
 
-    from kernel.plugins.plain_plugins import discover
+    from kernel.plugins import translated
+    from kernel.plugins.plain_plugins import builtin_names, discover
 
     found = discover(Path(workspace))
     commands = [{"name": c.name, "description": c.description, "path": str(c.path)} for c in found.commands.values()]
+    skills = translated.commands(builtin_names() | set(found.commands))
+    commands += [{"name": name, "description": summary} for name, (_skill, summary) in sorted(skills.items())]
     return {"plugin_commands": commands, "plugin_problems": found.problems}
 
 

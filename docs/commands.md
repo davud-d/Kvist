@@ -61,6 +61,7 @@ Type `/` to see the list your interface has. Some interfaces offer the same thro
 | `/snow` | Snow on or off, for all interfaces that have it (Ink, Claude-style, Classic, Space). From December to February it falls by itself |
 | `/machines`, `/remote` | Work on another machine over ssh |
 | `/neighbors` | Other Kvist sessions working in this folder now |
+| `/skills` | Take over skills and MCP servers from Claude Code, Codex and OpenCode, and [follow their changes](TRANSLATE.md) |
 | `/doctor` | Check the installation, provider, keys and settings |
 | `/update`, `/restart` | Install the newest build; start it in the same session |
 | `/bug`, `/feedback` | Save a report on this machine; send feedback you have read as a GitHub issue |

@@ -87,6 +87,7 @@ SLASH_COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("food", "Sign in to Yandex Eda once; then just tell Kvist what to order (Russia, Kazakhstan, Belarus, Uzbekistan, Kyrgyzstan, Armenia)"),
     SlashCommand("gmail", "Sign in to Gmail once and save the account token"),
     SlashCommand("telegram", "Sign in to your personal Telegram account once and save the session"),
+    SlashCommand("skills", "Take over skills and MCP servers from Claude Code, Codex and OpenCode, and follow their changes"),
     SlashCommand("feedback", "Read the feedback Kvist drafted and send it as a GitHub issue, keep it or discard it"),
     SlashCommand("bug", "Save a local bug report for a beta tester (never sent)"),
     SlashCommand("rate", "Mark this session as a good or a bad training example (needs KVIST_TRAJECTORY_DIR)"),
@@ -202,6 +203,7 @@ def slash_commands_context() -> str:
         "/memory processing on|off, "
         "/btw <question> (asks you how the work goes, during a turn or after it; the answer stays out of the "
         "conversation), "
+        "/skills (asks), /skills follow|unfollow claude|codex|opencode, /skills install <path or claude:name>, "
         "/name (asks), /name <name or nickname>, /name clear (removes it), "
         + "/permissions allow|host|ask|deny|remove <command start> (rules for commands; host runs outside the sandbox), "
         "/permissions trust (the person reviews and trusts .kvist rules and schedules that came with the folder), "

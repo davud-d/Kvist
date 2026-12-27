@@ -10,7 +10,7 @@ use super::{Agent, servers};
 use crate::json::{Object, Value};
 
 pub const OPENCODE_CONFIGS: [&str; 3] = ["config.json", "opencode.json", "opencode.jsonc"];
-/// Skills Claude Code downloads from the person's claude.ai account; they belong to that account.
+/// Where Claude Code puts the skills of the person's claude.ai account, one folder an account (`account_skills`).
 const ACCOUNT_SKILLS: &str = "synced";
 /// Folders that only group skills may stand above them.
 const DEPTH: usize = 3;
@@ -69,7 +69,46 @@ pub fn skills(agent: Agent, home: &Path) -> Vec<PathBuf> {
     for root in command_roots(agent, home) {
         collect(&root, DEPTH, false, &mut found);
     }
+    if agent == Agent::Claude {
+        found.extend(account_skills(home).skills);
+    }
     found
+}
+
+#[derive(Default)]
+struct Account {
+    skills: Vec<PathBuf>,
+    /// How many of the account's skills are Anthropic's own.
+    of_anthropic: usize,
+    unreadable: bool,
+}
+
+/// The skills of the person's claude.ai account that they or their organization made. Anthropic's own come
+/// under a licence that forbids copies outside its services, so what is not plainly somebody else's stays out.
+fn account_skills(home: &Path) -> Account {
+    let mut account = Account::default();
+    let Ok(folders) = std::fs::read_dir(claude_home(home).join("skills").join(ACCOUNT_SKILLS)) else { return account };
+    for folder in folders.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()) {
+        let listed = std::fs::read_to_string(folder.join("manifest.json")).ok().and_then(|text| crate::json::parse(&text));
+        let Some(listed) = listed.as_ref().and_then(Value::as_object).and_then(|listed| listed.get("skills")).and_then(Value::as_array) else {
+            account.unreadable = true;
+            continue;
+        };
+        for row in listed.iter().filter_map(Value::as_object) {
+            let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
+            if text("source").is_empty() || text("source").starts_with("anthropic") || text("creatorType") == "anthropic" {
+                account.of_anthropic += 1;
+                continue;
+            }
+            let plain = Path::new(text("name")).components().count() == 1 && !text("name").starts_with('.');
+            let skill = folder.join(text("name"));
+            if plain && is_skill(&skill) {
+                account.skills.push(skill);
+            }
+        }
+    }
+    account.skills.sort();
+    account
 }
 
 fn collect(folder: &Path, depth: usize, of_folders: bool, found: &mut Vec<PathBuf>) {
@@ -105,10 +144,11 @@ pub fn scan(agents: &[Agent], home: &Path) -> Object {
     let mut found_servers = Vec::new();
     let mut problems = Vec::new();
     let mut present = Vec::new();
+    let account = if agents.contains(&Agent::Claude) { account_skills(home) } else { Account::default() };
     for agent in agents {
         let problem = |what: String, error: &str| Value::Object(texts(&[("agent", agent.id()), ("source", &what), ("error", error)]));
         // A folder that is gone as a whole (an unmounted home) is not a person who deleted every skill.
-        if skill_roots(*agent, home).iter().chain(&command_roots(*agent, home)).any(|root| root.is_dir()) {
+        if skill_roots(*agent, home).iter().chain(&command_roots(*agent, home)).any(|root| root.is_dir()) && !(*agent == Agent::Claude && account.unreadable) {
             present.push(Value::from(agent.id()));
         }
         for source in self::skills(*agent, home) {
@@ -144,6 +184,7 @@ pub fn scan(agents: &[Agent], home: &Path) -> Object {
         ("servers".to_string(), Value::Array(found_servers)),
         ("problems".to_string(), Value::Array(problems)),
         ("present".to_string(), Value::Array(present)),
+        ("account_skipped".to_string(), account.of_anthropic.into()),
     ])
 }
 

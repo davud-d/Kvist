@@ -10,7 +10,7 @@
   "documents": {"version": "0.1.2", "digest": "sha256:2942831e8fdfdfb31f84ce969a9c89182b04d01aa57fed177ecc4ae74a2a81b0"},
   "food": {"version": "0.6.0", "digest": "sha256:bc36ff9bbac33c2c4f75c6f2745ec9c21a7c1a6b7cbb45c1dcd72a13dd3e241c"},
   "gmail": {"version": "0.4.0", "digest": "sha256:8d091b814822d155b46b3d600c5e5ad946218dc8be309f469c65b6869273736b"},
-  "kvist_docs": {"version": "0.1.31", "digest": "sha256:94f7eff3b815bed10c8762134f5c741895d2224522ba791cbc7b6cf9a08c60a1"},
+  "kvist_docs": {"version": "0.1.32", "digest": "sha256:3f0141868cd2e08bde4fff18520bc0fbf336896e4bad38c158282973071fbda5"},
   "marketplace": {"version": "0.3.0", "digest": "sha256:9b7d87b4025b20fc4de3fcbc82f79b56cce62d37b3883df1e22e7028d7b59b44"},
   "presentations": {"version": "0.1.0", "digest": "sha256:5ef7487a85ead0576ed5a1762359ae8ddba42570b4f3819ff430cb678eb0cbcc"},
   "project_overview": {"version": "0.1.1", "digest": "sha256:727b1a3e7a6d0833b58e3b6b9672a23389a2e28f2dee924e43a609b2c7d7fc6f"},

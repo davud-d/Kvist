@@ -26,10 +26,11 @@ appear as `mcp__<server>__<tool>` after approval; a tool counts as read-only onl
 
 ## From Claude Code, Codex, OpenCode
 
-`kvist --agents-op list` shows the skills and MCP servers those agents have on this computer.
+`/skills` opens this as a dialog; a translated skill is then also a command (`/fix-issue 42`). `kvist --agents-op list` shows the skills and MCP servers those agents have on this computer.
 `kvist --agents-op follow --from claude` (or `codex`, `opencode`, comma-separated) translates all of them and
 keeps up with every later change; `unfollow` stops. One skill once: `--skill-op install --skill-path claude:<name>`
 or the path of a downloaded one. A server's JSON from its README works in `--mcp-op add` as it is.
+Skills the person made on claude.ai come along once Claude Code has downloaded them; Anthropic's own do not (licence).
 Full page: `docs/TRANSLATE.md`.
 
 ## Helpers

@@ -32,12 +32,12 @@ def home(tmp_path, monkeypatch):
     for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("KVIST_CONFIG_DIR", str(tmp_path / "config"))
-    monkeypatch.setattr(translated, "_started", False)
     folder = tmp_path / "home"
     folder.mkdir()
     (tmp_path / "config").mkdir()
     monkeypatch.setenv("HOME", str(folder))
-    return folder
+    yield folder
+    translated.stop()
 
 
 def _write(path: Path, text: str) -> Path:
@@ -403,4 +403,102 @@ def test_a_running_kvist_sees_an_edit_at_once(home, agent_factory):
 
 def test_no_watcher_runs_when_nothing_is_followed(home):
     translated.start(lambda _text: None)
-    assert not translated._started
+    assert translated._watcher is None
+
+
+# --- the claude.ai account and slash commands --------------------------------
+
+
+def _account(home: Path, rows: list[dict]) -> Path:
+    folder = home / ".claude" / "skills" / "synced" / "account"
+    for row in rows:
+        _skill(folder, row["name"])
+    _write(folder / "manifest.json", json.dumps({"lastUpdated": 1, "skills": rows}))
+    return folder
+
+
+def test_only_the_persons_own_skills_come_from_the_claude_ai_account(home):
+    folder = _account(home, [{"name": "mine", "source": "user"}, {"name": "pdf", "source": "anthropic"},
+                             {"name": "morning", "source": "anthropic-example"}, {"name": "odd"},
+                             {"name": "made", "source": "org", "creatorType": "anthropic"}])
+    assert _changes(["claude"]) == [("added", "mine")]
+    assert run_agents_op("list", agents=[])["account_skipped"] == 4
+
+    _write(folder / "manifest.json", "{")
+    assert _changes(["claude"]) == []
+    _write(folder / "manifest.json", json.dumps({"skills": []}))
+    assert _changes(["claude"]) == [("removed", "mine")]
+
+
+def test_a_translated_skill_is_a_slash_command(home, tmp_path):
+    from kernel.protocol.core_manifest import build_manifest
+
+    _skill(home / ".claude" / "skills", "fix-issue")
+    _skill(home / ".claude" / "skills", "role")
+    _changes(["claude"])
+
+    names = [row["name"] for row in build_manifest(workspace=str(tmp_path))["plugin_commands"]]
+    assert names == ["fix-issue"]
+    goal, request = translated.expand_command("/Fix_Issue 42 please", lambda: {"role"})
+    assert request == "42 please" and '"skill": "fix_issue"' in goal and goal.startswith("42 please")
+    for other in ("/role x", "/unknown", "fix-issue 42"):
+        assert translated.expand_command(other, lambda: {"role"}) is None
+    run_skill_op("uninstall", workspace=tmp_path, skill="fix_issue", path=None, version=None, assume_yes=True)
+    assert translated.expand_command("/fix-issue 42", lambda: {"role"}) is None
+
+
+def test_the_model_is_told_to_attach_the_skill_of_a_typed_command(home, agent_factory):
+    _skill(home / ".claude" / "skills", "fix-issue")
+    _changes(["claude"])
+    agent = agent_factory(interactive=True)
+    goals: list[tuple[str, str | None]] = []
+    agent._run_turn = lambda goal, _role, _files, language_text=None: goals.append((goal, language_text)) or "ok"
+
+    agent.run("/fix-issue почини 42")
+
+    [(goal, language_text)] = goals
+    assert '"skill": "fix_issue"' in goal and language_text == "почини 42"
+
+
+class _Chooser(NullUI):
+    def __init__(self, *answers: str | None) -> None:
+        self.answers = list(answers)
+        self.asked: list[list[dict]] = []
+        self.notes: list[str] = []
+
+    def choose_option(self, title, options, current_value="", help_text=""):
+        self.asked.append(options)
+        self.notes.append(help_text)
+        return self.answers.pop(0)
+
+    def print_notice(self, message, level="info"):
+        pass
+
+
+def test_the_skills_dialog_follows_takes_one_and_stops(home):
+    from kernel.plugins.translated_dialog import run
+
+    _skill(home / ".claude" / "skills", "one")
+    _skill(home / ".agents" / "skills", "two")
+    _account(home, [{"name": "pdf", "source": "anthropic"}])
+    ui = _Chooser("one", "codex:two")
+    assert run(ui, [], False) == (True, "/two: installed") and "(1)" in ui.notes[0]
+    assert [option["value"] for option in ui.asked[0]] == ["follow:claude", "follow:codex", "one"]
+
+    ok, text = run(_Chooser("follow:claude"), [], True)
+    assert ok and "добавлено one" in text and translated._watched == ["claude"]
+    assert run(_Chooser(), ["unfollow", "claude"], False)[0] and translated._watcher is None
+    assert run(_Chooser(None), [], False) is None
+    assert run(_Chooser(), ["follow", "nobody"], False)[0] is False
+
+
+def test_a_half_deleted_install_is_put_back(home):
+    """active.json and translated.json are gone, the read-only version folder stayed."""
+    _skill(home / ".claude" / "skills", "one")
+    _changes(["claude"])
+    (SkillRegistry().root / "one" / "active.json").unlink()
+    translated._state_path().unlink()
+
+    assert _changes(["claude"]) == [("added", "one")]
+    assert SkillRegistry().entry("one").available and "one" in translated.commands(set())
+    assert _changes(["claude"]) == [] and SkillRegistry().entry("one").available

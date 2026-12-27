@@ -4466,6 +4466,16 @@ def _stdio_name(ctx: CommandContext) -> CommandResult:
     return CommandResult(ok, message, {"person": person_name.current()})
 
 
+def _stdio_skills(ctx: CommandContext) -> CommandResult:
+    from kernel.plugins import translated_dialog
+
+    answer = translated_dialog.run(ctx.ui, ctx.args, _speaks_russian(ctx.session.agent))
+    if answer is None:
+        return _command_cancelled()
+    ok, message = answer
+    return CommandResult(ok, sanitize_display_text(message), {"commands_changed": True} if ok else {})
+
+
 def _session_effects(agent) -> dict:
     return {
         "session": agent.current_session,
@@ -5384,6 +5394,7 @@ STDIO_COMMANDS: dict[str, CommandHandler] = {
     "style": _stdio_style,
     "image-model": _stdio_image_model,
     "name": _stdio_name,
+    "skills": _stdio_skills,
     "session": _stdio_session,
     "machines": _stdio_machines,
     "remote": _stdio_remote,
@@ -6767,6 +6778,15 @@ def main() -> None:
                     title=f"Agent changes in this session ({session_name})",
                     border_style="bright_cyan",
                 ))
+                continue
+
+            if user_goal.split(maxsplit=1)[0].lower() == "/skills":
+                from kernel.plugins import translated_dialog
+
+                with paused_interactive_screen(interactive_screen):
+                    answer = translated_dialog.run(TerminalBannerUI(console=console, verbose=verbose), user_goal.split()[1:], _speaks_russian(agent))
+                if answer is not None:
+                    console.print(_display_text(answer[1], "green" if answer[0] else "yellow"))
                 continue
 
             if user_goal.lower() == "/neighbors":

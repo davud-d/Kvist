@@ -129,7 +129,9 @@ from kernel.agent.shell_mode import (
     task_words,
     without_shell_output,
 )
-from kernel.plugins.plain_plugins import PluginError, expand as expand_plugin_command, typed_command as typed_plugin_command
+from kernel.plugins.plain_plugins import (
+    PluginError, expand as expand_plugin_command, taken_names as plugin_names, typed_command as typed_plugin_command,
+)
 from kernel.agent.cloud_schedules import make_scheduler
 from kernel.plugins.skills import SkillManager
 from kernel.protocol import mentions
@@ -1142,6 +1144,9 @@ class LocalAgent:
                 except PluginError as error:
                     self._ui.print_final(str(error), [], outcome="incomplete")
                     return str(error)
+            elif typed_shell is None:
+                asked = translated.expand_command(user_goal, plugin_names(Path(self.session_workspace)))
+                user_goal, language_text = asked or (user_goal, language_text)
             if typed is not None and typed_shell is None and plugin is None:
                 _, language_text = expand_prompt_command(typed)
             can_unsend = self.config.interactive and not self.is_helper and typed_shell is None and plugin is None

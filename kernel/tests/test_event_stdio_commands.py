@@ -725,7 +725,7 @@ def test_every_registered_command_has_a_handler_with_the_shared_signature():
         "changes", "neighbors", "provider", "change-api", "del-provider", "full-reset", "settings-api",
         "strime", "headers", "revert", "bug", "feedback", "rate", "commit-message", "web-search-provider", "context", "memory", "doctor",
         "permissions", "machines", "remote", "update", "restart", "food", "wildberries", "gmail", "telegram",
-        "image-model", "name", "compact", "btw", "worktree",
+        "image-model", "name", "compact", "btw", "worktree", "skills",
     }
     for handler in main.STDIO_COMMANDS.values():
         assert callable(handler)
