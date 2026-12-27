@@ -36,6 +36,7 @@ def home(tmp_path, monkeypatch):
     folder.mkdir()
     (tmp_path / "config").mkdir()
     monkeypatch.setenv("HOME", str(folder))
+    monkeypatch.setenv("USERPROFILE", str(folder))
     yield folder
     translated.stop()
 
@@ -86,6 +87,10 @@ def test_a_claude_skill_is_installed_with_its_files_and_told_apart_in_kvists_wor
     assert "mcp__my_server__get_page" in text and "has not been run" in text
 
 
+needs_links = pytest.mark.skipif(os.name == "nt", reason="Windows lets only administrators make links")
+
+
+@needs_links
 def test_a_link_out_of_the_skill_is_not_copied(home, tmp_path):
     secret = _write(home / ".ssh" / "id_rsa", "PRIVATE")
     source = _skill(tmp_path / "down", "sly")
@@ -193,6 +198,12 @@ def test_only_named_variables_reach_a_server(home, agent_factory, monkeypatch):
     assert env["A"] == "t0ken" and env["B"] == "${OTHER}" and "HOME" not in env
     with pytest.raises(McpError, match="GONE"):
         _client(agent, "bb")._environment()
+
+
+def test_a_missing_program_is_named(home, agent_factory):
+    save_server("gone", {"command": ["no-such-program-here"], "sandbox": "none"})
+    with pytest.raises(McpError, match="no-such-program-here"):
+        _client(agent_factory(interactive=True), "gone").start()
 
 
 # --- the bridge --------------------------------------------------------------
@@ -350,6 +361,7 @@ def test_nothing_is_removed_because_it_could_not_be_read(home):
     assert SkillRegistry().entry("one") is not None and "echo" in load_definitions()
 
 
+@needs_links
 def test_the_same_skill_of_two_agents_is_one_and_different_ones_are_two(home):
     shared = _skill(home / ".agents" / "skills", "shared")
     (home / ".claude" / "skills").mkdir(parents=True)
@@ -384,7 +396,9 @@ def _wait(condition, seconds: float = 10.0) -> bool:
     return False
 
 
-def test_a_running_kvist_sees_an_edit_at_once(home, agent_factory):
+@pytest.mark.parametrize("how", ["events", "poll"])
+def test_a_running_kvist_sees_an_edit_at_once(home, agent_factory, monkeypatch, how):
+    monkeypatch.setenv("KVIST_WATCH", how)
     skills = home / ".claude" / "skills"
     _skill(skills, "one")
     run_agents_op("follow", agents=["claude"])

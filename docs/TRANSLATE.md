@@ -27,7 +27,8 @@ On a terminal the answers are drawn for a person; pipes and `--json` get one JSO
 
 `follow` translates everything now. From then on every Kvist you start with a dialog holds a small native
 watcher (`kvist-session --translate watch`). It waits for the system to report a changed file, waits
-0.4 s for quiet, and the new skill or server is there from the next message. Nothing is polled. A Kvist that was
+0.4 s for quiet, and the new skill or server is there from the next message. On Linux, macOS and Windows nothing is polled; on the BSDs Kvist looks every
+2 seconds. If your home is on a network drive, whose changes the system does not report, set `KVIST_WATCH=poll`. A Kvist that was
 already open when you ran `follow` in a shell keeps up after a restart; `/skills` inside it works at once.
 
 * An edited skill becomes a new version; the last three are kept, so `--skill-op rollback` works.

@@ -180,6 +180,7 @@ class ManagedProcess:
                 pass_fds=self._pass_fds,
                 start_new_session=True,
                 preexec_fn=preexec if scope is not None else None,
+                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
             )
         except BaseException:
             if self.scope is not None:

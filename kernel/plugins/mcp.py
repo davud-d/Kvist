@@ -43,6 +43,7 @@ import os
 import queue
 import re
 import shutil
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -187,6 +188,17 @@ def remove_server(name: str, path: Path | None = None) -> bool:
     return removed["value"]
 
 
+def _with_usual_places(path: str) -> str:
+    """``path`` with the folders npx and uvx are installed to: a program started from the macOS Dock has not got them."""
+    if os.name == "nt":
+        return path
+    places = ["/usr/local/bin", str(Path.home() / ".local" / "bin")]
+    if sys.platform == "darwin":
+        places.insert(0, "/opt/homebrew/bin")
+    known = path.split(os.pathsep)
+    return os.pathsep.join([*known, *(place for place in places if place not in known and Path(place).is_dir())])
+
+
 def wire_tool_name(server: str, tool: str) -> str:
     """``mcp__<server>__<tool>`` with the tool name folded to provider-safe characters."""
     folded = _WIRE_RE.sub("_", tool.lower()).strip("_")[:40] or "tool"
@@ -219,12 +231,18 @@ class McpClient:
         self.server_info: dict[str, Any] = {}
 
     def start(self) -> None:
-        argv = self._argv()
         env = self._environment()
+        argv = self._argv()
+        if os.name == "nt" and self.server.sandbox == "none":
+            # "npx" is npx.cmd there, and starting a process looks for .exe files only.
+            argv[0] = shutil.which(argv[0], path=env["PATH"]) or argv[0]
         self.process = ManagedProcess(argv, label=f"MCP server {self.server.name}", env=env,
                                       cwd=str(self._workspace) if self.server.workspace != "none" else None,
                                       memory_mb=2048, pids_max=512, protocol=True)
-        self.resource = self._resources.spawn(self.process, self._owner, details={"mcp": self.server.name})
+        try:
+            self.resource = self._resources.spawn(self.process, self._owner, details={"mcp": self.server.name})
+        except FileNotFoundError:
+            raise McpError(f"the program {argv[0]!r} was not found; install it, or write its full path") from None
         threading.Thread(target=self._read_loop, name=f"kvist-mcp-{self.server.name}", daemon=True).start()
         reply = self.request("initialize", {
             "protocolVersion": PROTOCOL_VERSION,
@@ -239,6 +257,11 @@ class McpClient:
         env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
                **{name: os.environ[name] for name in server.inherit_env if name in os.environ},
                **{name: self._filled(value) for name, value in server.env.items()}}
+        if "PATH" in server.inherit_env:
+            env["PATH"] = _with_usual_places(env["PATH"])
+        if os.name == "nt":
+            # Without it Windows opens no network connection for a program.
+            env.setdefault("SYSTEMROOT", os.environ.get("SYSTEMROOT", r"C:\Windows"))
         if server.url:
             env.update({name: os.environ[name] for name in _PROXY_VARIABLES if name in os.environ})
             env["KVIST_MCP_URL"] = self._filled(server.url)

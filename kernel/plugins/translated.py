@@ -18,6 +18,7 @@ import logging
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -41,6 +42,9 @@ _MAX_ID = 32
 _KVIST_SERVER_KEYS = ("sandbox", "network", "workspace", "readonly_tools", "confirm_tools")
 _FOREIGN_SERVER_KEYS = frozenset({"mcpServers", "mcp_servers", "servers", "mcp", "args", "type", "environment", "env_vars",
                                   "http_headers", "env_http_headers", "bearer_token_env_var"})
+
+# A desktop app has no console, and Windows would open one for each program.
+_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 _log = logging.getLogger(__name__)
 # Raised after every change a watcher made, so that running agents read the catalog again.
@@ -71,7 +75,7 @@ def _program() -> str:
 def _ask(*arguments: str, stdin: str = "") -> dict[str, Any]:
     try:
         done = subprocess.run([_program(), "--translate", *arguments], input=stdin.encode("utf-8"),
-                              capture_output=True, timeout=_RUN_TIMEOUT)
+                              capture_output=True, timeout=_RUN_TIMEOUT, creationflags=_NO_WINDOW)
         answer = json.loads(done.stdout)
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:
         raise TranslateError(f"kvist-session did not translate: {error}") from None
@@ -398,7 +402,8 @@ def start(notice: Callable[[str], None]) -> None:
     try:
         # Its stdin closes with this process, however that ends, and the watcher ends then.
         _watcher = subprocess.Popen([_program(), "--translate", "watch", "--from", ",".join(following)],
-                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    creationflags=_NO_WINDOW)
     except (TranslateError, OSError) as error:
         _log.warning("other agents are not followed: %s", error)
         return

@@ -1,7 +1,9 @@
 //! `--translate watch`: says when what the followed agents have has changed.
 //!
-//! The system reports file changes (inotify, FSEvents, kqueue, ReadDirectoryChangesW), so waiting
-//! costs nothing. After a change the program waits for quiet, reads everything again and prints the
+//! The system reports file changes (inotify, FSEvents, ReadDirectoryChangesW), so waiting costs nothing.
+//! The BSDs are looked at every two seconds instead: kqueue wants an open file for each one watched,
+//! and a skill can have a thousand. So is a home on a network drive (`KVIST_WATCH=poll`), whose changes
+//! no system reports, and one for which the system has no watches left. After a change the program waits for quiet, reads everything again and prints the
 //! new state as one line, only if it differs from the last one: `~/.claude.json` is rewritten all the
 //! time for reasons that have nothing to do with its servers. It ends when its stdin closes.
 
@@ -11,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Event, EventHandler, EventKind, PollWatcher, RecursiveMode, Watcher};
 
 use super::{Agent, sources};
 use crate::error::{OpError, Result};
@@ -20,6 +22,7 @@ use crate::json::Value;
 /// An editor or `git pull` writes many files in a row; half of a change must not be installed.
 const QUIET: Duration = Duration::from_millis(400);
 /// A file that never stops changing is still read this often.
+const POLL_EVERY: Duration = Duration::from_secs(2);
 const LONGEST_WAIT: Duration = Duration::from_secs(3);
 
 struct Places {
@@ -27,6 +30,21 @@ struct Places {
     trees: Vec<PathBuf>,
     /// Only these files matter, or these folders coming into being.
     names: Vec<PathBuf>,
+    /// The same names as the system may report them: macOS says `/private/var` for `/var`.
+    real_names: Vec<PathBuf>,
+}
+
+fn watcher(changed: impl EventHandler + Clone) -> notify::Result<Box<dyn Watcher>> {
+    let asked = std::env::var("KVIST_WATCH").is_ok_and(|how| how == "poll");
+    let bsd = cfg!(any(target_os = "freebsd", target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly"));
+    if !asked && !bsd {
+        match notify::recommended_watcher(changed.clone()) {
+            Ok(watcher) => return Ok(Box::new(watcher)),
+            Err(error) => eprintln!("looking every {POLL_EVERY:?} instead: {error}"),
+        }
+    }
+    let often = notify::Config::default().with_poll_interval(POLL_EVERY);
+    Ok(Box::new(PollWatcher::new(changed, often)?))
 }
 
 pub fn run(agents: &[Agent], home: &Path) -> Result<()> {
@@ -37,13 +55,13 @@ pub fn run(agents: &[Agent], home: &Path) -> Result<()> {
     });
     let (sender, changes) = channel();
     let broken = |why: String| OpError::Os(format!("files cannot be watched: {why}"));
-    let mut watcher = notify::recommended_watcher(move |event| drop(sender.send(event))).map_err(|error| broken(error.to_string()))?;
+    let mut watcher = watcher(move |event| drop(sender.send(event))).map_err(|error| broken(error.to_string()))?;
     let mut watched = BTreeMap::new();
     let mut last = String::new();
     loop {
         // Watched before it is read: a change made in between is then seen, not lost.
         let places = places(agents, home);
-        watch(&mut watcher, &mut watched, &places);
+        watch(watcher.as_mut(), &mut watched, &places);
         let state = Value::Object(sources::scan(agents, home)).to_compact();
         if state != last {
             if writeln!(std::io::stdout(), "{state}").is_err() {
@@ -58,7 +76,7 @@ pub fn run(agents: &[Agent], home: &Path) -> Result<()> {
 }
 
 fn places(agents: &[Agent], home: &Path) -> Places {
-    let mut places = Places { trees: Vec::new(), names: Vec::new() };
+    let mut places = Places { trees: Vec::new(), names: Vec::new(), real_names: Vec::new() };
     for agent in agents {
         for root in sources::skill_roots(*agent, home).into_iter().chain(sources::command_roots(*agent, home)) {
             places.names.push(root.clone());
@@ -75,13 +93,14 @@ fn places(agents: &[Agent], home: &Path) -> Places {
             places.names.push(file);
         }
     }
+    places.real_names = places.names.iter().filter_map(|name| Some(std::fs::canonicalize(name.parent()?).ok()?.join(name.file_name()?))).collect();
     places.trees.sort();
     // A folder below one already watched needs no watch of its own.
     places.trees.dedup_by(|later, earlier| later.starts_with(earlier));
     places
 }
 
-fn watch(watcher: &mut RecommendedWatcher, watched: &mut BTreeMap<PathBuf, RecursiveMode>, places: &Places) {
+fn watch(watcher: &mut dyn Watcher, watched: &mut BTreeMap<PathBuf, RecursiveMode>, places: &Places) {
     let mut wanted = BTreeMap::new();
     for name in &places.names {
         // A program replaces its settings by a rename, so the folder is watched, not the file; of a
@@ -142,6 +161,6 @@ fn matters(event: &notify::Result<Event>, places: &Places) -> bool {
     }
     event.need_rescan()
         || event.paths.iter().any(|path| {
-            places.trees.iter().any(|tree| path.starts_with(tree)) || places.names.iter().any(|name| name.starts_with(path))
+            places.trees.iter().any(|tree| path.starts_with(tree)) || places.names.iter().chain(&places.real_names).any(|name| name.starts_with(path))
         })
 }
