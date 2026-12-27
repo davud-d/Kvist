@@ -47,10 +47,11 @@ repository, so they are taken only when you name them.
 | Codex | `~/.agents/skills`, `~/.codex/skills` | `~/.codex/prompts` | `~/.codex/config.toml` |
 | OpenCode | `~/.config/opencode/skills` | `~/.config/opencode/commands` | `opencode.json`, `opencode.jsonc` |
 
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_CONFIG_HOME` are respected. 
-**Your claude.ai account.** Claude Code downloads the skills enabled there into `~/.claude/skills/synced` when it starts,
-signed in with that account; Kvist asks claude.ai for nothing itself. Following Claude Code takes the skills that you or
-your organization made. Anthropic's own (`pdf`, `docx`, `xlsx`, ...) are left out: their licence forbids copies outside its
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `XDG_CONFIG_HOME` are respected.
+**Your claude.ai account.** Claude Code downloads the skills and plugins enabled there into `~/.claude/skills/synced` and
+`~/.claude/plugins/synced` when it starts, signed in with that account; Kvist asks claude.ai for nothing itself. Following
+Claude Code takes the skills that you or your organization made, and the skills and commands of the plugins you turned on
+(not their hooks, agents or MCP servers). Anthropic's own (`pdf`, `docx`, `xlsx`, ...) are left out: their licence forbids copies outside its
 services. Connectors of the account cannot be taken either, their sign-in stays with claude.ai.
 
 ## What happens to a skill

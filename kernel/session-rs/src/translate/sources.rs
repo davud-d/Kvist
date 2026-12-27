@@ -87,7 +87,8 @@ struct Account {
 /// under a licence that forbids copies outside its services, so what is not plainly somebody else's stays out.
 fn account_skills(home: &Path) -> Account {
     let mut account = Account::default();
-    let Ok(folders) = std::fs::read_dir(claude_home(home).join("skills").join(ACCOUNT_SKILLS)) else { return account };
+    // An account may have plugins and no skills of its own.
+    let folders = std::fs::read_dir(claude_home(home).join("skills").join(ACCOUNT_SKILLS)).into_iter().flatten();
     for folder in folders.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()) {
         let listed = std::fs::read_to_string(folder.join("manifest.json")).ok().and_then(|text| crate::json::parse(&text));
         let Some(listed) = listed.as_ref().and_then(Value::as_object).and_then(|listed| listed.get("skills")).and_then(Value::as_array) else {
@@ -107,8 +108,80 @@ fn account_skills(home: &Path) -> Account {
             }
         }
     }
+    account_plugins(home, &mut account);
     account.skills.sort();
     account
+}
+
+/// The skills and commands of the plugins turned on for the account, which Claude Code keeps apart from its skills.
+fn account_plugins(home: &Path, account: &mut Account) {
+    let Ok(folders) = std::fs::read_dir(account_plugins_root(home)) else { return };
+    let settings = read_object(&claude_home(home).join("settings.json"));
+    let switched_off = |name: &str| {
+        let switches = settings.as_ref().and_then(|settings| settings.get("enabledPlugins")).and_then(Value::as_object);
+        switches.and_then(|switches| switches.get(&format!("{name}@{ACCOUNT_SKILLS}"))) == Some(&Value::Bool(false))
+    };
+    for folder in folders.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()) {
+        let listed = read_object(&folder.join("manifest.json"));
+        let Some(listed) = listed.as_ref().and_then(|listed| listed.get("plugins")).and_then(Value::as_array) else {
+            account.unreadable = true;
+            continue;
+        };
+        for row in listed.iter().filter_map(Value::as_object) {
+            let name = row.get("name").and_then(Value::as_str).unwrap_or_default();
+            if name.is_empty() || name.starts_with('.') || Path::new(name).components().count() != 1 {
+                continue;
+            }
+            // A new upload goes beside the old one, which sessions may still have open: "name", "name~g2", ...
+            let generation = row.get("generation").and_then(Value::as_int).unwrap_or(1);
+            let plugin = folder.join(if generation > 1 { format!("{name}~g{generation}") } else { name.to_string() });
+            let own = read_object(&plugin.join(".claude-plugin").join("plugin.json"));
+            let own_name = own.as_ref().and_then(|own| own.get("name")).and_then(Value::as_str).unwrap_or(name);
+            if !switched_off(own_name) {
+                take_plugin(&plugin, account);
+            }
+        }
+    }
+}
+
+fn take_plugin(plugin: &Path, account: &mut Account) {
+    let mut found = Vec::new();
+    if is_skill(plugin) {
+        found.push(plugin.to_path_buf());
+    } else {
+        collect(&plugin.join("skills"), DEPTH, true, &mut found);
+    }
+    collect(&plugin.join("commands"), DEPTH, false, &mut found);
+    for skill in found {
+        if stays_in_the_services(plugin) || stays_in_the_services(&skill) {
+            account.of_anthropic += 1;
+        } else {
+            account.skills.push(skill);
+        }
+    }
+}
+
+/// Whether the licence in `folder` is the one Anthropic gives its own skills, which allows no copy elsewhere.
+fn stays_in_the_services(folder: &Path) -> bool {
+    ["LICENSE", "LICENSE.txt", "LICENSE.md"].iter().any(|file| {
+        std::fs::read_to_string(folder.join(file)).is_ok_and(|text| text.split_whitespace().collect::<Vec<_>>().join(" ").contains("materials outside the Services"))
+    })
+}
+
+fn read_object(path: &Path) -> Option<Object> {
+    let text = std::fs::read_to_string(path).ok()?;
+    crate::json::parse(&text)?.as_object().cloned()
+}
+
+fn account_plugins_root(home: &Path) -> PathBuf {
+    claude_home(home).join("plugins").join(ACCOUNT_SKILLS)
+}
+
+/// What changes when Claude Code has synced the account's plugins: the list in each account's folder.
+pub fn account_lists(home: &Path) -> Vec<PathBuf> {
+    let root = account_plugins_root(home);
+    let folders = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.is_dir());
+    folders.map(|folder| folder.join("manifest.json")).chain([root.clone()]).collect()
 }
 
 fn collect(folder: &Path, depth: usize, of_folders: bool, found: &mut Vec<PathBuf>) {

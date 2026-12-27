@@ -430,6 +430,29 @@ def test_only_the_persons_own_skills_come_from_the_claude_ai_account(home):
     assert _changes(["claude"]) == [("removed", "mine")]
 
 
+def test_plugins_of_the_account_bring_their_skills(home):
+    folder = home / ".claude" / "plugins" / "synced" / "account"
+    rows = [{"name": "design", "generation": 2}, {"name": "0123-uuid"}, {"name": "off"}, {"name": "theirs"}]
+    _skill(folder / "design" / "skills", "design", "Old words")
+    _skill(folder / "design~g2" / "skills", "design", "New words")
+    shot = _skill(folder, "0123-uuid").joinpath("SKILL.md")
+    shot.write_text(shot.read_text(encoding="utf-8").replace("name: 0123-uuid", "name: shotcraft"), encoding="utf-8")
+    _write(folder / "0123-uuid" / ".in_use" / "77", "")
+    _skill(folder / "off" / "skills", "off")
+    _write(folder / "off" / ".claude-plugin" / "plugin.json", '{"name": "quiet"}')
+    _write(home / ".claude" / "settings.json", '{"enabledPlugins": {"quiet@synced": false}}')
+    _write(_skill(folder / "theirs" / "skills", "theirs") / "LICENSE.txt", "users may not retain copies of these\n  materials outside the Services")
+    _write(folder / "manifest.json", json.dumps({"plugins": rows}))
+    (home / ".claude" / "skills").mkdir()
+
+    assert _changes(["claude"]) == [("added", "design_claude"), ("added", "shotcraft")]
+    assert "New words" in _text("design_claude") and run_agents_op("list", agents=[])["account_skipped"] == 1
+    _write(folder / "0123-uuid" / ".in_use" / "78", "")
+    assert _changes(["claude"]) == []
+    _write(folder / "manifest.json", json.dumps({"plugins": rows[1:]}))
+    assert _changes(["claude"]) == [("removed", "design_claude")]
+
+
 def test_a_translated_skill_is_a_slash_command(home, tmp_path):
     from kernel.protocol.core_manifest import build_manifest
 

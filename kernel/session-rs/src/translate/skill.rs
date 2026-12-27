@@ -28,14 +28,15 @@ pub const SKILL_DIR: &str = "${KVIST_SKILL_DIR}";
 const FILES: &str = "files";
 
 // The limits of a Kvist package (kernel/plugins/manifest.py), less the two files written here.
-const MAX_FILES: usize = 498;
-const MAX_BYTES: u64 = 20 * 1024 * 1024 - 128 * 1024;
+const MAX_FILES: usize = 1998;
+const MAX_BYTES: u64 = 100 * 1024 * 1024 - 128 * 1024;
 const MAX_INSTRUCTIONS: usize = 64 * 1024;
 const MAX_SUMMARY: usize = 300;
 const MAX_NAME: usize = 80;
 const MAX_ID: usize = 32;
 const RESERVED_IDS: [&str; 9] = ["mcp", "kvist", "core", "skill", "skills", "builtin", "system", "memory", "helper"];
-const SKIPPED: [&str; 5] = [".git", "node_modules", "__pycache__", ".DS_Store", ".venv"];
+/// `.in_use` is Claude Code's own: it notes there which of its sessions have a plugin open.
+const SKIPPED: [&str; 8] = [".git", ".github", ".claude-plugin", ".in_use", "node_modules", "__pycache__", ".DS_Store", ".venv"];
 
 const TOOLS_CLAUDE: &[(&str, &str)] = &[
     ("Bash", "run_shell"),
@@ -215,7 +216,7 @@ fn folder(root: &Path, warnings: &mut Vec<String>) -> Result<(PathBuf, Vec<(Stri
             total += info.len();
             files.push((relative, path));
             if files.len() > MAX_FILES || total > MAX_BYTES {
-                return Err(OpError::Invalid(format!("the skill is larger than Kvist installs ({MAX_FILES} files, 20 MiB)")));
+                return Err(OpError::Invalid(format!("the skill is larger than Kvist installs ({MAX_FILES} files, 100 MiB)")));
             }
         }
     }

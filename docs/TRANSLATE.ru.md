@@ -46,10 +46,11 @@ kvist --mcp-op add < mcp.json                           # описание из 
 | Codex | `~/.agents/skills`, `~/.codex/skills` | `~/.codex/prompts` | `~/.codex/config.toml` |
 | OpenCode | `~/.config/opencode/skills` | `~/.config/opencode/commands` | `opencode.json`, `opencode.jsonc` |
 
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME` и `XDG_CONFIG_HOME` учитываются. 
-**Твой аккаунт claude.ai.** Claude Code при запуске, если вход выполнен этим аккаунтом, скачивает включённые там скиллы в
-`~/.claude/skills/synced`; сама Kvist к claude.ai не обращается. При слежении за Claude Code берутся скиллы, которые сделал ты
-или твоя организация. Скиллы самой Anthropic (`pdf`, `docx`, `xlsx` и другие) пропускаются: их лицензия запрещает копии вне
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` и `XDG_CONFIG_HOME` учитываются.
+**Твой аккаунт claude.ai.** Claude Code при запуске, если вход выполнен этим аккаунтом, скачивает включённые там скиллы и плагины в
+`~/.claude/skills/synced` и `~/.claude/plugins/synced`; сама Kvist к claude.ai не обращается. При слежении за Claude Code
+берутся скиллы, которые сделал ты или твоя организация, а также скиллы и команды включённых плагинов (но не их хуки,
+агенты и MCP-серверы). Скиллы самой Anthropic (`pdf`, `docx`, `xlsx` и другие) пропускаются: их лицензия запрещает копии вне
 её сервисов. Коннекторы аккаунта взять тоже нельзя, их вход остаётся у claude.ai.
 
 ## Что происходит со скиллом

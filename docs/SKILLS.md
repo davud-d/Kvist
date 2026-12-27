@@ -80,7 +80,7 @@ Installed packages are stored as `<config_dir>/plugins/skill/<id>/versions/<vers
 environment `env/<key>/site`. Grants are in `<config_dir>/plugins/grants.json`, keyed by
 skill, content digest and workspace. `<config_dir>` is `~/.kvist` or `KVIST_CONFIG_DIR`.
 
-Package limits: manifest 64 KiB, instructions 64 KiB, at most 500 files, 20 MiB, no
+Package limits: manifest 64 KiB, instructions 64 KiB, at most 2000 files, 100 MiB, no
 symlinks, no files outside the package.
 
 ## Manifest

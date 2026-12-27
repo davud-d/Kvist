@@ -66,6 +66,9 @@ fn places(agents: &[Agent], home: &Path) -> Places {
         }
         // A skill folder is often a link into another one, which a watch on the root does not follow.
         places.trees.extend(sources::skills(*agent, home).iter().filter(|skill| skill.is_dir()).filter_map(|skill| std::fs::canonicalize(skill).ok()));
+        if *agent == Agent::Claude {
+            places.names.extend(sources::account_lists(home));
+        }
         for file in sources::config_files(*agent, home) {
             // Dotfile managers keep the real file elsewhere.
             places.names.extend(std::fs::canonicalize(&file).ok().filter(|real| *real != file));
