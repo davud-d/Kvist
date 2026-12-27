@@ -246,6 +246,8 @@ class RunState:
     native_refused: bool = False
     # The conversation was begun on another model, and the present one has not accepted it yet.
     carried_to_model: bool = False
+    # Requests repeated in a row after the provider's safety filter stopped the reply (safety_retry.py).
+    safety_retries: int = 0
     # The thinking of the newest response, as far as it has come: /btw is told what is being thought about now.
     live_thinking: str = ""
     # Both APIs were already asked again after a refusal (agent_model.reprobe_wire).

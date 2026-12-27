@@ -60,6 +60,7 @@ from kernel.llm.llm_clients import (
     RELAY_PROVIDER,
     MANUAL_MODEL_PROVIDERS,
 )
+from kernel.llm.safety_stop import as_safety_stop, raise_if_filtered, raise_if_safety_stop
 from kernel.plan import end_session
 from kernel.agent import aside, image_generation, trajectory, unsend
 from kernel.plan import plan_mode
@@ -717,6 +718,8 @@ def call_native_action_model(
         except RunCancelled:
             raise
         except Exception as error:
+            # Before every other reading of a 400: the wire and the tools are not what was refused.
+            raise_if_safety_stop(error)
             _note_rate_limit(self, error)
             if wait_out_usage_limit(self, error):
                 continue
@@ -864,6 +867,7 @@ def _request_whole_turn(self, request: dict[str, Any]) -> NativeTurn:
     response = call_cancellable(
         self._cancel_event, lambda: _create_completion_with_reasoning_fallback(self, request)
     )
+    raise_if_filtered(response.choices)
     choice = response.choices[0]
     turn = _native_turn_from_message(choice.message, getattr(response, "usage", None))
     turn.cut_off = getattr(choice, "finish_reason", None) == "length"
@@ -1009,6 +1013,7 @@ def _native_turn_from_stream(self, stream: Any, started: float, *, request: dict
                 output_tokens = completion_count
             thinking_blocks = _signed_blocks_of(chunk) or thinking_blocks
             choices = getattr(chunk, "choices", None)
+            raise_if_filtered(choices)
             if choices and getattr(choices[0], "finish_reason", None) == "length":
                 cut_off = True
                 last_call_open = getattr(choices[0], "last_call_open", False) is True
@@ -1067,8 +1072,8 @@ def _native_turn_from_stream(self, stream: Any, started: float, *, request: dict
                                  messages=request["messages"], tools=request["tools"], response=partial,
                                  usage={"input_tokens": input_tokens, "output_tokens": output_tokens},
                                  seconds=time.monotonic() - started)
-        ends_session = _calls_end_session(entry["name"] for entry in calls.values())
-        spoken.close("" if ends_session else speakable_prefix("".join(content)))
+        taken_back = as_safety_stop(sys.exception()) or _calls_end_session(entry["name"] for entry in calls.values())
+        spoken.close("" if taken_back else speakable_prefix("".join(content)))
         close = getattr(stream, "close", None)
         if close is not None:
             try:
@@ -1448,6 +1453,7 @@ def call_model(
                                 json_mode=json_mode,
                             ),
                         )
+                        raise_if_filtered(getattr(response, "choices", None))
                         content = safe_extract_completion_content(
                             response, self.config.provider, current_model
                         )
@@ -1522,6 +1528,7 @@ def call_model(
                     error=str(error),
                 )
                 last_error = error
+                raise_if_safety_stop(error)
                 if wait_out_usage_limit(self, error):
                     continue
                 if is_context_overflow_error(error):
@@ -1695,6 +1702,7 @@ def call_model_streaming(
             # RunCancelled handler.
             if self._cancel_event.is_set():
                 raise RunCancelled
+            raise_if_filtered(getattr(chunk, "choices", None))
             delta = safe_extract_stream_delta(chunk)
             reasoning_text = safe_extract_reasoning_delta(delta)
             if reasoning_text:
@@ -1734,8 +1742,10 @@ def call_model_streaming(
                                  tools=None, response={"interrupted": True, "content": text,
                                                        "reasoning": "".join(reasoning_chunks)},
                                  usage={}, seconds=time.monotonic() - stream_start)
-        ends_session = _calls_end_session(call.name for call in parse_model_response(text).calls)
-        spoken.close("" if ends_session else speakable_prefix(text))
+        taken_back = as_safety_stop(sys.exception()) or _calls_end_session(
+            call.name for call in parse_model_response(text).calls
+        )
+        spoken.close("" if taken_back else speakable_prefix(text))
         # An abandoned HTTP stream would otherwise hold its connection open;
         # applies to cancellation, provider failure, and normal completion.
         close = getattr(stream, "close", None)
@@ -2593,7 +2603,7 @@ def wait_out_usage_limit(self, error: Exception) -> bool:
 
 
 def _should_retry_model_error(error: Exception) -> bool:
-    if isinstance(error, ModelRefused):
+    if as_safety_stop(error) is not None:
         return False
     message = str(error).casefold()
 

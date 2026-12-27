@@ -624,6 +624,34 @@ def short_workspace_instructions(workspace) -> str:
     )
 
 
+_WITHHELD_NOTICE = (
+    "# Project instructions ({filename})\n\n"
+    "{filename} was taken out of this request. The provider's safety filter refused the conversation while the file "
+    "was in it, so something in the file may be harmful or look harmful to the filter; this is a guess, not a "
+    "finding. You do not know the project's rules from it. Do not read the file to get its text back. Tell the "
+    "person that {filename} may be why the provider refuses, so that they can look at it."
+)
+
+
+def withhold_instructions(prompt: str) -> str:
+    """A system prompt with every quoted instruction file replaced by a note that it was taken out."""
+    for filename in (SHARED_INSTRUCTIONS_FILE, AGENT_INSTRUCTIONS_FILE, CHAT_INSTRUCTIONS_FILE):
+        # The tags are safe to search for: a file's own copies of them are defanged when it is quoted.
+        opening, closing = f'<PROJECT_INSTRUCTIONS file="{filename}">', "</PROJECT_INSTRUCTIONS>"
+        start = prompt.find(opening)
+        if start < 0:
+            continue
+        end = prompt.index(closing, start) + len(closing)
+        postamble = _INSTRUCTIONS_POSTAMBLE.format(filename=filename).removeprefix(f"\n{closing}")
+        if prompt.startswith(postamble, end):
+            end += len(postamble)
+        headings = [preamble.format(filename=filename) for preamble in (_INSTRUCTIONS_PREAMBLE, _SHARED_INSTRUCTIONS_PREAMBLE)]
+        # Lite mode quotes the files without a preamble.
+        start = max((at for at in (prompt.rfind(text, 0, start) for text in headings) if at >= 0), default=start)
+        prompt = prompt[:start] + _WITHHELD_NOTICE.format(filename=filename) + prompt[end:]
+    return prompt
+
+
 def _quoted_instructions(workspace: Path, filename: str, preamble: str) -> str:
     """One instruction file as a bounded data block, or "" when the project has none."""
     path = workspace / filename

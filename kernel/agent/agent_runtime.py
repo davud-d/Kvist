@@ -61,7 +61,7 @@ def _skill_call_readonly(self, command: AgentCommand) -> bool:
     args = command.action.args
     return bool(self.skills.tool_readonly(str(args.get("skill")), str(args.get("tool"))))
 
-from kernel.agent import btw_card, model_switch, neighbors, unsend
+from kernel.agent import btw_card, model_switch, neighbors, safety_retry, unsend
 from kernel.agent.cancellable_call import call_cancellable
 from kernel.context.language_policy import resolve_response_language
 from kernel.protocol import mentions
@@ -451,6 +451,9 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
             except Exception as error:
                 if _reopen_refused_conversation(self, error):
                     continue
+                if safety_retry.prepare_retry(self, error):
+                    step += 1
+                    continue
                 stop_message = _handle_model_error(self, step, error, loop_pre)
                 if stop_message:
                     final_message = stop_message
@@ -461,6 +464,7 @@ def _run_registered(self, user_goal: str, start_step: int) -> str:
             self._state.job_note = ""
             self._state.job_note_sent = ""
             self._state.carried_to_model = False
+            self._state.safety_retries = 0
             unsend.begun(self)
             self.begin_listening()
             outcome, step = _run_turn(self, user_goal, step, response, turn)
@@ -797,7 +801,7 @@ def _handle_model_error(self, step: int, error: Exception, loop_pre: float) -> s
         is_error=True,
     )
     if isinstance(error, ModelRefused):
-        # The next step would send the same conversation and be stopped the same way.
+        # Asked again already, without the model's last words (safety_retry.py).
         return error.russian if self._state.response_language == "ru" else error.english
     if _is_terminal_model_error(error_text):
         normalized = self._normalize_error_for_model(error_text)

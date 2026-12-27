@@ -13,7 +13,7 @@ import threading
 from typing import Any
 
 from kernel.lazy import lazy_import
-from kernel.llm.responses_wire import chunk as _chunk, event_chunks, usage_of as _usage
+from kernel.llm.responses_wire import chunk as _chunk, event_chunks, incomplete_reason, usage_of as _usage
 from kernel.providers.chatgpt_client import _prompt_cache_key, _request
 
 httpx = lazy_import("httpx")
@@ -112,7 +112,7 @@ class PersistentStream:
             # The deadline or the output cap: keep what was produced, as for any cut-off answer.
             self._finished = True
             chunk = _chunk(usage=_usage(event.response))
-            chunk.choices[0].finish_reason = "length"
+            chunk.choices[0].finish_reason = incomplete_reason(event.response)
             yield chunk
             return
         self._finished = event.type == "response.completed"

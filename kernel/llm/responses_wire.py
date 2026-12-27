@@ -101,6 +101,12 @@ def usage_of(response: Any) -> NS | None:
               completion_tokens_details=getattr(usage, "output_tokens_details", None))
 
 
+def incomplete_reason(response: Any) -> str:
+    """Why a response is incomplete, as a chat finish reason: the filter, or the output cap."""
+    reason = getattr(getattr(response, "incomplete_details", None), "reason", None)
+    return "content_filter" if reason == "content_filter" else "length"
+
+
 def chunk(content: str = "", calls: list | None = None, usage: Any = None, reasoning: str = "") -> NS:
     return NS(choices=[NS(delta=NS(content=content, tool_calls=calls or [], reasoning_content=reasoning),
                           finish_reason=None)], usage=usage)
@@ -236,7 +242,7 @@ def _stream(events: Any):
             if event.type == "response.incomplete":
                 # The output cap: keep what was produced, as for any cut-off answer.
                 last = chunk(usage=usage_of(event.response))
-                last.choices[0].finish_reason = "length"
+                last.choices[0].finish_reason = incomplete_reason(event.response)
             elif event.type == "response.completed":
                 last = chunk(usage=usage_of(event.response))
             else:
@@ -274,7 +280,7 @@ def _whole(response: Any) -> NS:
         elif item.type == "function_call":
             calls.append(_tool_call(item, len(calls)))
     message = NS(content="".join(text), reasoning="".join(reasoning), tool_calls=calls, thinking_blocks=blocks)
-    finish = "length" if status == "incomplete" else "tool_calls" if calls else "stop"
+    finish = incomplete_reason(response) if status == "incomplete" else "tool_calls" if calls else "stop"
     return NS(choices=[NS(message=message, finish_reason=finish)], usage=usage_of(response))
 
 

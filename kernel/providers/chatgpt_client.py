@@ -12,7 +12,7 @@ from typing import Any
 from kernel.lazy import lazy_import
 from kernel.llm.llm_clients import OpenAI
 from kernel.llm.prompt_prefix import split_style_tail
-from kernel.llm.responses_wire import event_chunks, input_items, merged_calls
+from kernel.llm.responses_wire import event_chunks, incomplete_reason, input_items, merged_calls
 from kernel.providers import chatgpt_auth as auth
 
 httpx = lazy_import("httpx")
@@ -126,6 +126,8 @@ def _response_error(event: Any) -> RuntimeError:
     response = getattr(event, "response", None)
     error = getattr(response, "error", None) or getattr(event, "error", None)
     code = getattr(error, "code", None) or getattr(event, "code", None) or event.type
+    if code == "response.incomplete" and incomplete_reason(response) == "content_filter":
+        code = "content_filter"
     if code in _USAGE_LIMIT_CODES:
         return _usage_limit(error)
     # Server error text can echo inputs; expose only the structured code.

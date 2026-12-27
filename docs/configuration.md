@@ -214,6 +214,19 @@ conversation of calls and results. If neither API takes a tool round trip, or th
 provider refuses tools in the middle of a run, the run uses Kvist's JSON protocol.
 `AGENT_NATIVE_TOOLS=0` forces the JSON protocol.
 
+### When a provider's safety filter stops an answer
+
+Some providers end a reply with a safety stop, sometimes over something that was already in the conversation. Kvist then
+asks again, at most twice in a row, with any provider, custom ones included. Before each repeat she removes from the
+model's context its last words and the tool outputs that followed them. When there is nothing of that kind yet (the
+first message was refused), she leaves out the project's instruction files (`KVIST.md`, `KVIST-CHAT.md`, `AGENTS.md`)
+and tells the model that one of them may be the cause. The files themselves are not changed, and your messages are never
+cut. The model is told what happened and not to work around the filter. If the second repeat is stopped too, the turn
+ends and says why.
+
+A stop is recognised by its finish reason, its error code or the words of the error. A gateway that ends the reply
+without any of these looks like an ordinary answer.
+
 ## Sessions
 
 Session names have 1 to 64 lowercase letters, digits, `-` or `_` and start with

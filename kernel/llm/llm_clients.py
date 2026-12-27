@@ -1556,18 +1556,19 @@ class ModelRefused(RuntimeError):
     """A safety classifier stopped the reply: the API calls it a success, and nothing in it may be used.
 
     The classifier's own explanation is kept beside the message, not in it: the core tells errors apart by
-    words in their text, and a free sentence could hold any of them.
+    words in their text, and a free sentence could hold any of them. ``vendor`` is None when only the
+    provider's filter is known to have acted, not whose it is.
     """
 
-    def __init__(self, details: Any) -> None:
+    def __init__(self, details: Any, *, vendor: str | None = "Claude") -> None:
         category = getattr(details, "category", None)
         reason = f" ({category})" if category else ""
         self.english = (
-            f"Claude's safety check stopped this answer{reason}. Nothing from it was run. Word the request "
+            f"{vendor or 'The provider'}'s safety check stopped this answer{reason}. Nothing from it was run. Word the request "
             "differently or choose another model with /model."
         )
         self.russian = (
-            f"Проверка безопасности Claude остановила этот ответ{reason}. Ничего из него не выполнено. "
+            f"Проверка безопасности {vendor or 'провайдера'} остановила этот ответ{reason}. Ничего из него не выполнено. "
             "Сформулируй запрос иначе или выбери другую модель через /model."
         )
         super().__init__(f"{self.english} / {self.russian}")

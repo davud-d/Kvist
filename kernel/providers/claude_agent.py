@@ -19,7 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from kernel.config import user_config
-from kernel.llm.llm_clients import _anthropic_usage_counts, get_model_options
+from kernel.llm.llm_clients import ModelRefused, _anthropic_usage_counts, get_model_options
 from kernel.llm.responses_wire import chunk, collect
 from kernel.vision.vision import anthropic_content
 
@@ -306,6 +306,8 @@ def _chunks(events):
     for item in events:
         if item.get("type") == "stream_event":
             delta = item["event"].get("delta", {})
+            if delta.get("stop_reason") == "refusal":
+                raise ModelRefused(SimpleNamespace(**(delta.get("stop_details") or {})))
             if delta.get("type") == "text_delta":
                 streamed = True
                 yield chunk(delta["text"])
@@ -319,6 +321,8 @@ def _chunks(events):
                 calls += 1
         if item.get("type") != "result":
             continue
+        if item.get("stop_reason") == "refusal":
+            raise ModelRefused(None)
         # Claude Code stops at the turn boundary so Kvist can validate and execute the requests.
         stopped = calls and item.get("subtype") == "error_max_turns"
         if not stopped and (item.get("is_error") or item.get("subtype") != "success"):
