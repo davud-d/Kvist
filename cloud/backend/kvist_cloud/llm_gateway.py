@@ -4,7 +4,8 @@
 The caller's token is the only thing taken from the request that proves anything: the browser's cookie session is
 never read here. What goes upstream is built from our own data (the prepared body, the vendor's URL and key from the
 catalog and the admin panel); not one header of the client's is forwarded, and nothing of the vendor's but the status
-and the body comes back. Every call holds a reservation that is settled exactly once, whatever happens.
+and the body comes back. A call goes to the vendor or, behind it, to OpenRouter
+(llm_routes.py). Every call holds a reservation that is settled exactly once, whatever happens.
 """
 from __future__ import annotations
 
@@ -22,21 +23,21 @@ import httpx
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from . import abuse, ledger, limits, llm_billing, llm_wire, regions, vendor_keys
+from . import abuse, ledger, limits, llm_billing, llm_routes, llm_wire, regions
 from .auth import app_http_client
 from .db import session_scope, utcnow
 from .errors import ApiError
 from .llm_auth import Caller, peer_in_task_networks, resolve
 from .llm_billing import CallMeta
 from .llm_catalog import ModelSpec, Usage, catalog, reservation_micros
+from .llm_routes import Route, VendorStream
 from .llm_wire import Prepared, UsageReader, WireError
+from .vendor_keys import OPENROUTER
 
 log = logging.getLogger("kvist_cloud.llm_gateway")
 router = APIRouter()
 
 WIRES = ("anthropic", "openai")
-ANTHROPIC_VERSION = "2023-06-01"
-INLINE_TOOLS_BETA = "inline-tools-2026-09-15"
 UPSTREAM_TIMEOUT = httpx.Timeout(600.0, connect=10.0)
 MAX_SSE_LINE = 16 * 1024 * 1024
 # The vendor refusing OUR credentials or balance is the operator's problem, not something the caller can act on.
@@ -50,6 +51,7 @@ MAX_STREAM_SECONDS = 30 * 60
 # waiting this long gives it some nine minutes. Well under the core's 60-second read timeout.
 IN_FLIGHT_WAIT_SECONDS = 20.0
 IN_FLIGHT_LOOK_SECONDS = 1.0
+BUSY_MESSAGE = "The model's provider is busy. Retry in a moment."
 ERROR_TYPE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 
@@ -110,54 +112,37 @@ async def _json_body(request: Request) -> dict | None:
     return body if isinstance(body, dict) else None
 
 
-def _upstream_url(wire: str, base_url: str) -> str:
-    return base_url.rstrip("/") + ("/v1/messages" if wire == "anthropic" else "/chat/completions")
-
-
-def _has_system_message(body: dict) -> bool:
-    messages = body.get("messages")
-    return isinstance(messages, list) and any(isinstance(m, dict) and m.get("role") == "system" for m in messages)
-
-
-def _upstream_headers(wire: str, key: str, body: dict) -> dict[str, str]:
-    if wire == "anthropic":
-        headers = {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json",
-                   "accept-encoding": "identity"}
-        # Kvist's core sends this beta for system-role messages; it is derived from the body, never copied from the
-        # client, whose other beta values could switch on costly features.
-        if _has_system_message(body):
-            headers["anthropic-beta"] = INLINE_TOOLS_BETA
-        return headers
-    return {"authorization": f"Bearer {key}", "content-type": "application/json", "accept-encoding": "identity"}
-
-
 @dataclass(slots=True)
 class _Admitted:
     spec: ModelSpec
-    key: str
+    routes: list[Route]
     plan_id: str
 
 
 def _check_in(app: FastAPI, caller: Caller, wire: str, prepared: Prepared,
               client_ip: str) -> _Admitted | JSONResponse:
-    """The model, its vendor's key, the region and the abuse guards: everything that decides before money is held."""
+    """The model, the ways to it, the region and the abuse guards: everything that decides before money is held."""
     cat = catalog()
     spec = cat.model(prepared.model_id)
     if spec is None or cat.vendors[spec.vendor].wire != wire:
         return _error(wire, 400, "wrong_endpoint", "This model is served on the other endpoint.")
     with session_scope(app.state.session_factory) as db:
-        key = vendor_keys.key_for(db, app.state.vault, app.state.settings, spec.vendor)
-        if not key:
+        routes = llm_routes.routes_for(db, app.state.vault, app.state.settings, caller, spec)
+        if not routes:
             return _error(wire, 503, "vendor_off", "This model is not available right now.")
         now = utcnow()
         if regions.locked(db, caller.user_id, spec.vendor, now):
             return _error(wire, 403, "region_locked",
                           "This model is not available in your region under the provider's rules.")
-        refusal = abuse.admit(db, app.state.settings, caller, spec, prepared.prefix_hash, client_ip, now)
+        refusal = abuse.admit(db, app.state.settings, caller, prepared.prefix_hash, client_ip, now)
         if refusal is not None:
             return _api_error(wire, refusal)
+        caps = [abuse.payee_cap(db, app.state.settings, route.payee, now) for route in routes]
+        routes = [route for route, cap in zip(routes, caps, strict=True) if cap is None]
+        if not routes:
+            return _api_error(wire, caps[0])
         subscription = ledger.current_subscription(db, caller.user_id)
-        return _Admitted(spec, key, subscription.plan if subscription is not None else "")
+        return _Admitted(spec, routes, subscription.plan if subscription is not None else "")
 
 
 @dataclass(slots=True)
@@ -171,11 +156,21 @@ class _Call:
     reservation_id: int
     meta_prefix: str
     client_ip: str
+    # Whom the present attempt pays; the worst-case cost is held under that name.
+    payee: str
     input_estimate: int = 0
     held_micros: int = 0
     started: float = field(default_factory=time.monotonic)
     done: bool = False
     request_id: str = field(default_factory=lambda: "req_" + secrets.token_hex(8))
+
+    def pay(self, payee: str) -> None:
+        """The next attempt goes to another payee: what is held moves with it."""
+        if payee == self.payee:
+            return
+        abuse.hold(payee, self.held_micros)
+        abuse.release(self.payee, self.held_micros)
+        self.payee = payee
 
     def finish(self, usage: Usage | None, status: str) -> None:
         if self.done:
@@ -183,15 +178,15 @@ class _Call:
         self.done = True
         duration = int((time.monotonic() - self.started) * 1000)
         meta = CallMeta(prefix_hash=self.meta_prefix, client_ip=self.client_ip if self.caller.is_sdk else "",
-                        duration_ms=duration)
+                        duration_ms=duration, payee=self.payee)
         try:
             with session_scope(self.app.state.session_factory) as db:
                 llm_billing.settle(db, self.reservation_id, self.caller, self.spec, usage, status, meta)
         finally:
-            abuse.release(self.spec.vendor, self.held_micros)
+            abuse.release(self.payee, self.held_micros)
             abuse.leave(self.caller)
-        log.info("llm call user=%s task=%s key=%s model=%s status=%s ms=%d", self.caller.user_id,
-                 self.caller.task_id, self.caller.api_key_id, self.spec.id, status, duration)
+        log.info("llm call user=%s task=%s key=%s model=%s payee=%s status=%s ms=%d", self.caller.user_id,
+                 self.caller.task_id, self.caller.api_key_id, self.spec.id, self.payee, status, duration)
 
     def known_usage(self, reader: UsageReader | None = None, streamed_bytes: int = 0) -> Usage:
         """What is known of a call that ended without the vendor's final usage."""
@@ -241,23 +236,60 @@ def _is_billing_error(body: bytes) -> bool:
     return any(word in text for word in VENDOR_BILLING_WORDS)
 
 
-def _passthrough_error(call: _Call, response: httpx.Response, body: bytes) -> JSONResponse:
+@dataclass(frozen=True, slots=True)
+class _Refusal:
+    """An attempt without an answer: what the caller hears if no other route takes the call."""
+
+    response: JSONResponse
+    # How long the route is left alone. 0 = the request itself is at fault, no other route would take it either.
+    rest_seconds: float
+
+
+def _retry_after(response: httpx.Response) -> float:
+    value = response.headers.get("retry-after", "")
+    return float(value) if value.isascii() and value.isdigit() else llm_routes.BUSY_SECONDS
+
+
+def _refusal(call: _Call, response: httpx.Response, body: bytes) -> _Refusal:
     """The vendor's refusal without its words: its text names our organization and limits. Only the status class and
     the error type reach the caller; a problem with OUR account is the operator's and shows as unavailable."""
     status = response.status_code
+    if status == 402 and "retry-after" in response.headers:
+        # OpenRouter: the calls in flight hold the balance for a moment; it is not spent.
+        return _Refusal(_error(call.wire, 429, "rate_limit_error", BUSY_MESSAGE, **call.headers()),
+                        _retry_after(response))
     if status in VENDOR_OPERATOR_STATUSES or _is_billing_error(body):
-        log.error("vendor %s answered %s about our account or balance; the operator must act", call.spec.vendor,
-                  status)
-        return _error(call.wire, 502, "vendor_unavailable", "The model's provider is not available right now.",
-                      **call.headers())
+        log.error("%s answered %s about our account or balance; the operator must act", call.payee, status)
+        return _Refusal(_error(call.wire, 502, "vendor_unavailable",
+                               "The model's provider is not available right now.", **call.headers()),
+                        llm_routes.ACCOUNT_SECONDS)
     if status == 429:
-        message = "The model's provider is busy. Retry in a moment."
+        message, rest_seconds = BUSY_MESSAGE, _retry_after(response)
     elif status >= 500:
-        message = "The model's provider had an error. Try again."
+        message, rest_seconds = "The model's provider had an error. Try again.", llm_routes.BUSY_SECONDS
     else:
         message = "The model's provider refused this request."
+        # 404: this route does not have the model; another one may.
+        rest_seconds = llm_routes.BUSY_SECONDS if status == 404 else 0
     kind = _vendor_error_type(body) or ("rate_limit_error" if status == 429 else "api_error")
-    return _error(call.wire, status, kind, message, **call.headers())
+    return _Refusal(_error(call.wire, status, kind, message, **call.headers()), rest_seconds)
+
+
+def _unreachable(call: _Call, error: httpx.HTTPError) -> _Refusal:
+    log.warning("%s unreachable: %s", call.payee, type(error).__name__)
+    # After a read timeout the vendor may be at work on the answer still: asking another one would pay twice.
+    rest_seconds = 0 if isinstance(error, httpx.ReadTimeout) else llm_routes.BUSY_SECONDS
+    return _Refusal(_error(call.wire, 502, "vendor_unreachable", "The model's provider did not answer; try again.",
+                           **call.headers()), rest_seconds)
+
+
+def _failed_inside(body: bytes) -> bool:
+    """OpenRouter reports a host that failed after the start as a 200 with `error` in place of the answer."""
+    try:
+        answer = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(answer, dict) and bool(answer.get("error")) and not answer.get("choices")
 
 
 def _sse_payloads(buffer: bytes, chunk: bytes) -> tuple[bytes, list[bytes]]:
@@ -274,9 +306,15 @@ def _sse_payloads(buffer: bytes, chunk: bytes) -> tuple[bytes, list[bytes]]:
     return (tail if len(tail) < MAX_SSE_LINE else b""), payloads
 
 
+def _speaks_openrouter(call: _Call) -> bool:
+    """Its chat answers differ from the vendor's; on the Anthropic wire it answers in Anthropic's own words."""
+    return call.payee == OPENROUTER and call.wire == "openai"
+
+
 async def _relay(call: _Call, client: httpx.AsyncClient, response: httpx.Response) -> AsyncIterator[bytes]:
     """The vendor's bytes as they arrive; settles when the stream ends, is cut by the client, dies or runs too long."""
     reader = UsageReader(call.wire)
+    renamed = VendorStream() if _speaks_openrouter(call) else None
     buffer = b""
     forwarded = 0
     final: Usage | None = None
@@ -288,13 +326,18 @@ async def _relay(call: _Call, client: httpx.AsyncClient, response: httpx.Respons
                 for payload in payloads:
                     reader.feed_event(payload)
                 forwarded += len(chunk)
-                yield chunk
+                if renamed is not None:
+                    chunk = renamed.feed(chunk)
+                if chunk:
+                    yield chunk
+            if renamed is not None and (tail := renamed.rest()):
+                yield tail
         final = reader.usage
         status = "ok" if final is not None else "cut"
     except httpx.HTTPError as error:
-        log.warning("vendor %s stream died: %s", call.spec.vendor, type(error).__name__)
+        log.warning("%s stream died: %s", call.payee, type(error).__name__)
     except TimeoutError:
-        log.warning("vendor %s stream cut after %d s", call.spec.vendor, MAX_STREAM_SECONDS)
+        log.warning("%s stream cut after %d s", call.payee, MAX_STREAM_SECONDS)
     finally:
         # Before any await: a cancelled task must still settle.
         call.finish(final if status == "ok" else call.known_usage(reader, forwarded), status)
@@ -303,17 +346,15 @@ async def _relay(call: _Call, client: httpx.AsyncClient, response: httpx.Respons
 
 
 async def _send(call: _Call, client: httpx.AsyncClient, url: str, headers: dict[str, str], body: dict,
-                stream: bool) -> Response:
+                stream: bool) -> Response | _Refusal:
+    """One attempt on one route. A refusal leaves the call open: `_forward` may try the next route with it."""
     request = client.build_request("POST", url, headers=headers, content=json.dumps(body).encode(),
                                    timeout=UPSTREAM_TIMEOUT)
     try:
         response = await client.send(request, stream=True)
     except httpx.HTTPError as error:
-        log.warning("vendor %s unreachable: %s", call.spec.vendor, type(error).__name__)
         await client.aclose()
-        call.finish(Usage(), "upstream_error")
-        return _error(call.wire, 502, "vendor_unreachable", "The model's provider did not answer; try again.",
-                      **call.headers())
+        return _unreachable(call, error)
     if response.status_code >= 300:
         try:
             raw = await response.aread()
@@ -322,21 +363,25 @@ async def _send(call: _Call, client: httpx.AsyncClient, url: str, headers: dict[
         finally:
             await response.aclose()
             await client.aclose()
-        call.finish(Usage(), "upstream_error")
-        return _passthrough_error(call, response, raw)
+        return _refusal(call, response, raw)
     if stream:
         return StreamingResponse(_relay(call, client, response), status_code=200,
                                  media_type="text/event-stream", headers=call.headers())
     try:
         raw = await response.aread()
     except httpx.HTTPError as error:
-        log.warning("vendor %s answer died: %s", call.spec.vendor, type(error).__name__)
+        log.warning("%s answer died: %s", call.payee, type(error).__name__)
         call.finish(call.known_usage(), "cut")
         return _error(call.wire, 502, "vendor_unreachable", "The model's provider did not answer; try again.",
                       **call.headers())
     finally:
         await response.aclose()
         await client.aclose()
+    if call.payee == OPENROUTER and _failed_inside(raw):
+        return _Refusal(_error(call.wire, 502, "api_error", "The model's provider had an error. Try again.",
+                               **call.headers()), llm_routes.BUSY_SECONDS)
+    if _speaks_openrouter(call):
+        raw = llm_routes.vendor_answer(raw)
     reader = UsageReader(call.wire)
     reader.feed_body(raw)
     call.finish(reader.usage, "ok")
@@ -377,22 +422,46 @@ async def _handle(request: Request, wire: str) -> Response:
             await limits.on_call_refused(app, caller)
         return _api_error(wire, reservation)
     held = reservation_micros(admitted.spec, prepared.input_estimate, prepared.max_tokens)
-    abuse.hold(admitted.spec.vendor, held)
-    call = _Call(app, wire, caller, admitted.spec, reservation, prepared.prefix_hash, client_ip,
+    payee = admitted.routes[0].payee
+    abuse.hold(payee, held)
+    call = _Call(app, wire, caller, admitted.spec, reservation, prepared.prefix_hash, client_ip, payee,
                  input_estimate=prepared.input_estimate, held_micros=held)
     return await _forward(call, app, admitted, prepared)
 
 
 async def _forward(call: _Call, app: FastAPI, admitted: _Admitted, prepared: Prepared) -> Response:
-    url = _upstream_url(call.wire, catalog().vendors[admitted.spec.vendor].base_url)
-    body = {**prepared.body, "model": admitted.spec.upstream}
+    """The first route that takes the call answers it; the person sees one call, whoever that was."""
+    vendor = catalog().vendors[admitted.spec.vendor]
+    end_user = _end_user(app.state.settings, call.caller.user_id)
+    refusals: list[_Refusal] = []
     try:
-        return await _send(call, app_http_client(app), url, _upstream_headers(call.wire, admitted.key, body), body,
-                           prepared.stream)
+        for route in admitted.routes:
+            call.pay(route.payee)
+            url, headers, body = llm_routes.request(route, vendor, admitted.spec, prepared.body, end_user,
+                                                    prepared.prefix_hash)
+            answer = await _send(call, app_http_client(app), url, headers, body, prepared.stream)
+            if not isinstance(answer, _Refusal):
+                return answer
+            refusals.append(answer)
+            if answer.rest_seconds == 0:
+                break
+            llm_routes.rest(route.payee, admitted.spec.id, answer.rest_seconds)
+        call.finish(Usage(), "upstream_error")
+        return _told(refusals)
     except BaseException:
         # Anything unexpected after the vendor may have been asked: charge the reservation, give the slot back.
         call.finish(call.known_usage(), "cut")
         raise
+
+
+def _told(refusals: list[_Refusal]) -> JSONResponse:
+    """What the caller hears when nobody took the call: a refusal of the request itself, else "busy" if any route was
+    only busy (Kvist tries again), else the last one's words."""
+    last = refusals[-1]
+    if last.rest_seconds == 0:
+        return last.response
+    busy = [refusal for refusal in refusals if refusal.response.status_code == 429]
+    return (busy[0] if busy else last).response
 
 
 @router.post("/gateway/llm/anthropic/v1/messages")

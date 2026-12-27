@@ -14,7 +14,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import vendor_keys
+from . import llm_routes, vendor_keys
 from .auth import admin_user, app_http_client
 from .db import get_db, utcnow
 from .errors import ApiError
@@ -75,6 +75,7 @@ def _store(db: Session, request: Request, admin: User, vendor: str, key: str) ->
     row.updated_at = utcnow()
     row.updated_by = admin.id
     row.last_check_at, row.last_check_ok, row.last_check_message = None, None, ""
+    llm_routes.wake(vendor)
     _record(db, admin, vendor, "set")
 
 
@@ -153,6 +154,9 @@ def _probe_request(vendor: str, key: str) -> tuple[str, dict[str, str]]:
     if point is None:
         raise _bad("No address to check this vendor against. / Нет адреса для проверки этого вендора.")
     base = point.base_url.rstrip("/")
+    if vendor == vendor_keys.OPENROUTER:
+        # Its list of models is public and would accept any key.
+        return f"{base}/key", {"Authorization": f"Bearer {key}"}
     if point.wire == "anthropic":
         return f"{base}/v1/models", {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION}
     return f"{base}/models", {"Authorization": f"Bearer {key}"}

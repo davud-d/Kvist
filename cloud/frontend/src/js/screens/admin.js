@@ -306,6 +306,7 @@ function vendorsSection() {
   const box = h("section.card.stack", { "aria-labelledby": "vendors-title" });
   const note = h("div", { "aria-live": "polite" });
   let inputs = new Map();
+  let directOpen = null;
   const saveAll = async () => {
     const keys = {};
     for (const [vendor, input] of inputs) if (input.value.trim()) keys[vendor] = input.value;
@@ -321,10 +322,17 @@ function vendorsSection() {
     const typed = keepTyped ? new Map([...inputs].map(([vendor, input]) => [vendor, input.value])) : new Map();
     inputs = new Map();
     replace(note, message);
+    const rows = (list) => list.map((vendor) => vendorRow(vendor, inputs, note, draw));
+    const router = vendors.filter((vendor) => vendor.vendor === "openrouter");
+    const direct = vendors.filter((vendor) => vendor.vendor !== "openrouter");
+    directOpen ??= direct.some((vendor) => vendor.has_key);
     replace(box,
       h("h2.h3", { id: "vendors-title" }, t("admin.vendorsTitle")),
       h("p.small.dim", {}, t("admin.vendorsHint")),
-      h("ul.list", {}, vendors.map((vendor) => vendorRow(vendor, inputs, note, draw))),
+      h("ul.list", {}, rows(router)),
+      h("details", { open: directOpen, ontoggle: (event) => { directOpen = event.target.open; } },
+        h("summary", {}, t("admin.vendorsDirect")),
+        h("div.stack", {}, h("p.small.dim", {}, t("admin.vendorsDirectHint")), h("ul.list", {}, rows(direct)))),
       h("div", {}, h("button.btn", { type: "button", text: t("admin.vendorSaveAll"), onclick: saveAll })),
       note);
     for (const [vendor, value] of typed) inputs.get(vendor).value = value;

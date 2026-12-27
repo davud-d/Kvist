@@ -64,13 +64,17 @@ def sdk_caller(user, key) -> Caller:
 
 def add_call(db, user, *, task=None, key=None, at=NOW, cost=0, vendor="anthropic", prefix="", ip=""):
     db.add(ModelCall(user_id=user.id, task_id=task.id if task else None, api_key_id=key.id if key else None,
-                     model_id="m", vendor=vendor, cost_micros=cost, prefix_hash=prefix, client_ip=ip,
+                     model_id="m", vendor=vendor, payee=vendor, cost_micros=cost, prefix_hash=prefix, client_ip=ip,
                      created_at=at))
     db.flush()
 
 
 def run(db, settings, caller, spec, prefix="p", ip="1.1.1.1", now=NOW):
-    return abuse.admit(db, settings, caller, spec, prefix, ip, now)
+    return abuse.admit(db, settings, caller, prefix, ip, now)
+
+
+def cap(db, settings, spec, now=NOW):
+    return abuse.payee_cap(db, settings, spec.vendor, now)
 
 
 def with_settings(settings, **changes):
@@ -124,9 +128,9 @@ def vendor_settings(settings, spec, usd=100.0):
 def test_vendor_cap_boundary_and_resume_date(db, settings, spec, user, task):
     s = vendor_settings(settings, spec)
     add_call(db, user, cost=99_999_999, vendor=spec.vendor, at=NOW - timedelta(days=5))
-    assert run(db, s, task_caller(user, task), spec) is None
+    assert cap(db, s, spec) is None
     add_call(db, user, cost=1, vendor=spec.vendor, at=NOW - timedelta(days=5))
-    error = run(db, s, task_caller(user, task), spec)
+    error = cap(db, s, spec)
     assert (error.status, error.code) == (503, "vendor_paused")
     assert error.extra["resumes_on"] == "2027-01-01"
     assert "2027-01-01" in error.message
@@ -136,45 +140,45 @@ def test_vendor_cap_resumes_in_february_after_december_year_end(db, settings, sp
     s = vendor_settings(settings, spec, 1.0)
     add_call(db, user, cost=1_000_000, vendor=spec.vendor, at=datetime(2026, 1, 15, tzinfo=UTC))
     jan = datetime(2026, 1, 20, tzinfo=UTC)
-    assert run(db, s, task_caller(user, task), spec, now=jan).extra["resumes_on"] == "2026-02-01"
+    assert cap(db, s, spec, now=jan).extra["resumes_on"] == "2026-02-01"
 
 
 def test_vendor_cap_is_per_calendar_month_and_per_vendor(db, settings, spec, other_spec, user, task):
     s = vendor_settings(settings, spec, 1.0)
     add_call(db, user, cost=5_000_000, vendor=spec.vendor, at=datetime(2026, 11, 30, 23, 59, tzinfo=UTC))
-    assert run(db, s, task_caller(user, task), spec) is None  # last month does not count
+    assert cap(db, s, spec) is None  # last month does not count
     add_call(db, user, cost=5_000_000, vendor=spec.vendor, at=NOW - timedelta(days=1))
-    assert run(db, s, task_caller(user, task), other_spec) is None  # another vendor is unaffected
-    assert run(db, s, task_caller(user, task), spec).code == "vendor_paused"
+    assert cap(db, s, other_spec) is None  # another vendor is unaffected
+    assert cap(db, s, spec).code == "vendor_paused"
 
 
-def test_vendor_cap_independent_of_caller_kind(db, settings, spec, user, task):
-    s = vendor_settings(settings, spec, 1.0)
-    add_call(db, user, cost=1_000_000, vendor=spec.vendor, at=NOW - timedelta(days=1))
-    key = make_key(db, user)
-    assert run(db, s, sdk_caller(user, key), spec).code == "vendor_paused"
-    assert run(db, s, task_caller(user, task), spec).code == "vendor_paused"
+def test_the_cap_counts_whom_we_paid_not_whose_model_it_is(db, settings, spec, user):
+    s = with_settings(settings, llm_vendor_monthly_caps_usd={spec.vendor: 1.0, "openrouter": 1.0})
+    db.add(ModelCall(user_id=user.id, model_id="m", vendor=spec.vendor, payee="openrouter", cost_micros=1_000_000,
+                     created_at=NOW - timedelta(days=1)))
+    db.flush()
+    assert cap(db, s, spec) is None
+    assert abuse.payee_cap(db, s, "openrouter", NOW).code == "vendor_paused"
 
 
 def test_vendor_cap_unset_means_no_cap(db, settings, spec, user, task):
     s = with_settings(settings, llm_hourly_spend_cap_usd=1e9)
     add_call(db, user, cost=10**12, vendor=spec.vendor, at=NOW - timedelta(days=1))
-    assert run(db, s, task_caller(user, task), spec) is None
+    assert cap(db, s, spec) is None
 
 
 def test_vendor_cap_warns_once_at_70_and_90(db, settings, spec, user, task, caplog):
     s = vendor_settings(settings, spec, 100.0)
-    caller = task_caller(user, task)
     with caplog.at_level(logging.WARNING, logger="kvist_cloud"):
         add_call(db, user, cost=69_000_000, vendor=spec.vendor, at=NOW - timedelta(days=1))
-        run(db, s, caller, spec)
+        cap(db, s, spec)
         assert not [r for r in caplog.records if "monthly cap" in r.getMessage()]
         add_call(db, user, cost=1_000_000, vendor=spec.vendor, at=NOW - timedelta(days=1))
-        run(db, s, caller, spec)
-        run(db, s, caller, spec)
+        cap(db, s, spec)
+        cap(db, s, spec)
         assert len([r for r in caplog.records if "70%" in r.getMessage()]) == 1
         add_call(db, user, cost=20_000_000, vendor=spec.vendor, at=NOW - timedelta(days=1))
-        run(db, s, caller, spec)
+        cap(db, s, spec)
         assert len([r for r in caplog.records if "90%" in r.getMessage()]) == 1
         assert len([r for r in caplog.records if "70%" in r.getMessage()]) == 1
 
@@ -317,7 +321,7 @@ def test_task_rate_boundary_and_tasks_do_not_share(db, settings, spec, user, tas
 # --- order -------------------------------------------------------------------------------------------------
 
 def test_order_of_checks(db, settings, spec, user, task):
-    s = with_settings(settings, llm_hourly_spend_cap_usd=1.0, llm_vendor_monthly_caps_usd={spec.vendor: 1.0})
+    s = with_settings(settings, llm_hourly_spend_cap_usd=1.0)
     task.llm_frozen = True
     for _ in range(400):
         add_call(db, user, task=task, cost=10, at=NOW - timedelta(seconds=5))
@@ -325,13 +329,11 @@ def test_order_of_checks(db, settings, spec, user, task):
     # nothing is over yet: frozen wins over rate
     assert run(db, s, caller, spec).code == "task_frozen"
     add_call(db, user, cost=1_000_000, vendor=spec.vendor, at=NOW - timedelta(seconds=5))
-    assert run(db, s, caller, spec).code == "llm_paused"  # kill switch beats vendor cap and frozen
+    assert run(db, s, caller, spec).code == "llm_paused"  # kill switch beats frozen
     s2 = with_settings(s, llm_hourly_spend_cap_usd=1e9)
-    assert run(db, s2, caller, spec).code == "vendor_paused"  # vendor cap beats frozen
-    s3 = with_settings(s2, llm_vendor_monthly_caps_usd={})
-    assert run(db, s3, caller, spec).code == "task_frozen"  # frozen beats rate
+    assert run(db, s2, caller, spec).code == "task_frozen"  # frozen beats rate
     task.llm_frozen = False
-    assert run(db, s3, caller, spec).code == "rate_limited"
+    assert run(db, s2, caller, spec).code == "rate_limited"
 
 
 def test_key_resale_is_checked_before_rate(db, settings, spec, user):
@@ -399,13 +401,12 @@ def test_the_kill_switch_counts_calls_in_flight(db, settings, spec, user, task):
 
 def test_the_vendor_cap_counts_only_that_vendors_calls_in_flight(db, settings, spec, other_spec, user, task):
     s = with_settings(settings, llm_vendor_monthly_caps_usd={spec.vendor: 1.0}, llm_hourly_spend_cap_usd=1e9)
-    caller = task_caller(user, task)
     abuse.hold(other_spec.vendor, 5_000_000)
-    assert run(db, s, caller, spec) is None
+    assert cap(db, s, spec) is None
     abuse.hold(spec.vendor, 1_000_000)
-    assert run(db, s, caller, spec).code == "vendor_paused"
+    assert cap(db, s, spec).code == "vendor_paused"
     abuse.release(spec.vendor, 1_000_000)
-    assert run(db, s, caller, spec) is None
+    assert cap(db, s, spec) is None
 
 
 def test_release_cannot_go_negative_and_clears_the_entry():

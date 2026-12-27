@@ -37,7 +37,7 @@ fi
 source "$SECRETS"
 
 echo "Kvist Cloud, stand: http://127.0.0.1:$PORT   phone page: http://127.0.0.1:$PORT/m/"
-echo "  Models: paste your DeepSeek or Anthropic key at http://127.0.0.1:$PORT/admin (Model vendors)."
+echo "  Models: paste your OpenRouter key (or a vendor's own) at http://127.0.0.1:$PORT/admin (Model vendors)."
 echo "  Real models spend real money at the vendor; the payment page is a stand-in."
 # A clean environment: this computer's own may name the real GitHub, Platega and database (cloud/.env does too).
 exec env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C.UTF-8}" \

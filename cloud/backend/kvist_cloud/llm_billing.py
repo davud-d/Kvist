@@ -49,6 +49,8 @@ class CallMeta:
     prefix_hash: str
     client_ip: str
     duration_ms: int
+    # "" = the model's vendor itself.
+    payee: str = ""
 
 
 def reserved_seconds(db: Session, user_id: int, now: datetime) -> int:
@@ -255,7 +257,8 @@ def settle(db: Session, reservation_id: int, caller: Caller, spec: ModelSpec, us
         charged = _charge_sdk(db, caller, cost, held if usage is None else None, now)
     db.add(ModelCall(
         user_id=caller.user_id, task_id=caller.task_id, api_key_id=caller.api_key_id, model_id=spec.id,
-        vendor=spec.vendor, input_tokens=used.input_tokens, cache_read_tokens=used.cache_read_tokens,
+        vendor=spec.vendor, payee=meta.payee or spec.vendor,
+        input_tokens=used.input_tokens, cache_read_tokens=used.cache_read_tokens,
         cache_write_tokens=used.cache_write_tokens, output_tokens=used.output_tokens, cost_micros=cost,
         charged_seconds=charged, status=status, prefix_hash=meta.prefix_hash,
         client_ip=meta.client_ip if caller.is_sdk else "", duration_ms=meta.duration_ms, created_at=now))

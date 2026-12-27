@@ -178,6 +178,18 @@ requires operator review of `migration_ref` and `migration_uuid` before releasin
 partial disk and credential-bearing seed ISO on the destination before retrying. Keep them private. Do not roll
 back to a backend without migration support while a move is pending.
 
+## Built-in models: the keys
+
+One OpenRouter key, pasted at `/admin` (Model vendors), serves every built-in model. A vendor's own key is optional:
+
+- the vendor is asked first; what it does not take (429, an outage, a refused key, an empty balance, its monthly cap)
+  goes to OpenRouter in the same call, and the vendor is left alone for 30 seconds (10 minutes for a key or a balance);
+- people's personal API keys (`kvk_`) and Remote machines use the vendors' own keys only: OpenRouter's terms (7.4)
+  forbid reselling API access;
+- OpenRouter is asked for hosts that keep no data, no 4-bit copies, and never above the catalog's price.
+
+`KVIST_CLOUD_LLM_VENDOR_MONTHLY_CAPS=openrouter=25,anthropic=400` limits what we spend at each in a calendar month (USD).
+
 ## Built-in models: `KVIST_CLOUD_LLM_TASK_NETWORKS`
 
 A customer's task reaches the vendors only through `/gateway/llm`, and the gateway honours a task's token only from

@@ -63,6 +63,8 @@ class ModelSpec:
     long_prices: Prices | None
     sdk: bool
     enabled: bool
+    # The model's id at OpenRouter; "" = only the vendor itself serves it.
+    openrouter: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +133,9 @@ def _model(raw: object, vendors: dict[str, Vendor]) -> ModelSpec:
     if vendor not in vendors:
         raise CatalogError(f"{where}: unknown vendor {vendor!r}")
     coef = _positive_int(raw, "coef", where)
+    openrouter = raw.get("openrouter", "")
+    if not isinstance(openrouter, str):
+        raise CatalogError(f"{where}: openrouter must be a string")
     long_raw = raw.get("long_context")
     long_above = long_prices = None
     if long_raw is not None:
@@ -144,6 +149,7 @@ def _model(raw: object, vendors: dict[str, Vendor]) -> ModelSpec:
         context_cap=_positive_int(raw, "context_cap", where), max_output=_positive_int(raw, "max_output", where),
         prices=_prices(raw.get("prices"), where), long_above=long_above, long_prices=long_prices,
         sdk=bool(raw.get("sdk", False)), enabled=bool(raw.get("enabled", True)),
+        openrouter=openrouter,
     )
 
 

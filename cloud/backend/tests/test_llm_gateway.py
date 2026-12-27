@@ -12,7 +12,7 @@ from conftest import dev_login, make_machine, make_subscription, make_user
 from llm_vendor_fake import ANTHROPIC_HOST, DEEPSEEK_HOST, VendorFake, anthropic_stream
 from llm_vendor_fake import Seen as _Seen  # noqa: F401  (re-exported for readers of the tests)
 
-from kvist_cloud import abuse, llm_auth, llm_billing, llm_gateway, llm_wire, regions, vendor_keys
+from kvist_cloud import abuse, llm_auth, llm_billing, llm_gateway, llm_routes, llm_wire, regions, vendor_keys
 from kvist_cloud.db import session_scope
 from kvist_cloud.errors import ApiError
 from kvist_cloud.llm_auth import Caller
@@ -104,8 +104,8 @@ class Rig:
     def _resolve(self, db, settings, token, peer):
         return self.caller if token == "good-token" else None
 
-    def _admit(self, db, settings, caller, spec, prefix_hash, client_ip, now):
-        self.admitted.append((spec.id, prefix_hash, client_ip))
+    def _admit(self, db, settings, caller, prefix_hash, client_ip, now):
+        self.admitted.append((prefix_hash, client_ip))
         return self.admit_result
 
     def _enter(self, caller, plan_id):
@@ -131,6 +131,7 @@ class Rig:
 
 @pytest.fixture
 def rig(client_factory, monkeypatch):
+    monkeypatch.setattr(llm_routes, "_resting", {})
     vendor = VendorFake()
     return Rig(client_factory(vendor), vendor, monkeypatch)
 
@@ -294,7 +295,7 @@ def test_call_meta_carries_the_prefix_hash_and_the_ip_for_sdk_only(rig, monkeypa
     rig.caller = SDK
     rig.post("openai/chat/completions", OPENAI_BODY)
     assert rig.settled[1][4].client_ip == "127.0.0.1"
-    assert rig.admitted[1] == ("deepseek-flash", "abcd1234abcd1234", "127.0.0.1")
+    assert rig.admitted[1] == ("abcd1234abcd1234", "127.0.0.1")
 
 
 # --- refusals before money is held ---------------------------------------------------------------------------------
@@ -417,7 +418,8 @@ def test_an_upstream_that_dies_mid_stream_is_cut(rig):
 def test_the_client_going_away_mid_stream_settles_cut_once(rig):
     """Drives the relay the way Starlette does and closes it after the first chunk, as a disconnect does."""
     async def scenario():
-        call = llm_gateway._Call(rig.client.app, "anthropic", TASK, catalog().model("claude-haiku-5-5"), 55, "", "")
+        call = llm_gateway._Call(rig.client.app, "anthropic", TASK, catalog().model("claude-haiku-5-5"),
+                                 55, "", "", "anthropic")
         client = httpx.AsyncClient(transport=httpx.MockTransport(rig.vendor))
         request = client.build_request("POST", "https://api.anthropic.com/v1/messages", json={"stream": True})
         response = await client.send(request, stream=True)
@@ -436,7 +438,8 @@ def test_the_client_going_away_mid_stream_settles_cut_once(rig):
 
 def test_the_relay_settles_when_its_task_is_cancelled(rig):
     async def scenario():
-        call = llm_gateway._Call(rig.client.app, "openai", TASK, catalog().model("deepseek-flash"), 55, "", "")
+        call = llm_gateway._Call(rig.client.app, "openai", TASK, catalog().model("deepseek-flash"),
+                                 55, "", "", "deepseek")
         client = httpx.AsyncClient(transport=httpx.MockTransport(rig.vendor))
         request = client.build_request("POST", "https://api.deepseek.com/chat/completions", json={"stream": True})
         response = await client.send(request, stream=True)
@@ -525,7 +528,8 @@ def test_a_stream_running_past_the_maximum_duration_is_cut_with_known_usage(rig,
             yield b"never"
 
     async def scenario():
-        call = llm_gateway._Call(rig.client.app, "openai", TASK, catalog().model("deepseek-flash"), 55, "", "",
+        call = llm_gateway._Call(rig.client.app, "openai", TASK, catalog().model("deepseek-flash"),
+                                 55, "", "", "deepseek",
                                  input_estimate=100)
         client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, stream=Slow())))
         response = await client.send(client.build_request("POST", "https://api.deepseek.com/chat/completions"),

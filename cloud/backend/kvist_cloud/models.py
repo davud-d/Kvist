@@ -522,6 +522,8 @@ class ModelCall(Base):
     api_key_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     model_id: Mapped[str] = mapped_column(String(60))
     vendor: Mapped[str] = mapped_column(String(40))
+    # Whom we paid for it: the vendor itself or "openrouter" (llm_routes.py). The monthly caps are counted by it.
+    payee: Mapped[str] = mapped_column(String(40), default="", server_default="")
     input_tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     cache_read_tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     cache_write_tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")

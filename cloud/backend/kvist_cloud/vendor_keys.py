@@ -20,7 +20,11 @@ from .secrets import SecretError, Vault, last4
 
 log = logging.getLogger("kvist_cloud.vendor_keys")
 
+# Not a vendor: one key there serves every model of the catalog, behind the vendors' own keys (llm_routes.py).
+OPENROUTER = "openrouter"
+
 NAMES = {
+    OPENROUTER: "OpenRouter",
     "anthropic": "Anthropic", "deepseek": "DeepSeek", "openai": "OpenAI", "google": "Google", "moonshot": "Moonshot",
     "zai": "Z.ai", "qwen": "Qwen", "minimax": "MiniMax", "xai": "xAI", "mistral": "Mistral", "xiaomi": "Xiaomi",
     "bytedance": "ByteDance",
@@ -37,6 +41,7 @@ class Endpoint:
 # vendor's docs before the first model of that vendor is enabled: the addresses are from memory, and the check below
 # only reports what they answer.
 EXTRA_ENDPOINTS: dict[str, Endpoint] = {
+    OPENROUTER: Endpoint("openai", "https://openrouter.ai/api/v1"),
     "openai": Endpoint("openai", "https://api.openai.com/v1"),
     "google": Endpoint("openai", "https://generativelanguage.googleapis.com/v1beta/openai"),
     "moonshot": Endpoint("openai", "https://api.moonshot.ai/v1"),
@@ -51,8 +56,8 @@ EXTRA_ENDPOINTS: dict[str, Endpoint] = {
 
 
 def vendor_ids() -> list[str]:
-    """The catalog's vendors first, then the known ones that have no models yet."""
-    ids = list(llm_catalog.catalog().vendors)
+    """OpenRouter first, then the catalog's vendors, then the known ones that have no models yet."""
+    ids = [OPENROUTER, *llm_catalog.catalog().vendors]
     return ids + [vendor for vendor in EXTRA_ENDPOINTS if vendor not in ids]
 
 
@@ -84,7 +89,7 @@ def saved_key(db: Session, vault: Vault, vendor: str) -> str:
 
 
 def key_for(db: Session, vault, settings: Settings, vendor: str) -> str:
-    """The key to call ``vendor`` with: the panel's, else the env setting; "" = that vendor's models are not served."""
+    """The key to call ``vendor`` with: the panel's, else the env setting; "" = none."""
     return saved_key(db, vault, vendor) or env_key(settings, vendor)
 
 

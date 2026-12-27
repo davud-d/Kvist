@@ -54,7 +54,7 @@ memory limits when it works; without it the runner logs a warning and runs witho
 ```
 
 The whole way of a customer at <http://127.0.0.1:8750> (phone page: `/m/`): sign-in, plans, payment, a task on a built-in model.
-Paste a DeepSeek or Anthropic key at `/admin` (Model vendors): the models are real and **spend real money at the vendor**. Only
+Paste an OpenRouter key at `/admin` (Model vendors), or a vendor's own: the models are real and **spend real money there**. Only
 Platega is a stand-in, with its own page and a "Pay" button. Paying by SBP marks the account as Russian, which closes Claude for
 it; crypto does not. It never reads `cloud/.env`, keeps its data in `cloud/.cloud-data/stand` and runs on loopback only.
 

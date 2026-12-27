@@ -16,7 +16,6 @@ from . import ledger
 from .config import Settings
 from .errors import ApiError
 from .llm_auth import Caller
-from .llm_catalog import ModelSpec
 from .models import ApiKey, ModelCall, Task, TaskStatus
 
 log = logging.getLogger("kvist_cloud")
@@ -61,19 +60,18 @@ _in_flight: dict[tuple[str, int], int] = {}
 _kill_logged_at: datetime | None = None
 _vendor_warned: set[tuple[str, str, int]] = set()
 _flagged_tasks: dict[int, datetime] = {}
-# Worst-case micros of the calls in flight, per vendor: the spend caps must not lag behind a burst of long calls.
-# One worker owns the process (deploy/systemd), so memory is the whole truth.
+# Worst-case micros of the calls in flight, per payee (a vendor or OpenRouter): the spend caps must not lag behind a
+# burst of long calls. One worker owns the process (deploy/systemd), so memory is the whole truth.
 _held_micros: dict[str, int] = {}
 _failed_tokens: dict[str, deque[float]] = {}
 _clock = time.monotonic
 
 
-def admit(db: Session, settings: Settings, caller: Caller, spec: ModelSpec, prefix_hash: str, client_ip: str,
+def admit(db: Session, settings: Settings, caller: Caller, prefix_hash: str, client_ip: str,
           now: datetime) -> ApiError | None:
-    """An error to refuse the call with, or None. Order: kill switch, vendor cap, frozen, resale, rate."""
+    """An error to refuse the call with, or None. Order: kill switch, frozen, resale, rate."""
     checks = (
         lambda: _kill_switch(db, settings, now),
-        lambda: _vendor_cap(db, settings, spec, now),
         lambda: _frozen(db, caller, now),
         lambda: _resale(db, caller, prefix_hash, client_ip, now),
         lambda: _rate(db, caller, now),
@@ -85,31 +83,31 @@ def admit(db: Session, settings: Settings, caller: Caller, spec: ModelSpec, pref
     return None
 
 
-def _spend_micros(db: Session, since: datetime, vendor: str | None = None) -> int:
+def _spend_micros(db: Session, since: datetime, payee: str | None = None) -> int:
     query = select(func.coalesce(func.sum(ModelCall.cost_micros), 0)).where(ModelCall.created_at > since)
-    if vendor is not None:
-        query = query.where(ModelCall.vendor == vendor)
+    if payee is not None:
+        query = query.where(ModelCall.payee == payee)
     return int(db.scalar(query) or 0)
 
 
-def hold(vendor: str, micros: int) -> None:
+def hold(payee: str, micros: int) -> None:
     """A call is in flight: its worst-case cost counts towards the spend caps until `release`."""
     with _lock:
-        _held_micros[vendor] = _held_micros.get(vendor, 0) + micros
+        _held_micros[payee] = _held_micros.get(payee, 0) + micros
 
 
-def release(vendor: str, micros: int) -> None:
+def release(payee: str, micros: int) -> None:
     with _lock:
-        left = _held_micros.get(vendor, 0) - micros
+        left = _held_micros.get(payee, 0) - micros
         if left > 0:
-            _held_micros[vendor] = left
+            _held_micros[payee] = left
         else:
-            _held_micros.pop(vendor, None)
+            _held_micros.pop(payee, None)
 
 
-def _held(vendor: str | None = None) -> int:
+def _held(payee: str | None = None) -> int:
     with _lock:
-        return sum(_held_micros.values()) if vendor is None else _held_micros.get(vendor, 0)
+        return sum(_held_micros.values()) if payee is None else _held_micros.get(payee, 0)
 
 
 def _kill_switch(db: Session, settings: Settings, now: datetime) -> ApiError | None:
@@ -139,20 +137,20 @@ def _next_month_start(now: datetime) -> datetime:
     return start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1)
 
 
-def _vendor_cap(db: Session, settings: Settings, spec: ModelSpec, now: datetime) -> ApiError | None:
-    cap_usd = settings.llm_vendor_monthly_caps_usd.get(spec.vendor)
+def payee_cap(db: Session, settings: Settings, payee: str, now: datetime) -> ApiError | None:
+    """A refusal once our spend at this vendor (or at OpenRouter) reached its cap for the month."""
+    cap_usd = settings.llm_vendor_monthly_caps_usd.get(payee)
     if not cap_usd:
         return None
     cap = cap_usd * 1_000_000
     start = _month_start(now)
     # >= start: a call at exactly 00:00 on the 1st belongs to the new month.
-    spent = _spend_micros(db, start - timedelta(microseconds=1), spec.vendor) + _held(spec.vendor)
-    _warn_vendor(spec.vendor, start, spent, cap, cap_usd)
+    spent = _spend_micros(db, start - timedelta(microseconds=1), payee) + _held(payee)
+    _warn_vendor(payee, start, spent, cap, cap_usd)
     if spent < cap:
         return None
     resumes = _next_month_start(now).date().isoformat()
-    return ApiError(503, "vendor_paused", f"{spec.vendor} models are paused until {resumes}.",
-                    resumes_on=resumes, vendor=spec.vendor)
+    return ApiError(503, "vendor_paused", f"This model is paused until {resumes}.", resumes_on=resumes, vendor=payee)
 
 
 def _warn_vendor(vendor: str, month_start: datetime, spent: float, cap: float, cap_usd: float) -> None:

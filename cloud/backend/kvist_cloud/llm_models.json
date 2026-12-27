@@ -1,5 +1,5 @@
 {
-  "_comment": "Built-in models of Kvist Cloud. Prices: USD per 1M tokens at the vendor's list (DeepSeek: peak). coef: base seconds charged per second a task runs. See docs/CLOUD_MODELS_COEF.md (private).",
+  "_comment": "Built-in models of Kvist Cloud. Prices: USD per 1M tokens at the vendor's list (DeepSeek: peak). coef: base seconds charged per second a task runs. openrouter: the model's id at OpenRouter, at the same prices or below. See docs/CLOUD_MODELS_COEF.md (private).",
   "anchor_usd_per_base_hour": 0.175,
   "overage_plain_ratio": 1.5,
   "sdk_penalty": 3,
@@ -31,6 +31,7 @@
         "output": 40
       },
       "upstream": "claude-fable-5-2",
+      "openrouter": "anthropic/claude-fable-5.2",
       "long_context": null
     },
     {
@@ -50,6 +51,7 @@
         "output": 50
       },
       "upstream": "claude-fable-5-1",
+      "openrouter": "anthropic/claude-fable-5.1",
       "long_context": null
     },
     {
@@ -69,6 +71,7 @@
         "output": 20
       },
       "upstream": "claude-opus-5-5",
+      "openrouter": "anthropic/claude-opus-5.5",
       "long_context": null
     },
     {
@@ -88,6 +91,7 @@
         "output": 25
       },
       "upstream": "claude-opus-5",
+      "openrouter": "anthropic/claude-opus-5",
       "long_context": null
     },
     {
@@ -107,6 +111,7 @@
         "output": 10
       },
       "upstream": "claude-sonnet-5-5",
+      "openrouter": "anthropic/claude-sonnet-5.5",
       "long_context": null
     },
     {
@@ -126,6 +131,7 @@
         "output": 10
       },
       "upstream": "claude-sonnet-5",
+      "openrouter": "anthropic/claude-sonnet-5",
       "long_context": null
     },
     {
@@ -145,6 +151,7 @@
         "output": 15
       },
       "upstream": "claude-sonnet-4-6",
+      "openrouter": "anthropic/claude-sonnet-4.6",
       "long_context": null
     },
     {
@@ -172,7 +179,8 @@
           "output": 2.5
         }
       },
-      "upstream": "claude-haiku-5-5"
+      "upstream": "claude-haiku-5-5",
+      "openrouter": "anthropic/claude-haiku-5.5"
     },
     {
       "vendor": "anthropic",
@@ -191,6 +199,7 @@
         "output": 5
       },
       "upstream": "claude-haiku-4-5",
+      "openrouter": "anthropic/claude-haiku-4.5",
       "long_context": null
     },
     {
@@ -210,6 +219,7 @@
         "output": 1.2
       },
       "upstream": "deepseek-flash",
+      "openrouter": "deepseek/deepseek-v4.1-flash-1214",
       "long_context": null
     },
     {
@@ -229,6 +239,7 @@
         "output": 3.96
       },
       "upstream": "deepseek-v4-pro",
+      "openrouter": "deepseek/deepseek-v4-pro-0813",
       "long_context": null
     }
   ]

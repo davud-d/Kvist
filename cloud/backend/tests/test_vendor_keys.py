@@ -43,8 +43,8 @@ def stored(client, vendor):
 
 def test_lists_catalog_and_known_vendors(admin):
     listed = rows(admin)
-    for vendor in ("anthropic", "deepseek", "openai", "google", "moonshot", "zai", "qwen", "minimax", "xai",
-                   "mistral", "xiaomi", "bytedance"):
+    for vendor in ("openrouter", "anthropic", "deepseek", "openai", "google", "moonshot", "zai", "qwen", "minimax",
+                   "xai", "mistral", "xiaomi", "bytedance"):
         assert vendor in listed
         assert listed[vendor]["name"]
         assert listed[vendor]["source"] == "none" and listed[vendor]["has_key"] is False
@@ -210,6 +210,17 @@ def test_check_openai_wire_uses_bearer(client_factory):
     assert client.post("/api/admin/vendors/check", json={"vendor": "openai"}).json()["ok"] is True
     assert [str(r.url) for r in seen] == ["https://api.deepseek.com/models", "https://api.openai.com/v1/models"]
     assert seen[0].headers["authorization"] == f"Bearer {KEY_B}"
+
+
+def test_openrouter_is_first_and_its_check_asks_about_the_key_itself(client_factory):
+    seen = []
+    client = make_admin_client(client_factory, vendor_fake(200, seen))
+    listed = client.put("/api/admin/vendors", json={"vendor": "openrouter", "key": KEY_C}).json()["vendors"]
+    assert (listed[0]["vendor"], listed[0]["name"], listed[0]["has_key"]) == ("openrouter", "OpenRouter", True)
+    assert client.post("/api/admin/vendors/check", json={"vendor": "openrouter"}).json()["ok"] is True
+    # Its list of models is public: it would call any key good.
+    assert str(seen[0].url) == "https://openrouter.ai/api/v1/key"
+    assert seen[0].headers["authorization"] == f"Bearer {KEY_C}"
 
 
 def test_check_rejected_key(client_factory):
