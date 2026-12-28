@@ -828,6 +828,10 @@ def test_the_old_office_formats_are_known_by_what_is_inside():
     uploads.check_content("выписка.xls", ole("Workbook"))
     uploads.check_content("договор.doc", ole("WordDocument"))
     uploads.check_content("урок.ppt", ole("PowerPoint Document"))
-    for name, data in (("a.xls", ole("WordDocument")), ("a.doc", b"MZ" + ole("WordDocument")), ("a.msi", ole("Workbook"))):
+    for name, data in (
+        ("a.xls", ole("WordDocument")),
+        ("a.doc", b"MZ" + ole("WordDocument")),
+        ("a.msi", ole("Workbook")),
+    ):
         with pytest.raises(ApiError):
             uploads.check_content(name, data)

@@ -186,7 +186,10 @@ def test_on_a_remote_machine_only_what_works_on_a_built_in_model_pauses(world):
 
 
 def test_the_daily_limit_of_a_new_payer_pauses_under_its_own_name(world):
-    """Not "hours are out": a payment would not lift it. Unpaused, the task would read as done with an English refusal."""
+    """Not "hours are out": a payment would not lift it.
+
+    Unpaused, the task would read as done with an English refusal.
+    """
     here = world(plan="start", hours=50, model=OPUS)
     with here.scope() as db:
         entry = db.scalar(select(LedgerEntry))
