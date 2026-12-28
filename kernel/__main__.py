@@ -13,6 +13,12 @@ import runpy
 import sys
 from pathlib import Path
 
+# Before any other module of the core: an update may replace this program's file at any moment.
+if getattr(sys, "frozen", False):
+    from kernel.own_archive import hold as _hold_own_archive
+
+    _hold_own_archive()
+
 # Frontends talk to the core in UTF-8 over pipes; on Windows a pipe would otherwise use the locale's code
 # page (cp1251 and the like): a Russian "ку" typed in a frontend reached the model as "РєСѓ", and Russian
 # lines going out arrived as question marks. A console needs none of this.

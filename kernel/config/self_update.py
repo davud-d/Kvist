@@ -2,9 +2,9 @@
 """Update of an installed ``kvist-core`` from the rolling ``main`` release.
 
 A background check installs a new build by itself and then says so ("type /restart"): the
-running Kvist is untouched, since a program already started keeps the files it started from, and
-becomes the new version when the person restarts it (``kernel/restart.py``). ``/update``
-(``run_update``) does the same check at once. A Kvist that another one updated meanwhile notices
+running Kvist is untouched, since it keeps reading the build it started from
+(``kernel/own_archive.py``), and becomes the new version when the person restarts it
+(``kernel/restart.py``). ``/update`` (``run_update``) does the same check at once. A Kvist that another one updated meanwhile notices
 its file changed and says the same.
 
 The release ``latest-plugin-build`` is rebuilt only from ``main``, so following it *is*
