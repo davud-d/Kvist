@@ -5,6 +5,7 @@ import io
 import json
 import threading
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -128,6 +129,19 @@ class _Process:
 
     def sent(self):
         return [json.loads(line) for line in self.stdin.getvalue().splitlines()]
+
+
+class _Lines:
+    """A stdout whose lines arrive over time."""
+
+    def __init__(self, lines):
+        self._lines = lines
+
+    def __iter__(self):
+        return self._lines
+
+    def close(self):
+        pass
 
 
 @pytest.fixture
@@ -338,6 +352,41 @@ def test_timeout_kills_blocked_cli(processes, monkeypatch):
     with pytest.raises(RuntimeError, match="timed out"):
         list(stream)
     assert processes[0].stopped.is_set()
+    client.close()
+
+
+def test_answer_that_keeps_coming_outlives_the_timeout(processes):
+    client = claude.ClaudeAgentClient()
+    stream = _start(client, _conversation(), timeout=0.5)
+    delta = {"type": "stream_event", "event": {"delta": {"type": "input_json_delta", "partial_json": "x"}}}
+    result = {"type": "result", "subtype": "success", "result": "whole answer"}
+
+    def lines():
+        for item in [*[delta] * 12, result]:
+            time.sleep(0.1)
+            yield json.dumps(item).encode()
+
+    processes[0].stdout = _Lines(lines())
+    started = time.monotonic()
+    assert [part.choices[0].delta.content for part in stream] == ["whole answer"]
+    assert time.monotonic() - started > 1
+    assert not processes[0].stopped.is_set()
+    client.close()
+
+
+def test_silence_after_a_started_answer_is_a_timeout(processes):
+    client = claude.ClaudeAgentClient()
+    stream = _start(client, _conversation(), timeout=0.2)
+    delta = {"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "begun"}}}
+
+    def lines():
+        yield json.dumps(delta).encode()
+        assert processes[0].stopped.wait(2)
+
+    processes[0].stdout = _Lines(lines())
+    assert next(stream).choices[0].delta.content == "begun"
+    with pytest.raises(RuntimeError, match="timed out"):
+        list(stream)
     client.close()
 
 

@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import weakref
 from pathlib import Path
 from types import SimpleNamespace
@@ -226,6 +227,7 @@ class _Session:
         self.tools = tools
         self.pending = []
         self.calls = set()
+        self.heard_at = time.monotonic()
         if tools:
             init = {"type": "control_request", "request_id": "init",
                     "request": {"subtype": "initialize", "sdkMcpServers": ["kvist"]}}
@@ -237,6 +239,7 @@ class _Session:
 
     def _read(self):
         for line in self.process.stdout:
+            self.heard_at = time.monotonic()
             if not line.strip():
                 continue
             item = _json(line)
@@ -338,12 +341,49 @@ def _chunks(events):
     raise RuntimeError(_INVALID)
 
 
+class _SilenceWatch:
+    """Kill the session's process once it has said nothing for ``timeout`` seconds.
+
+    An answer may take any time while it keeps coming: other providers' read timeout counts the same way.
+    """
+
+    def __init__(self, session, timeout):
+        self._session = session
+        self._timeout = timeout
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._watch, daemon=True, name="kvist-claude-silence")
+        self.expired = False
+
+    def start(self):
+        # A kept process was silent between two requests, which is not the provider's doing.
+        self._session.heard_at = time.monotonic()
+        self._thread.start()
+
+    def _watch(self):
+        while True:
+            left = self._session.heard_at + self._timeout - time.monotonic()
+            if left <= 0:
+                self.expired = True
+                self._session.process.kill()
+                return
+            if self._done.wait(left):
+                return
+
+    def cancel(self):
+        self._done.set()
+
+    def settle(self):
+        """Stop watching; afterwards ``expired`` no longer changes."""
+        self.cancel()
+        self._thread.join()
+
+
 class _Stream:
     """Allow cancellation from the UI thread while the reader is blocked in readline."""
 
     def __init__(self, client, session, data, results, messages, settings, timeout):
         self._session = session
-        self._timer = None
+        self._watch = None
         self._lock = threading.Lock()
         self._iterator = self._run(client, session, data, results, messages, settings, timeout)
 
@@ -356,26 +396,19 @@ class _Stream:
     def close(self):
         with self._lock:
             if self._session is not None:
-                if self._timer is not None:
-                    self._timer.cancel()
+                if self._watch is not None:
+                    self._watch.cancel()
                 self._session.close()
                 self._session = None
 
     def _run(self, client, session, data, results, messages, settings, timeout):
         text, calls = [], []
-        expired = threading.Event()
-
-        def expire():
-            expired.set()
-            session.process.kill()
-
-        timer = threading.Timer(timeout, expire)
-        timer.daemon = True
+        watch = _SilenceWatch(session, timeout)
         with self._lock:
             if self._session is None:
                 return
-            self._timer = timer
-            timer.start()
+            self._watch = watch
+            watch.start()
         try:
             for part in _chunks(session.events(data, results)):
                 delta = part.choices[0].delta
@@ -384,9 +417,8 @@ class _Stream:
                 if part.choices[0].finish_reason:
                     break
                 yield part
-            timer.cancel()
-            timer.join()
-            if expired.is_set():
+            watch.settle()
+            if watch.expired:
                 raise RuntimeError(_TIMEOUT)
             assistant = {"role": "assistant", "content": "".join(text)}
             if calls:
@@ -399,11 +431,11 @@ class _Stream:
                 self._session = None
             yield part
         except (OSError, RuntimeError) as exc:
-            if expired.is_set():
+            if watch.expired:
                 raise RuntimeError(_TIMEOUT) from exc
             raise
         finally:
-            timer.cancel()
+            watch.cancel()
             self.close()
 
 

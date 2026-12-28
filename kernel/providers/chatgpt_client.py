@@ -180,7 +180,11 @@ class ChatGPTClient:
         # Keyed by output_index; the value is the call's index and whether arguments arrived.
         open_calls: dict[int, list] = {}
         # Long unattended work may stay silent far longer than an ordinary step.
-        quiet = 600 if request.get("reasoning", {}).get("effort") == "disabled" else 60
+        quiet = 60
+        if request.get("reasoning", {}).get("effort") == "disabled":
+            quiet = 600
+            # The request's own timeout would win over the client's.
+            request = {**request, "timeout": max(quiet, request.get("timeout") or 0)}
         with OpenAI(api_key=token, base_url=auth.RESOURCE, max_retries=0,
                     timeout=httpx.Timeout(quiet, connect=10)) as client:
             with client.responses.create(**request) as stream:

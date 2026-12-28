@@ -337,6 +337,13 @@ def test_explicit_prompt_cache_key_reaches_transport(monkeypatch):
     assert calls[0]["prompt_cache_key"] == "chosen-key"
 
 
+@pytest.mark.parametrize(("effort", "chosen", "expected"), [("high", 60.0, 60.0), ("persistent", 60.0, 600), ("persistent", 900.0, 900.0)])
+def test_persistent_work_may_stay_silent_longer_than_an_ordinary_step(monkeypatch, effort, chosen, expected):
+    calls, _ = fake_responses(monkeypatch, [NS(type="response.completed", response=NS(usage=None))])
+    transport.ChatGPTClient().create(model="test", messages=[], reasoning_effort=effort, timeout=chosen)
+    assert calls[0]["timeout"] == expected
+
+
 @pytest.mark.parametrize("streaming", [False, True])
 def test_cached_and_reasoning_usage_survives_adapter(monkeypatch, streaming):
     fake_responses(monkeypatch, [NS(type="response.completed", response=NS(usage=NS(

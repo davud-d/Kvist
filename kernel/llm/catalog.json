@@ -1409,7 +1409,7 @@
     {
       "key": "request_timeout",
       "label": "Request timeout",
-      "description": "How long one model call may take before it is abandoned.",
+      "description": "How long a provider may stay silent before the call is abandoned. An answer that keeps coming is never cut off, however long it takes.",
       "kind": "float",
       "default": 60.0,
       "minimum": 5.0,

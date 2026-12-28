@@ -178,6 +178,9 @@ the model catalog from `/v1/models` at launch, the daily refresh of readable mod
 names from models.dev ([what is sent](privacy.md)), the in-run response cache and
 model fallbacks. Only values that differ from the defaults are stored.
 `AGENT_API_INTERVAL` wins over the saved interval.
+The timeout (60 s by default) counts a provider's silence, not the length of the answer: while a
+streamed answer keeps coming it is never cut off. Without streaming nothing arrives before the whole
+answer is ready, so there the timeout covers all of the waiting.
 
 **Reasoning effort.** `/effort` sets `false`, `low`, `medium` (default), `high`,
 `xhigh`, `max` or `persistent`, and Kvist translates it for each provider. DeepSeek maps
