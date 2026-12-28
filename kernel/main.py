@@ -842,6 +842,7 @@ from kernel.launcher import (
     installed_executable,
     take_pending_switch,
 )
+from kernel.llm import streaming_check
 from kernel.llm.catalog import CATALOG
 from kernel.llm.provider_headers import headers_command
 from kernel.llm.llm_clients import (
@@ -867,7 +868,6 @@ from kernel.llm.llm_clients import (
     OMNIROUTE_PROVIDER,
     OPENROUTER_PROVIDER,
     RELAY_PROVIDER,
-    provider_supports_streaming,
     SUPPORTED_LLM_PROVIDERS,
     fetch_available_models,
     normalize_provider,
@@ -2002,7 +2002,9 @@ def apply_strime_mode(agent, enabled: bool) -> bool:
 
     info["streaming"] = enabled
     save_custom_provider(name, info)
+    streaming_check.remember(provider, enabled, chosen=True)
     agent.config.stream = enabled
+    agent.config.stream_unsettled = False
     sync_strime_suggestion(provider, enabled)
     return True
 
@@ -2435,17 +2437,15 @@ def build_agent(
             )
             warnings.extend(access_warnings)
     if provider == FREEFLOW_PROVIDER:
-        warnings.append(
-            "For FreeFlow LLM, streaming is disabled: the library handles stream responses unstably."
-        )
         freeflow_backends = configured_freeflow_backends(credentials)
         if len(freeflow_backends) <= 1:
             warnings.append(
                 "FreeFlow fallback across providers is unavailable: configure both Gemini and Groq keys."
             )
-    elif is_custom_provider(provider) and not provider_supports_streaming(provider):
+    streams = streaming_check.verdict(provider)
+    if is_custom_provider(provider) and streams is False:
         warnings.append(
-            "Streaming is disabled for this custom provider. Use /strime to enable it."
+            "Streaming is off for this custom provider: it failed the check or was turned off. /strime turns it on."
         )
     # The SDK is loaded at the first request (or just after hello), not before the person sees anything.
     client = create_llm_client(provider=provider, credentials=credentials, verbose=verbose, defer_sdk=True)
@@ -2458,7 +2458,8 @@ def build_agent(
         smart_model=models["smart"],
         max_steps=max_steps,
         persist_logs=persist_logs,
-        stream=provider_supports_streaming(provider),
+        stream=streams is True,
+        stream_unsettled=streams is None or streaming_check.recheck_due(provider),
         verbose=verbose,
         reasoning_effort=normalize_effort(effort) if effort else resolve_reasoning_effort(),
         title_model=get_saved_title_model() or "",
@@ -3636,33 +3637,6 @@ def configure_custom_provider_interactively(ui: AgentUI, verbose: bool) -> str |
         else:
             base_url = url_stripped
 
-    # ── Step 3b: Streaming support ──────────────────────────────────────
-    streaming_choice = ui.choose_option(
-        title="Does this endpoint support streaming responses?",
-        options=[
-            {
-                "value": "no",
-                "label": "No / not sure (recommended)",
-                "description": (
-                    "Many third-party OpenAI-compatible gateways handle plain "
-                    "requests correctly but break on stream=true. If in doubt, "
-                    "keep this off."
-                ),
-            },
-            {
-                "value": "yes",
-                "label": "Yes, streaming is verified to work",
-                "description": "Enable stream=true requests for this provider.",
-            },
-        ],
-        current_value="no",
-        help_text="↑/↓ — select, Enter — confirm",
-    )
-    if streaming_choice is None:
-        console.print("[yellow]Provider creation cancelled.[/yellow]")
-        return None
-    streaming = streaming_choice == "yes"
-
     # ── Step 4: API key (optional, masked) ─────────────────────────────
     api_key = ui.prompt_secret(
         title="Enter API key (optional, press Enter to skip):",
@@ -3764,7 +3738,6 @@ def configure_custom_provider_interactively(ui: AgentUI, verbose: bool) -> str |
         "configured" if api_key else "none",
         "green" if api_key else "dim",
     )
-    append_summary("Streaming", "enabled" if streaming else "disabled")
     summary.append("Models:\n", style="bold")
     for role in MODEL_ROLES:
         summary.append(f"  {role_labels[role]:8s} ")
@@ -3801,7 +3774,6 @@ def configure_custom_provider_interactively(ui: AgentUI, verbose: bool) -> str |
         "base_url": base_url,
         "api_key": api_key,
         "models": models,
-        "streaming": streaming,
     })
     save_custom_provider(name, provider_config)
     provider_id = f"{CUSTOM_PROVIDER_PREFIX}{name}"
@@ -4675,10 +4647,14 @@ def _switch_running_model(ctx: CommandContext, provider: str, models: dict[str, 
         client = agent.client
     else:
         client = _client_for(ctx, provider, models)
-    stream = provider_supports_streaming(provider)
-    model_switch.request(agent, model_switch.ModelSwitch(provider, models["fast"], models["smart"], client, stream))
+    streams = streaming_check.verdict(provider)
+    stream, unsettled = streams is True, streams is None
+    model_switch.request(
+        agent, model_switch.ModelSwitch(provider, models["fast"], models["smart"], client, stream, unsettled)
+    )
     return dataclasses.replace(
-        config, provider=provider, fast_model=models["fast"], smart_model=models["smart"], stream=stream
+        config, provider=provider, fast_model=models["fast"], smart_model=models["smart"], stream=stream,
+        stream_unsettled=unsettled,
     )
 
 

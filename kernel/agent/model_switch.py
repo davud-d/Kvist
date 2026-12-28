@@ -21,6 +21,7 @@ class ModelSwitch:
     smart_model: str
     client: Any
     stream: bool
+    stream_unsettled: bool = False
 
 
 # Between the command's thread, which leaves a switch, and the run's, which takes it.
@@ -58,6 +59,7 @@ def apply_pending(agent: Any) -> bool:
     config.fast_model = switch.fast_model
     config.smart_model = switch.smart_model
     config.stream = switch.stream
+    config.stream_unsettled = switch.stream_unsettled
     agent.client = switch.client
     # The tier (fast or smart) the run works on is kept; only the model behind it changes.
     if state.selected_action_role:

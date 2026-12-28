@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+import threading
 import uuid
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -34,6 +35,7 @@ from kernel.agent.agent_model import _format_llm_error, safe_extract_completion_
 from kernel.agent.system_prompt import _load_role_prompt
 from kernel.agent.agent_state import AgentConfig
 from kernel.llm.api_settings import apply_api_settings
+from kernel.llm import streaming_check
 from kernel.llm.catalog import CATALOG
 from kernel.sandbox.ignore_file import IgnoreFileError, is_ignored
 from kernel.session.change_journal import journal_path_violation
@@ -857,11 +859,33 @@ def _stream_pieces(stream: Any, text_of: Callable[[Any], str | None]) -> Iterato
             close()
 
 
+_streaming_asked: set[str] = set()
+
+
+def _learn_streaming_in_background(caller: _ModelCaller, model: str) -> None:
+    """The person is typing: a provider nobody has asked is checked beside them, once per process."""
+    provider = caller.config.provider
+    if provider in _streaming_asked or streaming_check.verdict(provider) is not None:
+        return
+    _streaming_asked.add(provider)
+
+    def learn() -> None:
+        try:
+            streaming_check.learn(
+                provider, lambda stream: _request_completion(caller, model, streaming_check.QUESTION, stream=stream)
+            )
+        except Exception as error:
+            caller._ui.debug_print(f"[streaming] no answer to the check: {redact_text(str(error))}")
+
+    threading.Thread(target=learn, name="kvist-streaming-check", daemon=True).start()
+
+
 def _chat_pieces(caller: _ModelCaller, model: str, messages: list[dict]) -> Iterator[str]:
     provider = caller.config.provider
     if not provider_supports_streaming(provider):
         response = _request_completion(caller, model, messages, stream=False)
         yield safe_extract_completion_content(response, provider, model) or ""
+        _learn_streaming_in_background(caller, model)
         return
     yield from _stream_pieces(_request_completion(caller, model, messages, stream=True), _chat_delta)
 

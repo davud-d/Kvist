@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from kernel.agent import agent_runtime
 from kernel.sandbox.executor import ExecutionResult
 from kernel.agent.native_tools import TEXT_RESULTS_HEADER, text_protocol_messages
 from kernel.tests.conftest import make_command, request_text
@@ -2123,3 +2124,16 @@ def test_thinking_that_used_up_the_limit_is_not_called_a_lost_call(agent_factory
 
     assert "output limit" in agent._state.pending_instruction
     assert "lost on the way" not in agent._state.pending_instruction
+
+
+@pytest.mark.parametrize("quoted", ["POST /v1/messages 429 Too Many Requests", "error: invalid api key"])
+def test_what_a_command_printed_is_not_taken_for_the_providers_error(agent_factory, quoted):
+    agent = agent_factory()
+    error = f"Timeout: command did not complete within 15.0 sec\n{quoted}"
+    agent.executor.execute = lambda cmd: ExecutionResult(
+        False, "run_shell", {"error": error, "returncode": -9, "timed_out": True}
+    )
+    feedback = agent._execute_command(make_command("run_shell", {"command": ["pytest"]}))
+    assert feedback["normalized_error"] == error
+    agent._record_error(agent._feedback_error_for_model(feedback))
+    assert "Provider" not in agent_runtime._summarize_recent_errors(agent)

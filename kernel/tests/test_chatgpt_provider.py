@@ -55,7 +55,6 @@ def test_provider_uses_subscription_without_api_keys():
     assert llm.normalize_provider("ChatGPT Plus/Pro") == "chatgpt"
     assert llm.provider_label("chatgpt") == "ChatGPT Plus/Pro"
     assert llm.required_secret_keys_for_provider("chatgpt", []) == ()
-    assert llm.provider_supports_streaming("chatgpt")
     assert llm.provider_supports_json_mode("chatgpt")
     assert llm.fallback_models_for_provider("chatgpt") == ()
     assert reasoning_request_kwargs("chatgpt", "max") == {"reasoning_effort": "max"}

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from kernel.llm import llm_clients
+from kernel.llm import llm_clients, streaming_check
 def _fake_models_pages(ids_by_url: dict[str, list[str]], calls: list[str] | None = None):
     """Stand-in for the one HTTP GET behind model listing: /models URL -> entries."""
 
@@ -368,26 +368,16 @@ def test_openrouter_create_client(monkeypatch):
     assert created_clients[-1]["base_url"] == "https://openrouter.ai/api/v1"
 
 
-def test_openrouter_supports_streaming():
-    assert llm_clients.provider_supports_streaming("openrouter") is True
-    assert llm_clients.provider_supports_streaming("openai") is True
-    assert llm_clients.provider_supports_streaming("omniroute") is False
-    assert llm_clients.provider_supports_streaming("freeflow") is False
-
-
-def test_ollama_supports_streaming():
-    assert llm_clients.provider_supports_streaming("ollama") is True
-
-
-def test_omniroute_streams_only_when_the_host_asks_for_it(monkeypatch):
+def test_omniroute_host_choice_outranks_the_check(monkeypatch):
     monkeypatch.setenv("OMNIROUTE_STREAM", "1")
     assert llm_clients.provider_supports_streaming("omniroute") is True
     # The switch is for the gateway provider alone.
     assert llm_clients.provider_supports_streaming("freeflow") is False
+    streaming_check.remember("omniroute", True)
     monkeypatch.setenv("OMNIROUTE_STREAM", "0")
     assert llm_clients.provider_supports_streaming("omniroute") is False
     monkeypatch.delenv("OMNIROUTE_STREAM")
-    assert llm_clients.provider_supports_streaming("omniroute") is False
+    assert llm_clients.provider_supports_streaming("omniroute") is True
 
 
 # ── Custom provider tests ────────────────────────────────────────────────────
@@ -423,20 +413,6 @@ def test_custom_provider_label():
     label = llm_clients.provider_label("custom:my-llama")
     assert "my-llama" in label
     assert "Custom:" in label or "custom" in label.lower()
-
-
-def test_custom_provider_streaming_is_opt_in(monkeypatch):
-    monkeypatch.setattr(
-        "kernel.config.user_config.get_custom_provider_by_name",
-        lambda name: {"streaming": False},
-    )
-    assert llm_clients.provider_supports_streaming("custom:my-llama") is False
-
-    monkeypatch.setattr(
-        "kernel.config.user_config.get_custom_provider_by_name",
-        lambda name: {"streaming": True},
-    )
-    assert llm_clients.provider_supports_streaming("custom:my-llama") is True
 
 
 def test_custom_provider_model_options():
@@ -523,10 +499,6 @@ def test_anthropic_model_defaults():
     assert models["fast"] == "claude-haiku-4-5"
     assert models["smart"] == "claude-sonnet-5"
     assert warnings == []
-
-
-def test_anthropic_streaming_support():
-    assert llm_clients.provider_supports_streaming("anthropic") is True
 
 
 def test_anthropic_required_keys():
@@ -701,8 +673,7 @@ def test_deepseek_model_defaults():
     assert warnings == []
 
 
-def test_deepseek_streaming_and_json_mode():
-    assert llm_clients.provider_supports_streaming("deepseek") is True
+def test_deepseek_json_mode():
     assert llm_clients.provider_supports_json_mode("deepseek") is True
 
 
@@ -1019,7 +990,6 @@ def test_codex_relay_is_listed_after_deepseek_and_uses_its_own_endpoint():
     providers = list(llm_clients.SUPPORTED_LLM_PROVIDERS)
     assert providers.index("codex-relay") == providers.index("deepseek") + 1
     assert providers.count("codex-relay") == 1
-    assert llm_clients.provider_supports_streaming("codex-relay") is True
     # A config saved under the old id keeps working.
     assert llm_clients.normalize_provider("relay") == "codex-relay"
     assert llm_clients.MANUAL_OPENAI_PROVIDERS["codex-relay"] == {
@@ -1033,19 +1003,6 @@ def test_codex_relay_is_listed_after_deepseek_and_uses_its_own_endpoint():
     assert llm_clients._discovery_endpoints("codex-relay", {"relay_api_key": "test-key"}) == [
         {"kind": "openai", "base_url": "https://codex-relay.codes/v1", "api_key": "test-key", "label": "Codex Relay"}
     ]
-
-
-def test_anymodel_streams_unlike_the_rest_of_the_manual_tier():
-    """Verified against the live endpoint; a first run must not be stream-less."""
-    assert llm_clients.provider_supports_streaming("anymodel") is True
-    # The rest of the tier stays opt-out until each is individually verified.
-    assert llm_clients.provider_supports_streaming("qwen") is False
-    assert llm_clients.provider_supports_streaming("moonshot") is False
-
-
-def test_opencode_go_streams_because_its_reasoning_arrives_only_in_the_stream():
-    """Its non-streaming reply carries no reasoning; the deltas do."""
-    assert llm_clients.provider_supports_streaming("opencode-go") is True
 
 
 # Providers with no single working default base URL (every workspace/tenant

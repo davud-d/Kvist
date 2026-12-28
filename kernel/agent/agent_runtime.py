@@ -790,7 +790,7 @@ def _handle_model_error(self, step: int, error: Exception, loop_pre: float) -> s
     """Record a failed model call and cool down; the stop message when it is terminal."""
     error_text = redact_text(str(error).strip() or type(error).__name__)
     self._state.consecutive_errors += 1
-    self._record_error(error_text)
+    self._record_error(self._normalize_error_for_model(error_text))
     self._state.step_logs.append({"step": step, "status": "model_error", "error": error_text})
     self._ui.update_live(
         user_message="The model returned an error; retrying or stopping safely",
@@ -835,10 +835,11 @@ def _decide_native_tools(self) -> None:
     switch to native mid-run loses no work: a new conversation opens with the
     runtime prompt, which carries the results of the steps run on text.
     """
-    from kernel.agent.agent_model import native_tools_verdict, resolve_action_model
+    from kernel.agent.agent_model import native_tools_verdict, resolve_action_model, settle_streaming
 
     state = self._state
     model = resolve_action_model(self)
+    call_cancellable(self._cancel_event, lambda: settle_streaming(self, model))
     # A first meeting with a model asks it a question or two; a stop does not wait for the answers, which are
     # kept for the next turn when they come.
     verdict, reason = call_cancellable(self._cancel_event, lambda: native_tools_verdict(self, model))
@@ -2304,6 +2305,9 @@ def execute_command(self, command: AgentCommand) -> dict[str, Any]:
             error_text = _stopped_command_text(result.data)
 
     payload = self._build_error_feedback(result.action_type, error_text)
+    if isinstance(result.data, dict) and "returncode" in result.data:
+        # A command's own output may quote a 429 or a wrong key; that is not Kvist's provider speaking.
+        payload["normalized_error"] = payload["error"]
     if isinstance(result.data, dict):
         safe_data = redact_value(result.data)
         assert isinstance(safe_data, dict)
@@ -2989,10 +2993,9 @@ def build_safety_refusal_message(self, reason: str = "") -> str:
 
 def _summarize_recent_errors(self) -> str:
     items: list[str] = []
-    for raw_error in self._state.error_history[-5:]:
-        normalized = self._normalize_error_for_model(raw_error)
-        if normalized not in items:
-            items.append(normalized)
+    for error in self._state.error_history[-5:]:
+        if error not in items:
+            items.append(error)
     if not items:
         return "none"
     return ", ".join(items[:3])

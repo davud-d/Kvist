@@ -182,6 +182,11 @@ The timeout (60 s by default) counts a provider's silence, not the length of the
 streamed answer keeps coming it is never cut off. Without streaming nothing arrives before the whole
 answer is ready, so there the timeout covers all of the waiting.
 
+**Streaming** turns itself on. The first run with a provider asks it one short question over a
+stream; if the answer comes, Kvist streams from then on and does not ask again. A provider that answers
+only without a stream is asked again a day later. For your own endpoint `/strime true` or `/strime false`
+decides instead of the check.
+
 **Reasoning effort.** `/effort` sets `false`, `low`, `medium` (default), `high`,
 `xhigh`, `max` or `persistent`, and Kvist translates it for each provider. DeepSeek maps
 `medium` and `xhigh` to `high`; `/effort false` turns thinking off and warns that the

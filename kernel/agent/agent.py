@@ -2093,6 +2093,9 @@ class LocalAgent:
 
     def _chat_reply(self, messages: list, model: str, *, hold_tag: bool, hold_thought: bool = False) -> str:
         """One chat reply, shown as it arrives; a reply that is the end_session tag is never shown."""
+        from kernel.agent.agent_model import settle_streaming
+
+        call_cancellable(self._cancel_event, lambda: settle_streaming(self, model))
         if self.config.stream:
             return self._stream_chat_response(messages, model=model, hold_tag=hold_tag, hold_thought=hold_thought)
         content = self._complete_chat(messages, model)

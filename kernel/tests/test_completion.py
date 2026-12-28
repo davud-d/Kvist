@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import threading
 import sys
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from kernel.ide.completion import (
 )
 from kernel.context.import_resolver import ResolvedImport
 from kernel.sandbox.redaction import DEFANGED_TAG
+from kernel.llm import streaming_check
 from kernel.tests.conftest import FakeLLMClient
 
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "system" / "complete_prompt.txt"
@@ -29,6 +31,11 @@ _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "system" / "
 
 def _payload(file_path: str = "main.py", language: str = "python", prefix: str = "x = 1\n", suffix: str = "") -> str:
     return json.dumps({"file_path": file_path, "language": language, "prefix": prefix, "suffix": suffix})
+
+
+@pytest.fixture(autouse=True)
+def _openai_is_known_to_stream():
+    streaming_check.remember("openai", True)
 
 
 @pytest.fixture
@@ -198,7 +205,7 @@ def test_provider_failure_becomes_a_completion_error(tmp_path, fake_caller):
 
 def _write_config(home: Path, payload: dict) -> None:
     config_dir = home / ".kvist"
-    config_dir.mkdir()
+    config_dir.mkdir(exist_ok=True)
     (config_dir / "config.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
@@ -305,6 +312,20 @@ def test_provider_without_streaming_answers_in_one_piece(tmp_path):
     request = completion.parse_payload(_payload())
     assert list(completion.iter_completion(caller, "m", request, [])) == ["return 1"]
     assert "stream" not in client.requests[0]
+
+
+def test_an_unknown_provider_is_checked_beside_the_typing_and_streams_from_then_on():
+    client = FakeLLMClient(content="return 1", stream_chunks=["ok"])
+    caller = completion._ModelCaller(client, AgentConfig(provider="custom:unknown"), completion._StderrUI())
+    completion._streaming_asked.discard("custom:unknown")
+    request = completion.parse_payload(_payload())
+    assert list(completion.iter_completion(caller, "m", request, [])) == ["return 1"]
+    for thread in threading.enumerate():
+        if thread.name == "kvist-streaming-check":
+            thread.join(5)
+    assert streaming_check.verdict("custom:unknown") is True
+    list(completion.iter_completion(caller, "m", request, []))
+    assert client.requests[-1]["stream"] is True
 
 
 def test_stream_stops_when_asked_and_when_the_reply_reaches_the_cap(tmp_path):

@@ -1068,7 +1068,6 @@ def test_configure_custom_provider_interactively_url_normalization(monkeypatch):
     ui.option_selections = {
         "Select protocol": "openai",
         "no path suffix": "add",
-        "streaming": "no",
         "Model configuration": "one",
         "Create this provider?": "yes",
     }
@@ -1119,7 +1118,6 @@ def test_configure_custom_provider_interactively_url_normalization(monkeypatch):
         "must start with https": "add_https",
         "Select protocol": "openai",
         "no path suffix": "add",
-        "streaming": "no",
         "Model configuration": "one",
         "Create this provider?": "yes",
     }

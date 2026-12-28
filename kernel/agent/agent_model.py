@@ -103,7 +103,7 @@ from kernel.llm.reasoning_effort import (
 )
 from kernel.context.system_context import workspace_instructions_context
 from kernel.config.user_config import get_user_config_path
-from kernel.llm import native_tools_cache, responses_wire
+from kernel.llm import native_tools_cache, responses_wire, streaming_check
 from kernel.llm.responses_wire import CHAT, RESPONSES, WIRE_KEY
 from kernel.session.agent_logging import session_root
 from kernel.sandbox.redaction import redact_text, redact_value
@@ -415,6 +415,54 @@ _PROBE_TOOL: dict[str, Any] = {
         },
     },
 }
+
+
+def settle_streaming(self, model: str) -> None:
+    """Turn streaming on when the provider answers one simple question over a stream; asked once, then remembered."""
+    provider = self.config.provider
+    if not self.config.stream_unsettled:
+        return
+    works = streaming_check.verdict(provider)
+    if works is None:
+        try:
+            works = _learn_streaming(self, model)
+        except Exception as error:
+            # Neither way was answered: this step goes without a stream, the next one asks again.
+            self._ui.debug_print(f"[streaming] no answer to the check: {redact_text(str(error))}")
+            return
+    elif streaming_check.recheck_due(provider):
+        _recheck_streaming_in_background(self, model)
+    self.config.stream = works
+    self.config.stream_unsettled = False
+
+
+def _learn_streaming(self, model: str) -> bool:
+    def ask(stream: bool, protocol: str):
+        request = {"model": model, "messages": streaming_check.QUESTION, "timeout": self.config.api_timeout,
+                   WIRE_KEY: protocol, USAGE_KIND_KEY: "probe"}
+        if stream:
+            request["stream"] = True
+        return _create_completion_with_reasoning_fallback(self, request)
+
+    provider, protocol = self.config.provider, wire_protocol(self, model)
+    try:
+        return streaming_check.learn(provider, lambda stream: ask(stream, protocol))
+    except Exception as error:
+        if getattr(self.client, "responses", None) is None or not refuses_wire(error):
+            raise
+    other = CHAT if protocol == RESPONSES else RESPONSES
+    return streaming_check.learn(provider, lambda stream: ask(stream, other))
+
+
+def _recheck_streaming_in_background(self, model: str) -> None:
+    """A provider that did not stream is asked again without holding the turn; the answer serves the next launch."""
+    def recheck() -> None:
+        try:
+            _learn_streaming(self, model)
+        except Exception as error:
+            self._ui.debug_print(f"[streaming] no answer to the check: {redact_text(str(error))}")
+
+    threading.Thread(target=recheck, name="kvist-streaming-recheck", daemon=True).start()
 
 
 def native_tools_supported(self, model: str) -> bool | None:

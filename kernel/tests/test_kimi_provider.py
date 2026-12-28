@@ -18,7 +18,6 @@ def test_kimi_code_is_a_subscription_provider_with_regional_endpoints():
         "https://api.kimi.ai/coding/v1",
         "https://api.kimi.com/coding/v1",
     )
-    assert llm.provider_supports_streaming("kimi")
     assert pricing.lookup_price("kimi", "k3.1-pro") is None
     assert pricing.call_cost("kimi", "k3.1-pro", 1000, 50, None, None, False) == (None, False)
     assert provider_icon("kimi") == "moonshot"

@@ -932,48 +932,10 @@ def fallback_candidates_for_model(
 
 
 def provider_supports_streaming(provider: str) -> bool:
-    """Return True if the provider supports streaming responses.
+    """Whether the provider is known to stream: it answered the check, or the person said so (streaming_check.py)."""
+    from kernel.llm import streaming_check
 
-    Custom providers are unverified third-party endpoints — many implement plain
-    chat completions correctly but break on ``stream=true``. Streaming is opt-in
-    per provider via its saved ``streaming`` flag, defaulting to off.
-
-    AnyModel's streaming was verified live. Kimi Code documents streaming Chat
-    Completions on its membership endpoint. OpenCode Go streams reasoning and sends none without
-    it (see the entry in the return below); the remaining manual tier stays
-    unverified.
-    """
-    normalized = normalize_provider(provider)
-    if is_custom_provider(normalized):
-        from kernel.config.user_config import get_custom_provider_by_name
-        info = get_custom_provider_by_name(extract_custom_provider_name(normalized))
-        return bool(info.get("streaming", False)) if info else False
-    if normalized == OMNIROUTE_PROVIDER:
-        return os.environ.get(OMNIROUTE_STREAM_ENV, "").strip().casefold() in ("1", "true", "yes")
-    return normalized in (
-        CHATGPT_PROVIDER,
-        CLAUDE_AGENT_PROVIDER,
-        OPENAI_PROVIDER,
-        OPENROUTER_PROVIDER,
-        ANTHROPIC_PROVIDER,
-        DEEPSEEK_PROVIDER,
-        ANYMODEL_PROVIDER,
-        KIMI_PROVIDER,
-        # OpenCode Go hands reasoning out only in the stream: the deltas carry
-        # ``reasoning_content`` and a non-streaming reply carries none, so with
-        # streaming off its thinking column stays empty (the same endpoint
-        # added as a custom provider with streaming on shows it). The stream is
-        # a plain OpenAI SSE response, and the x-opencode-session header rides
-        # on the request either way. Zen is left on the safe default until its
-        # own stream is checked.
-        # Ollama sends a plain OpenAI SSE stream, checked live.
-        OLLAMA_PROVIDER,
-        OPENCODE_GO_PROVIDER,
-        # Codex Relay: enabled on the owner's say-so (speed and reliability
-        # are fine in daily use); its stream was not checked against the
-        # live endpoint from here.
-        RELAY_PROVIDER,
-    )
+    return streaming_check.verdict(provider) is True
 
 
 def provider_supports_json_mode(provider: str) -> bool:

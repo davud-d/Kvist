@@ -33,7 +33,6 @@ def test_subscription_is_separate_from_anthropic_and_fast(monkeypatch):
     assert llm.normalize_provider("Claude Agent") == "claude-agent"
     assert llm.normalize_provider("Claude") == "anthropic"
     assert llm.required_secret_keys_for_provider("claude-agent", []) == ()
-    assert llm.provider_supports_streaming("claude-agent")
     assert not llm.takes_request_headers("claude-agent")
     assert credentials.from_this_computer("claude-agent") is None
     entry = _summary()

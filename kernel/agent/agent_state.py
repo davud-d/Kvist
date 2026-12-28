@@ -70,6 +70,8 @@ class AgentConfig:
     max_context_tokens: int = 0
     runtime_model_fallbacks_enabled: bool = False
     stream: bool = True
+    # Nobody has asked this provider for a stream yet: the first run does and sets ``stream``.
+    stream_unsettled: bool = False
     verbose: bool = False
     api_request_interval: float = 5.0
     # True when the interval above is the user's own choice (/settings-api), so

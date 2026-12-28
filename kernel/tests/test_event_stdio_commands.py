@@ -829,7 +829,6 @@ def test_provider_can_create_a_custom_provider_through_dialogs(home, agent_facto
         "my-llm",  # id
         "openai",  # protocol
         "http://localhost:8080/v1",  # url
-        "no",  # streaming
         "custom-secret-key",  # api key (secret)
         "My LLM",  # label
         "one",  # model mode
