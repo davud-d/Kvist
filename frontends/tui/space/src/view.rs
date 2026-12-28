@@ -414,7 +414,7 @@ impl App {
             sparks.draw(buf, now, &palette);
         }
         if !beside {
-            self.winter.show_through(buf, palette.black);
+            self.winter.show_through_at_cursor(buf, palette.black, cursor, palette.white);
         }
         cursor
     }

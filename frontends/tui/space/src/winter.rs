@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder};
 use ratatui::buffer::{Buffer, Cell};
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::Color;
 
 use crate::palette::{self, Depth, Palette};
@@ -628,6 +628,18 @@ impl Winter {
         }
     }
 
+    /// `show_through` around the text cursor. A terminal may draw its cursor in
+    /// the colour of the cell it stands on (cool-retro-term does), and a blank
+    /// cell taken from the picture has the picture's dark colour: the cursor
+    /// vanishes on a space and after the text. Such a cell stays blank, in `ink`.
+    pub fn show_through_at_cursor(&self, buf: &mut Buffer, black: Color, cursor: Option<Position>, ink: Color) {
+        let blank = cursor.filter(|&at| buf.cell(at).is_some_and(|cell| cell.symbol() == " " && cell.bg == black));
+        self.show_through(buf, black);
+        if let Some(cell) = blank.and_then(|at| buf.cell_mut(at)) {
+            cell.set_symbol(" ").set_fg(ink);
+        }
+    }
+
     /// After a frame is drawn: hands kitty the picture for this moment, under
     /// everything the interface painted. Nothing at all happens in other terminals.
     pub fn paint_native(&mut self, out: &mut impl Write, area: Rect, now: Instant, focused: bool) -> io::Result<()> {
@@ -1085,6 +1097,25 @@ mod tests {
         screen[(0, 0)].set_bg(black);
         native.show_through(&mut screen, black);
         assert_eq!(screen[(0, 0)].bg, Color::Reset);
+    }
+
+    #[test]
+    fn the_cursor_keeps_its_colour_on_a_blank_cell() {
+        let area = Rect::new(0, 0, 80, 24);
+        let (black, ink) = (Color::Rgb(0, 0, 0), Color::Rgb(240, 240, 240));
+        let mut winter = Winter::new(Mode::Animated, Look::True);
+        let mut screen = Buffer::empty(area);
+        winter.draw(&mut screen, Instant::now(), black, true);
+        let scene = screen.clone();
+        for cell in &mut screen.content { cell.reset(); cell.set_bg(black); }
+        screen[(2, 2)].set_symbol("a");
+        let mut typed = screen.clone();
+        winter.show_through_at_cursor(&mut screen, black, Some(Position::new(1, 1)), ink);
+        assert_eq!((screen[(1, 1)].symbol(), screen[(1, 1)].fg, screen[(1, 1)].bg), (" ", ink, scene[(1, 1)].bg));
+        assert_eq!(screen[(0, 0)], scene[(0, 0)], "the rest is the picture as before");
+        // A letter under the cursor keeps its own colour.
+        winter.show_through_at_cursor(&mut typed, black, Some(Position::new(2, 2)), ink);
+        assert_eq!((typed[(2, 2)].symbol(), typed[(2, 2)].fg), ("a", Color::Reset));
     }
 
     #[test]

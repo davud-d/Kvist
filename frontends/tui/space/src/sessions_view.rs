@@ -507,8 +507,9 @@ impl App {
         }
         self.toasts(frame.buffer_mut(), talk.unwrap_or(area), now);
         self.hover(frame.buffer_mut());
-        self.winter.show_through(frame.buffer_mut(), palette.black);
-        if let Some(position) = cursor.filter(|_| screen.writing) {
+        let cursor = cursor.filter(|_| screen.writing);
+        self.winter.show_through_at_cursor(frame.buffer_mut(), palette.black, cursor, palette.white);
+        if let Some(position) = cursor {
             frame.set_cursor_position(position);
         }
         self.screen = Some(screen);
