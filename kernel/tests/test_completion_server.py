@@ -12,6 +12,7 @@ from kernel.ide import completion
 from kernel.ide import completion_server
 from kernel.agent.agent_state import AgentConfig
 from kernel.ide.completion_server import CompletionServer
+from kernel.llm import streaming_check
 from kernel.tests.conftest import FakeLLMClient
 
 
@@ -35,6 +36,8 @@ def _wait_for(server: CompletionServer, request_id: int) -> None:
 
 @pytest.fixture
 def server(tmp_path, monkeypatch):
+    # A provider nobody has asked yet answers whole at first.
+    streaming_check.remember("openai", True)
     client = FakeLLMClient(stream_chunks=["return ", "1"])
     caller = completion._ModelCaller(client, AgentConfig(provider="openai"), completion._StderrUI())
     built = []
