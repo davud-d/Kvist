@@ -1,7 +1,7 @@
 use crate::glass::Rect;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gtk::{
-    cairo::{Context, LineCap, LinearGradient},
+    cairo::{Context, LineCap, LineJoin, LinearGradient},
     gdk::prelude::*,
     gdk_pixbuf::{Pixbuf, PixbufLoader},
     pango::{self, Layout, SCALE},
@@ -24,6 +24,27 @@ pub enum Mode {
     Pill,
 }
 
+#[derive(Deserialize, Default, PartialEq, Debug, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    #[default]
+    Off,
+    Connecting,
+    Listening,
+    Thinking,
+    Acting,
+    Asking,
+}
+
+#[derive(Deserialize)]
+pub struct Ask {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub yes: String,
+    pub no: String,
+}
+
 #[derive(Default, Deserialize)]
 pub struct State {
     pub mode: Mode,
@@ -44,6 +65,24 @@ pub struct State {
     pub grid: Option<String>,
     pub mark: Option<(f64, f64)>,
     pub request: String,
+    #[serde(default)]
+    pub session: bool,
+    #[serde(default)]
+    pub phase: Phase,
+    #[serde(default)]
+    pub level: f64,
+    #[serde(default)]
+    pub heard: String,
+    #[serde(default)]
+    pub hearing: String,
+    #[serde(default)]
+    pub task: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub note_id: u64,
+    #[serde(default)]
+    pub ask: Option<Ask>,
 }
 impl State {
     pub fn tr<'a>(&self, en: &'a str, ru: &'a str) -> &'a str {
@@ -58,6 +97,17 @@ impl State {
     pub fn modal(&self) -> bool {
         !matches!(self.mode, Mode::Hidden | Mode::Pill)
     }
+    pub fn sign(&self) -> Sign {
+        // Only a live session has phases; the older modes have the busy flag.
+        let phase = if self.session { self.phase } else { Phase::Off };
+        match phase {
+            Phase::Listening => Sign::Voice(self.level.clamp(0., 1.)),
+            Phase::Thinking => Sign::Thinking,
+            Phase::Acting | Phase::Asking => Sign::Steady,
+            Phase::Off if self.busy && !self.session => Sign::Thinking,
+            Phase::Off | Phase::Connecting => Sign::Idle,
+        }
+    }
     pub fn preview(&self) -> Option<Pixbuf> {
         let bytes = STANDARD.decode(self.grid.as_ref()?).ok()?;
         let loader = PixbufLoader::with_type("png").ok()?;
@@ -66,6 +116,20 @@ impl State {
         loader.pixbuf()
     }
 }
+
+#[derive(PartialEq, Clone, Copy)]
+pub enum Sign {
+    Idle,
+    Voice(f64),
+    Thinking,
+    Steady,
+}
+
+/// The terminal cursor's half period, in seconds.
+pub const BLINK: f64 = 0.53;
+
+/// The only corner radius of a card; a lower surface is a pill.
+pub const RADIUS: f64 = 24.;
 
 #[derive(Default)]
 pub struct Tween {
@@ -125,7 +189,11 @@ pub fn text(
         (alpha * 65535.) as u16,
     ));
     layout.set_attributes(Some(&attrs));
-    layout.set_spacing(4 * SCALE);
+    // A whole step of about 1.45, or the rows fall unevenly on the pixel grid.
+    let row = win.create_pango_layout(Some("Aя"));
+    row.set_font_description(Some(&font));
+    let spacing = ((size * 1.45).round() as i32 - row.pixel_size().1).max(0);
+    layout.set_spacing(spacing * SCALE);
     if width > 0. {
         layout.set_width((width * SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
@@ -152,17 +220,22 @@ impl Thought {
         }
         if content.is_empty() {
             self.last.clear();
-            self.extent.set(0., now, 0.29);
-            self.alpha.set(0., now, 0.24);
+            self.extent.set(0., now, 0.18);
+            self.alpha.set(0., now, 0.12);
             return;
         }
-        let l = text(win, content, 14., 0.79, false, width);
+        let l = text(win, content, 13., 0.66, false, width);
         let mut iter = l.iter();
         for _ in 6..l.line_count() {
             iter.next_line();
         }
-        let top = (iter.line_extents().1.y() / SCALE) as f64;
-        let visible = height(&l) - top;
+        let first = iter.line_extents().1.y();
+        let top = (first / SCALE) as f64;
+        // Measured between the rows themselves: a row of another script may be
+        // taller, and the card must not breathe while rolling.
+        while iter.next_line() {}
+        let last = iter.line_extents().1;
+        let visible = ((last.y() + last.height() - first) as f64 / SCALE as f64).round();
         // A burst or a snapshot can replace many lines at once. Only roll one
         // line into view, never scroll back through old paragraphs.
         let moved =
@@ -173,13 +246,14 @@ impl Thought {
             && content.lines().count() == 7
             && self.last.lines().skip(1).eq(content.lines().take(6))
         {
-            self.scroll.snap((top - (visible + 4.) / 6.).max(0.));
+            let step = (visible + (l.spacing() / SCALE) as f64) / 6.;
+            self.scroll.snap((top - step).max(0.));
         } else if (top - self.scroll.value(now)).abs() > 24. {
             self.scroll.snap((top - 20.).max(0.));
         }
         self.scroll.set(top, now, 0.135);
-        self.extent.set(visible + 16., now, 0.15);
-        self.alpha.set(1., now, 0.14);
+        self.extent.set(visible, now, 0.18);
+        self.alpha.set(1., now, 0.12);
         self.layout = Some(l);
         self.last = content.to_owned();
     }
@@ -190,19 +264,14 @@ impl Thought {
             return;
         }
         c.save().unwrap();
-        let inset = Rect::new(b.x - 11., b.y, b.w + 22., b.h);
-        inset.rounded(c, 12_f64.min(b.h / 2.));
-        c.set_source_rgba(0.04, 0.04, 0.045, 0.14 * alpha);
-        c.fill().unwrap();
-        let padding = 8_f64.min(b.h / 2.);
-        c.rectangle(b.x, b.y + padding, b.w, b.h - 2. * padding);
+        c.rectangle(b.x, b.y, b.w, b.h);
         c.clip();
         c.push_group();
         gtk::render_layout(
             &win.style_context(),
             c,
             b.x,
-            b.y + padding - self.scroll.value(now),
+            b.y - self.scroll.value(now),
             l,
         );
         c.pop_group_to_source().unwrap();
@@ -222,6 +291,7 @@ pub struct Scene<'a> {
     pub hits: Vec<(&'static str, Rect)>,
     pub hover: &'a str,
     pub pressed: &'a str,
+    pub thinking_since: f64,
 }
 impl Scene<'_> {
     pub fn label(&self, l: &Layout, x: f64, y: f64) {
@@ -231,35 +301,56 @@ impl Scene<'_> {
     pub fn button(&mut self, op: &'static str, caption: &str, b: Rect, primary: bool) {
         self.hits.push((op, b));
         let c = self.c;
-        let mut a = if self.hover == op { 0.21 } else { 0.12 };
-        if self.pressed == op {
-            a = 0.29;
-        }
-        b.rounded(c, b.h / 2.);
-        c.set_source_rgba(1., 0.99, 0.97, if primary { 1.08 - a } else { a });
+        let alpha = match (primary, self.pressed == op, self.hover == op) {
+            (true, true, _) => 0.84,
+            (true, _, true) => 0.92,
+            (true, _, _) => 1.,
+            (false, true, _) => 0.24,
+            (false, _, true) => 0.17,
+            (false, _, _) => 0.10,
+        };
+        b.rounded(c, 10.);
+        c.set_source_rgba(1., 0.99, 0.97, alpha);
         c.fill().unwrap();
-        let l = text(self.win, caption, 14., 1., true, 0.);
+        let l = text(self.win, caption, 14., 0.96, true, 0.);
+        l.set_width((b.w - 16.) as i32 * SCALE);
+        l.set_ellipsize(pango::EllipsizeMode::End);
+        l.set_alignment(pango::Alignment::Center);
         if primary {
             let attrs = pango::AttrList::new();
             attrs.insert(pango::AttrColor::new_foreground(7500, 7200, 7100));
             l.set_attributes(Some(&attrs));
         }
-        self.label(
-            &l,
-            b.x + (b.w - l.pixel_size().0 as f64) / 2.,
-            b.y + (b.h - height(&l)) / 2.,
-        );
+        self.label(&l, b.x + 8., b.y + (b.h - height(&l)) / 2.);
     }
-    pub fn wave(&self, x: f64, y: f64) {
+    /// Kvist's `>_`, 18 px: the chevron stands, the underscore tells the phase.
+    pub fn sign(&self, x: f64, y: f64, sign: Sign) {
         let c = self.c;
+        let (length, shown) = match sign {
+            Sign::Voice(level) => (5. + 6. * level, true),
+            // Counted from the start of the thought: the underscore shows first.
+            Sign::Thinking => {
+                let halves = ((self.now - self.thinking_since) / BLINK) as u64;
+                (8., halves.is_multiple_of(2))
+            }
+            Sign::Idle | Sign::Steady => (8., true),
+        };
+        if sign == Sign::Idle {
+            c.set_source_rgba(1., 0.99, 0.97, 0.48);
+        } else {
+            c.set_source_rgb(67. / 255., 211. / 255., 1.);
+        }
+        c.set_line_width(2.2);
         c.set_line_cap(LineCap::Round);
-        c.set_line_width(2.45);
-        for i in 0..5 {
-            let t = i as f64;
-            let dy = (1. - (t - 2.).abs() * 0.25) * (6.3 + 3.5 * (self.now * 5.8 - t * 1.1).sin());
-            c.move_to(x + 4.6 * t, y - dy);
-            c.line_to(x + 4.6 * t, y + dy);
-            c.set_source_rgba(1., 0.98, 0.95, 0.94);
+        c.set_line_join(LineJoin::Round);
+        c.move_to(x + 1.2, y - 5.5);
+        c.line_to(x + 6., y - 0.5);
+        c.line_to(x + 1.2, y + 4.5);
+        c.stroke().unwrap();
+        if shown {
+            // The round caps add the line width to the visible length.
+            c.move_to(x + 9.1, y + 4.5);
+            c.line_to(x + 9.1 + length - 2.2, y + 4.5);
             c.stroke().unwrap();
         }
     }
@@ -286,9 +377,10 @@ impl Scene<'_> {
             c.line_to(5.5, -0.8);
             c.stroke().unwrap();
         } else if op == "stop" {
-            c.arc(0., 0., 13.5, 0., TAU);
+            c.arc(0., 0., 12., 0., TAU);
             c.set_source_rgba(1., 1., 1., if hover { 0.28 } else { 0.13 });
             c.fill().unwrap();
+            // An even side on a whole-pixel centre keeps the edges sharp.
             Rect::new(-5., -5., 10., 10.).rounded(c, 2.);
             c.set_source_rgb(1., 0.99, 0.97);
             c.fill().unwrap();

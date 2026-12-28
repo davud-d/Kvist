@@ -1,57 +1,38 @@
 # -*- coding: utf-8 -*-
-"""The browser MCP pointer, rendered as an input-transparent X11 overlay sprite."""
+"""Kvist's own pointer, rendered as an input-transparent X11 overlay sprite."""
 
 from __future__ import annotations
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw
 from Xlib import X, Xatom
 from Xlib.ext import shape
 
 _CACHE = None
+FILL, OUTLINE = "#43d3ff", "#0c1c24"
+HOTSPOT = 6
+SIZE = (24, 32)
 
 
 def artwork():
-    # Same path, gradient and (2,2) tip as buildCursor in kvist_page.js.
-    arrow = [
-        (2, 2),
-        (2, 22.5),
-        (7.4, 17.4),
-        (11.2, 25.8),
-        (15, 24.1),
-        (11.3, 15.9),
-        (18.6, 15.9),
-    ]
-    points = [(round((x + 4) * 4), round((y + 4) * 4)) for x, y in arrow]
-    size = (72 * 4, 48 * 4)
-    mask = Image.new("L", size)
-    pen = ImageDraw.Draw(mask)
-    pen.polygon(points, fill=255)
-    pen.rounded_rectangle((92, 108, 272, 180), radius=28, fill=255)
-    layer = Image.new("RGBA", size, "#38bdf8")
-    layer.putalpha(mask.filter(ImageFilter.GaussianBlur(10)))
-    fill = Image.new("RGB", size)
-    pen = ImageDraw.Draw(fill)
-    for y in range(size[1]):
-        t = min(y / 100, 1)
-        pen.line(
-            (0, y, size[0], y),
-            fill=(round(125 - 88 * t), round(211 - 112 * t), round(252 - 17 * t)),
-        )
-    layer.paste(fill, mask=mask)
-    pen = ImageDraw.Draw(layer)
-    pen.line(points + [points[0]], fill="white", width=6, joint="curve")
-    try:
-        font = ImageFont.truetype("DejaVuSans-Bold.ttf", 42)
-    except OSError:
-        font = ImageFont.load_default(size=42)
-    pen.text(
-        (182, 144),
-        "Kvist",
-        font=font,
-        anchor="mm",
-        fill="white",
+    """A 22 px arrow with a solid 2 px outline, its tip on the (6, 6) hotspot."""
+    scale = 4
+    arrow = [(0, 0), (0, 19.6), (4.6, 15.4), (8, 22.5), (13, 20.4), (9.8, 13.8), (15.5, 13.8)]
+    points = [((x + HOTSPOT) * scale, (y + HOTSPOT) * scale) for x, y in arrow]
+    size = (SIZE[0] * scale, SIZE[1] * scale)
+    outer = Image.new("L", size)
+    ImageDraw.Draw(outer).polygon(points, fill=255)
+    inner = outer.copy()
+    # Half of a line along the edge falls inside: that half is the outline.
+    ImageDraw.Draw(inner).line(
+        points + points[:2], fill=0, width=4 * scale, joint="curve"
     )
-    return layer.resize((72, 48), Image.Resampling.LANCZOS)
+    art = Image.new("RGB", size, OUTLINE)
+    art.paste(FILL, mask=inner)
+    art = art.resize(SIZE, Image.Resampling.BOX).convert("RGBA")
+    # X11 masks are one bit: threshold here, so every edge pixel is pure outline.
+    coverage = outer.resize(SIZE, Image.Resampling.BOX)
+    art.putalpha(coverage.point(lambda a: 255 if a >= 128 else 0))
+    return art
 
 
 def _raster(byte_order=0):
@@ -60,20 +41,21 @@ def _raster(byte_order=0):
         return _CACHE[1:]
     art = artwork()
     w, h = art.size
-    bg = Image.new("RGBA", art.size, (37, 99, 235, 255))
-    ImageDraw.Draw(bg).rectangle((0, 0, 24, 30), fill=(255, 255, 255, 255))
-    bg.alpha_composite(art)
     fmt = "XRGB" if byte_order else "BGRX"
-    pixels = bg.convert("RGB").tobytes("raw", fmt)
+    pixels = art.convert("RGB").tobytes("raw", fmt)
     alpha = art.getchannel("A")
+
+    def solid(x, y):
+        # Exclude the hotspot so XTranslateCoordinates always hits the client window.
+        return alpha.getpixel((x, y)) and (x, y) != (HOTSPOT, HOTSPOT)
+
     rects = []
     for y in range(h):
         x = 0
         while x < w:
-            # Exclude hotspot (6, 6) so XTranslateCoordinates always hits the client window.
-            if alpha.getpixel((x, y)) >= 128 and (x, y) != (6, 6):
+            if solid(x, y):
                 start = x
-                while x < w and alpha.getpixel((x, y)) >= 128 and (x, y) != (6, 6):
+                while x < w and solid(x, y):
                     x += 1
                 rects.append((start, y, x - start, 1))
             else:
@@ -144,7 +126,7 @@ class Sprite:
         if not self.win:
             return
         # Scope the overlay window to the pinned client to avoid multi-monitor VRAM overhead.
-        origin = (bounds.x - 6, bounds.y - 6)
+        origin = (bounds.x - HOTSPOT, bounds.y - HOTSPOT)
         size = (bounds.w + self.w, bounds.h + self.h)
         if origin != self.origin or size != self.size:
             self.hide()
@@ -158,8 +140,8 @@ class Sprite:
     def move(self, x, y):
         if not self.win:
             return
-        lx = x - 6 - self.origin[0]
-        ly = y - 6 - self.origin[1]
+        lx = x - HOTSPOT - self.origin[0]
+        ly = y - HOTSPOT - self.origin[1]
         if self.pos is None:
             self.win.shape_rectangles(
                 shape.SO.Set, shape.SK.Bounding, X.YXBanded, lx, ly, self.rects

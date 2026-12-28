@@ -2,6 +2,7 @@
 mod editor;
 mod glass;
 mod panel;
+mod pill;
 mod scene;
 use async_channel::Sender;
 use gtk::glib;
@@ -106,8 +107,14 @@ fn watch_x11(events: Sender<Message>, grab_shortcut: bool) -> Result<(), Box<dyn
             .map_err(|_| "Super+Space already in use / Super+Space уже занято")?;
         }
     }
-    let active = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW")?.reply()?.atom;
-    let desktop = conn.intern_atom(false, b"_NET_CURRENT_DESKTOP")?.reply()?.atom;
+    let active = conn
+        .intern_atom(false, b"_NET_ACTIVE_WINDOW")?
+        .reply()?
+        .atom;
+    let desktop = conn
+        .intern_atom(false, b"_NET_CURRENT_DESKTOP")?
+        .reply()?
+        .atom;
     let stacking = conn
         .intern_atom(false, b"_NET_CLIENT_LIST_STACKING")?
         .reply()?
@@ -183,8 +190,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             let Ok(state) = serde_json::from_str(&line) else {
+                // One bad line must not leave a dead surface on the screen.
                 eprintln!("Invalid Dive state / Ошибка состояния Dive");
-                break;
+                continue;
             };
             if tx.send_blocking(Message::State(state)).is_err() {
                 return;

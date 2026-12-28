@@ -188,12 +188,12 @@ try:
     time.sleep(0.7)
     assert x("getwindowname", x("getactivewindow")) == "Dive test target"
     layer = opened()
-    assert bounds() == (320, 368, 640, 64), bounds()
+    assert bounds() == (320, 368, 640, 60), bounds()
     x("mousemove", 22, 170, "click", 1)
     x("key", "ctrl+comma")
-    assert settled()[3] > 64
+    assert settled()[3] > 60
     x("key", "ctrl+comma")
-    assert settled()[3] == 64
+    assert settled()[3] == 60
     x("type", "--delay", 0, "word " * 150)
     long = settled()
     assert 165 < long[3] < 230, long
@@ -205,7 +205,7 @@ try:
     send("Cancel me")
     step("started")
     left, top, width, h = settled()
-    x("mousemove", left + width - 30, top + 28, "click", 1)
+    x("mousemove", left + width - 36, top + 32, "click", 1)
     step("cancelled")
     wait(lambda: not visible(), "dismissed")
     layer = opened()
@@ -233,10 +233,10 @@ try:
     time.sleep(0.4)
     x("key", "ctrl+z")
     send("Next")
-    for dx in (223, 90):
+    for dx in (186, 72):
         left, top, width, h = settled()
         x("key", "Return")
-        x("mousemove", left + width - dx, top + h - 38, "click", 1)
+        x("mousemove", left + width - dx, top + h - 32, "click", 1)
     step("finish")
     assert len(masters()) == len(original) + 2
     for desktop in ("2", "9", "1"):
@@ -262,7 +262,7 @@ try:
     time.sleep(0.6)
     human = x("getmouselocation").split()[:2]
     x("key", "ctrl+Return")
-    wait(lambda: bounds()[2] == 226, "pill")
+    wait(lambda: bounds()[3] == 40, "pill")
     assert x("getmouselocation").split()[:2] == human
     layer = opened()
     send("/type World")
@@ -270,13 +270,13 @@ try:
     x("key", "ctrl+Return")
     time.sleep(0.5)
     left, top, width, h = bounds()
-    assert width == 226, (left, top, width, h)
-    x("mousemove", left + width - 24, top + 23, "click", 1)
+    assert 132 <= width <= 440 and h == 40, (left, top, width, h)
+    x("mousemove", left + width - 20, top + 20, "click", 1)
     wait(lambda: not visible() and masters() == original, "stop from pill")
     single = subprocess.Popen(["./kvist-voice", "--dive"])
     try:
         layer = wait(visible, "one-shot mode")
-        assert settled() == (320, 368, 640, 64)
+        assert settled() == (320, 368, 640, 60)
         x("key", "Escape")
         assert single.wait(timeout=3) == 0
     finally:
@@ -291,6 +291,102 @@ finally:
 assert (
     output.splitlines().count("click") == 2 and "Hello" in output and "World" in output
 ), output
+# The live session, with the real Palette under the panel and no core at all.
+controller = """
+import asyncio, json, os, sys
+from pathlib import Path
+from unittest.mock import Mock
+sys.path.insert(0, os.getcwd())
+from dive_palette import Palette
+s = Path(os.environ["XDG_RUNTIME_DIR"])
+def say(*words):
+    with (s / "live-log").open("a") as log:
+        print(*words, file=log)
+async def main():
+    loop = asyncio.get_running_loop()
+    app = Mock(loop=loop, generation=1, question=None, pointer=None, busy=False, pending=None,
+               requesting_live=False, draft=None, reply="", description="", live=None, window=None, mark=None)
+    app.activity.rows = []
+    app.on_answer = lambda ask, yes: say("answer", ask, yes)
+    app.stop = lambda: say("stop")
+    palette = Palette(app, lambda en, ru: en, True)
+    palette.live(True)
+    palette.tell(phase="listening")
+    reader = asyncio.StreamReader()
+    await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+    async def pump():
+        while line := await reader.readline():
+            palette.event(json.loads(line))
+    pumping = asyncio.ensure_future(pump())
+    done = 0
+    while not pumping.done():
+        await asyncio.sleep(0.01)
+        lines = (s / "tell").read_text().splitlines() if (s / "tell").exists() else []
+        for line in lines[done:]:
+            palette.tell(**json.loads(line))
+        done = len(lines)
+asyncio.run(main())
+"""
+(state / "live.py").write_text(controller)
+
+
+def tell(**fields):
+    with (state / "tell").open("a") as commands:
+        print(json.dumps(fields), file=commands)
+
+
+def said():
+    path = state / "live-log"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+child = subprocess.Popen(
+    [sys.executable, "-c", target], stdout=subprocess.PIPE, text=True
+)
+time.sleep(0.5)
+daemon = subprocess.Popen(
+    [
+        "dive-daemon/target/release/kvist-dive",
+        sys.executable,
+        str(state / "live.py"),
+        "--dive",
+    ]
+)
+try:
+    layer = wait(visible, "live pill")
+    left, top, width, h = settled()
+    assert h == 40, (left, top, width, h)
+    x("mousemove", left - 40, top + 20, "click", 1)
+    ask = dict(id="7", title="Send the email?", body="Mail", yes="Send", no="No")
+    tell(phase="asking", ask=ask)
+    left, top, width, h = settled()
+    assert h > 100, h
+    x("mousemove", left - 40, top + 20, "click", 1)
+    time.sleep(0.3)
+    x("mousemove", left + width - 40, top + h - 32, "click", 1)
+    wait(lambda: said(), "answer")
+    assert said() == ["answer 7 True"], said()
+    # Another question takes its place: the same spot does not answer it at once.
+    tell(ask={**ask, "id": "8"})
+    time.sleep(0.2)
+    x("click", 1)
+    time.sleep(0.6)
+    assert len(said()) == 1, said()
+    x("click", 1)
+    wait(lambda: said()[1:] == ["answer 8 True"], "second answer")
+    tell(phase="listening", ask=None, note="Done.")
+    assert settled()[3] > 40
+    # The pointer still rests where the button was: that is not reading.
+    wait(lambda: bounds()[3] == 40, "the answer folds", timeout=7)
+    left, top, width, h = settled()
+    x("mousemove", left + width - 20, top + 20, "click", 1)
+    wait(lambda: said()[2:] == ["stop"], "stop")
+finally:
+    daemon.terminate()
+    daemon.wait(timeout=3)
+    child.terminate()
+    output, _ = child.communicate(timeout=3)
+assert output.splitlines().count("click") == 2, output
 print("Dive native i3 smoke passed", short, wrapped, folded)
 PY
 INNER

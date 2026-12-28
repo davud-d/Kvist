@@ -10,8 +10,18 @@ import json
 from dive_cursor import Sprite
 from Xlib import X, display, error
 
+# What the controller has told before a live session says anything.
+UNTOLD = dict(phase="off", level=0, heard="", hearing="", task="", note="", ask=None)
+
 
 class Palette:
+    # The live session: the surface is only a pill that never grabs input.
+    session = False
+    # Super+Space inside it: the person writes instead of speaking.
+    typing = False
+    # The id of the question already answered: one question, one answer.
+    answered = None
+
     def __init__(self, app, tr, resident):
         self.app = app
         self.tr = tr
@@ -28,7 +38,9 @@ class Palette:
         ]
         self.desktop = self.workspace()
         self.revision = self.reset = self.ticket = 0
-        self.render = self.deferred = self.preview = None
+        self.render = self.deferred = self.preview = self.sent = None
+        self.told = dict(UNTOLD)
+        self.note_id = 0
         self.schedule()
 
     def workspace(self):
@@ -76,6 +88,31 @@ class Palette:
                 return
         except error.XError:
             self.frame_ms = 8
+
+    def tell(self, **fields):
+        """Remember what the controller says; fields it leaves out stay."""
+        unknown = fields.keys() - self.told.keys()
+        if unknown:
+            raise TypeError(f"Unknown Dive state fields: {sorted(unknown)}")
+        if "level" in fields:
+            # This order also turns NaN, which JSON would carry to the panel, to 0.
+            fields["level"] = min(1.0, max(0.0, fields["level"]))
+        if "ask" in fields and (fields["ask"] or {}).get("id") != self.answered:
+            self.answered = None
+        self.told.update(fields)
+        # The same answer told again is a new answer to show.
+        if fields.get("note"):
+            self.note_id += 1
+        self.schedule()
+
+    def live(self, on):
+        self.session = bool(on)
+        self.typing = False
+        if not on:
+            # The next session starts with nothing of this one's.
+            self.told = dict(UNTOLD)
+            self.answered = None
+        self.schedule()
 
     def show(self):
         self.visible = True
@@ -126,6 +163,8 @@ class Palette:
 
     def mode(self):
         a = self.app
+        if self.session:
+            return "entry" if self.typing else "pill"
         if not self.visible:
             return "pill" if a.pointer or a.busy else "hidden"
         if a.question and a.question.get("purpose") != "dive":
@@ -145,11 +184,11 @@ class Palette:
         rows = a.activity.rows if history else ()
         thought = a.activity.tail() if mode == "busy" else ""
         steps = [[r.kind, self.step_label(r.text)] for r in rows if r.kind != "thought"]
-        title = self.indicator or self.tr("Kvist", "Квист")
+        title = self.indicator or "Kvist"
         body = self.status_text
         if mode == "busy":
             title = (
-                self.tr("Starting Kvist", "Запускаю Квист")
+                self.tr("Starting Kvist", "Запускаю Kvist")
                 if a.draft
                 else self.tr("Thinking", "Думаю")
             )
@@ -183,11 +222,17 @@ class Palette:
             mark=a.mark if self.grid else None,
             generation=a.generation,
             request=str(a.question["request_id"]) if a.question else "",
+            session=self.session,
+            note_id=self.note_id,
+            **self.told,
         )
 
     def flush(self):
         self.render = None
-        print(json.dumps(self.state(), ensure_ascii=False), flush=True)
+        line = json.dumps(self.state(), ensure_ascii=False)
+        if line != self.sent:
+            self.sent = line
+            print(line, flush=True)
 
     def event(self, event):
         a = self.app
@@ -201,6 +246,19 @@ class Palette:
             return a.stop()
         if op == "quit":
             return a.close()
+        if op == "answer":
+            # Consent is this click on the question that is on screen now.
+            ask = self.told["ask"]
+            if (
+                self.session
+                and ask
+                and event.get("id") == ask["id"] != self.answered
+            ):
+                self.answered = ask["id"]
+                a.on_answer(ask["id"], event.get("yes") is True)
+            return
+        if self.session:
+            return self.write(op, event)
         if op == "open" and not self.deferred:
             return self.show()
         if op == "fold" and a.pointer and not a.question and not a.pending:
@@ -228,6 +286,18 @@ class Palette:
         elif mode == "entry":
             self.control(op, event)
 
+    def write(self, op, event):
+        """The text field of a live session: opened, sent, or left for the microphone again."""
+        if op == "open" and not self.typing:
+            self.typing = True
+        elif op in ("fold", "mic", "submit") and self.typing:
+            self.typing = False
+            text = event.get("text", "").strip()
+            self.clear_input()
+            if text:
+                self.app.on_text(text)
+        self.schedule()
+
     def control(self, op, event):
         a = self.app
         if op == "mic":
@@ -248,7 +318,7 @@ class Palette:
             a.message(
                 self.tr(
                     "Ask Kvist in your own words. Try /type Hello, /scroll down or /grid. Esc ends the session.",
-                    "Напиши Квист своими словами. Попробуй /введи Привет, /вниз или /сетка. Esc завершает сеанс.",
+                    "Напиши Kvist своими словами. Попробуй /введи Привет, /вниз или /сетка. Esc завершает сеанс.",
                 )
             )
 
